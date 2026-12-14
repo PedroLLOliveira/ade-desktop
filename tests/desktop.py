@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import signal
 import socket
 import subprocess
 import tempfile
@@ -36,6 +37,7 @@ class Driver:
         self.url = f"http://127.0.0.1:{port}"
         self.proc = subprocess.Popen(
             ["WebKitWebDriver", "--port=" + str(port)],
+            start_new_session=True,
             env={
                 **os.environ,
                 "TAURI_WEBVIEW_AUTOMATION": "true",
@@ -85,8 +87,30 @@ class Driver:
         try:
             self.close()
         finally:
-            self.proc.terminate()
+            # WebKit may still write its profile after DELETE /session returns.
+            # Stop the dedicated test process group before removing that profile.
+            group = self.proc.pid
+            try:
+                os.killpg(group, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             self.proc.wait(10)
+            deadline = time.monotonic() + 5
+            while self.group_is_alive(group):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("O grupo da janela de teste ainda está ativo")
+                time.sleep(0.025)
+
+    @staticmethod
+    def group_is_alive(group):
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                status = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            except OSError:
+                continue
+            if int(status[2]) == group and status[0] not in ("Z", "X"):
+                return True
+        return False
 
     def js(self, code, *args):
         return self.request("/execute/sync", {"script": code, "args": list(args)})
