@@ -2,7 +2,7 @@
 
 ## Publicar uma versão pelo GitHub
 
-Os PRs para a `main` executam os checks de Linux, Windows e macOS. A publicação é manual.
+Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. A geração de instaladores e a publicação ficam no workflow manual.
 
 1. Prepare e revise a versão na `main` antes de publicar. Use o agente **ADE · Preparar versão** com `preparar X.Y.Z` para uma release estável ou `preparar X.Y.Z-rc.1` para uma pré-release.
 2. Em **Actions → Publicar ADE Desktop → Run workflow**, selecione `main` e informe exatamente a versão dos manifestos, sem o prefixo `v`. Escolha `release` para uma versão estável ou `prerelease` para versões com sufixo `-alpha.N`, `-beta.N` ou `-rc.N`.
