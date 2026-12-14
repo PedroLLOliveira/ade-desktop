@@ -88,14 +88,14 @@ def exercise(d):
     d.wait(
         "[...document.querySelectorAll('.edit-head button')].some(b=>b.textContent==='Ativar adaptador')"
     )
-    blocked = cli(
+    blocked = d.call(
         "start",
         workspace=ws,
         runtime="independente",
         mode="read",
         prompt="Use o adaptador.",
     )
-    assert blocked["run"]["status"] == "blocked", blocked
+    assert blocked["status"] == "blocked", blocked
     d.button("Ativar adaptador")
     d.wait(
         "[...document.querySelectorAll('.edit-head button')].some(b=>b.textContent==='Desativar adaptador')"
