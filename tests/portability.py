@@ -35,6 +35,8 @@ def exercise(data):
 
     boot = call("bootstrap")
     print(boot["os"], boot["version"], flush=True)
+    if expected := os.environ.get("ADE_EXPECTED_VERSION"):
+        assert boot["version"] == expected, boot
     ws = call("sample")["id"]
     call("trust", workspace=ws, trusted=True)
     before = call("read", workspace=ws, path="README.md")

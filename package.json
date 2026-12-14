@@ -25,7 +25,8 @@
     "test:e2e": "bash scripts/test-e2e.sh",
     "test:matrix": "node tests/matrix/run.mjs",
     "test:rust": "node scripts/cargo.mjs test --locked --workspace",
-    "lint:rust": "node scripts/cargo.mjs clippy --workspace --all-targets -- -D warnings",
+    "lint:rust": "node scripts/cargo.mjs clippy --locked --workspace --all-targets -- -D warnings",
+    "check:format": "prettier --check src \"scripts/*.mjs\" \"tests/**/*.mjs\" \"examples/sdk/*.mjs\" vite.config.ts && cargo fmt --all -- --check",
     "format": "prettier --write src \"scripts/*.mjs\" \"tests/**/*.mjs\" \"examples/sdk/*.mjs\" vite.config.ts && cargo fmt --all"
   },
   "dependencies": {
