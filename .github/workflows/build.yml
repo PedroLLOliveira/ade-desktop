@@ -127,7 +127,18 @@ jobs:
           python -u tests/models.py
           python -u tests/sdk.py
           python -u tests/wsl_transport.py
-          python -u tests/protocols.py
+          SKIP_DAP=1 python -u tests/protocols.py
+
+      - name: Test GDB with the system Python
+        id: dap
+        if: runner.os == 'Linux'
+        run: |
+          # GDB embeds the distribution's Python library. setup-python adds
+          # the runner's separate Python build to LD_LIBRARY_PATH.
+          unset LD_LIBRARY_PATH PYTHONHOME PYTHONPATH
+          gdb --version
+          gdb -nx --batch -ex 'python import gdb.dap'
+          SKIP_LSP=1 /usr/bin/python3 -u tests/protocols.py
 
       - name: Record validation results
         if: ${{ !cancelled() }}
@@ -146,6 +157,7 @@ jobs:
           | Geração do instalador | ${{ steps.installer.outcome || 'skipped' }} |
           | CLI e aplicação nativas | ${{ steps.distribution.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
+          | Depuração GDB/DAP (Linux) | ${{ steps.dap.outcome || 'skipped' }} |
           | Provedores autenticados, SSH real e Docker | Execução opcional fora da CI |
           EOF
 
