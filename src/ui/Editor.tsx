@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   EditorView,
   lineNumbers,
@@ -61,7 +61,8 @@ import {
   toggleSplit,
   useApp,
 } from '../lib/store'
-import { FileIcon, IconButton } from './common'
+import { Button, FileIcon, IconButton } from './common'
+import { reconnectFile } from './Remote'
 import { EditorHome } from './Welcome'
 import type { Tab } from '../lib/types'
 
@@ -404,12 +405,54 @@ function Pane({ pane }: { pane: 'active' | 'second' }) {
             ))}
             {file.external && <span className="warning">Alterado no disco</span>}
           </div>
-          <Buffer tab={file} pane={pane} />
+          {file.remoteRoot && <RemoteDestination tab={file} />}
+          {file.remoteError && <RemoteNotice tab={file} key={file.id} />}
+          {!file.remoteUnloaded && <Buffer tab={file} pane={pane} />}
         </>
       ) : (
         <EditorHome />
       )}
     </section>
+  )
+}
+function RemoteDestination({ tab }: { tab: Tab }) {
+  const name = useApp((s) => s.config?.environments.find((env) => env.id === tab.remote)?.name)
+  const root = tab.remoteRoot ?? ''
+  const separator = root.includes('\\') ? '\\' : '/'
+  const path = root.replace(/[\\/]+$/, '') + separator + tab.path.split('/').join(separator)
+  const label =
+    (tab.remoteError ? 'Último destino confirmado' : 'Destino confirmado') + ' · ' + (name || tab.remote)
+  return (
+    <div className="row remote-notice remote-destination">
+      <span>{label}</span>
+      <code title={path} dir="ltr">
+        {path}
+      </code>
+    </div>
+  )
+}
+
+function RemoteNotice({ tab }: { tab: Tab }) {
+  const [busy, setBusy] = useState(false)
+  async function reconnect() {
+    setBusy(true)
+    try {
+      await reconnectFile(tab)
+    } catch (error) {
+      fail(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row remote-notice" role="status">
+      <span className="warning" title={tab.remoteError}>
+        Ambiente indisponível{tab.dirty ? ' · edição preservada' : ''}
+      </span>
+      <Button disabled={busy} onClick={() => void reconnect()}>
+        {busy ? 'Reconectando…' : 'Reconectar ambiente'}
+      </Button>
+    </div>
   )
 }
 export default function Editor() {

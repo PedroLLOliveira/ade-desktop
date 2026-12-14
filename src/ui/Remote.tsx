@@ -137,8 +137,8 @@ export function RemoteBrowser() {
             )}
             {info && (
               <small>
-                Auxiliar ADE {info.release} · Ctrl S grava diretamente neste ambiente. As abas remotas
-                permanecem abertas até sair do workspace.
+                Auxiliar ADE {info.release} · Ctrl S grava diretamente neste ambiente. As abas remotas são
+                restauradas ao reabrir o projeto.
               </small>
             )}
           </div>
@@ -148,7 +148,46 @@ export function RemoteBrowser() {
   )
 }
 
-// Compare hashes grouped by destination. Never discard dirty edits on a remote change.
+export async function reconnectFile(tab: Tab) {
+  const workspace = get().workspace?.id
+  if (!workspace || !tab.remote || !tab.remoteKey) return
+  const current = () => get().workspace?.id === workspace && get().tabs.find((t) => t.id === tab.id)
+  try {
+    const info = await call<Connection>('remote', {
+      workspace,
+      environment: tab.remote,
+      root: tab.root,
+      op: 'hello',
+    })
+    if (info.key !== tab.remoteKey) throw Error('O destino mudou. Abra o arquivo no ambiente desejado.')
+    const disk = await fileCall<TextFile | null>(workspace, tab, 'read', { missingOk: true })
+    const latest = current()
+    if (!latest) return
+    if (disk && (!latest.dirty || latest.remoteUnloaded)) {
+      editTab(tab.id, {
+        base: disk.content,
+        content: disk.content,
+        hash: disk.hash,
+        external: false,
+        remoteRoot: info.root,
+        remoteError: undefined,
+        remoteUnloaded: false,
+      })
+    } else {
+      if (!disk && latest.remoteUnloaded) throw Error('O arquivo não existe mais no destino.')
+      editTab(tab.id, {
+        external: disk?.hash !== latest.hash,
+        remoteRoot: info.root,
+        remoteError: undefined,
+      })
+    }
+  } catch (error) {
+    if (current()) editTab(tab.id, { remoteError: describe(error) })
+    throw error
+  }
+}
+
+// Compare hashes grouped by destination and preserve dirty buffers on recovery.
 export function useRemoteWatch() {
   const ws = useApp((s) => s.workspace)
   const count = useApp((s) => s.tabs.filter((t) => t.remote).length)
@@ -156,7 +195,6 @@ export function useRemoteWatch() {
     if (!ws?.trusted || !count) return
     let stopped = false,
       busy = false
-    const failed = new Set<string>()
     async function tick() {
       if (busy || stopped || get().workspace?.id !== ws?.id || !ws?.trusted) return
       busy = true
@@ -165,7 +203,7 @@ export function useRemoteWatch() {
         if (tab.remoteKey) groups.set(tab.remoteKey, [...(groups.get(tab.remoteKey) || []), tab])
       }
       try {
-        for (const [key, tabs] of groups) {
+        for (const tabs of groups.values()) {
           try {
             for (let i = 0; i < tabs.length; i += 64) {
               const part = tabs.slice(i, i + 64)
@@ -175,9 +213,13 @@ export function useRemoteWatch() {
               if (stopped) return
               for (const t of part) {
                 const tab = get().tabs.find((v) => v.id === t.id)
-                if (!tab || tab.hash === hashes[tab.path]) continue
-                if (tab.dirty || !hashes[tab.path]) {
-                  editTab(tab.id, { external: true })
+                if (!tab) continue
+                const hash = hashes[tab.path]
+                if (!hash || tab.dirty || tab.hash === hash) {
+                  if (tab.remoteUnloaded && !hash) continue
+                  const external = tab.hash !== hash
+                  if (tab.external !== external || tab.remoteError)
+                    editTab(tab.id, { external, remoteError: undefined })
                   continue
                 }
                 const file = await fileCall<TextFile>(ws.id, tab, 'read')
@@ -187,13 +229,18 @@ export function useRemoteWatch() {
                     base: file.content,
                     content: file.content,
                     external: false,
+                    remoteError: undefined,
+                    remoteUnloaded: false,
                   })
               }
             }
-            failed.delete(key)
           } catch (error) {
-            if (!stopped && !failed.has(key)) fail(error)
-            failed.add(key)
+            if (stopped) return
+            for (const source of tabs) {
+              const tab = get().tabs.find((t) => t.id === source.id)
+              if (tab && tab.remoteError !== describe(error))
+                editTab(tab.id, { remoteError: describe(error) })
+            }
           }
         }
       } finally {

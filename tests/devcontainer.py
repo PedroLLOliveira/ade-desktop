@@ -7,10 +7,12 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from driver import CLI, ROOT, Client
 from sdk import configure, files
+from remote_recovery import recover, wait_until_started
 
 
 def helper_files(folder):
@@ -66,7 +68,6 @@ def exercise(c):
             "docker",
             "run",
             "--detach",
-            "--rm",
             "--pull=never",
             "--init",
             "--network=none",
@@ -104,7 +105,21 @@ def exercise(c):
                 "helper": command,
             },
         )
-        files(c, remote)
+        target, run = files(c, remote)
+
+        def docker(action):
+            subprocess.run(
+                ["docker", action, instance], check=True, stdout=subprocess.DEVNULL
+            )
+
+        def disconnect(verify):
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                result = executor.submit(verify)
+                wait_until_started(remote)
+                docker("kill")
+                return result.result(timeout=20)
+
+        recover(c, remote, target, run, disconnect, lambda: docker("start"))
         print("OK Dev Containers CLI e auxiliar Linux em contêiner sem rede")
     finally:
         subprocess.run(

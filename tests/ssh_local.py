@@ -10,6 +10,7 @@ from pathlib import Path
 import asyncssh
 from driver import CLI, Client
 from sdk import VERIFY_FILE, configure, files
+from remote_recovery import INTERRUPT, recover
 
 
 async def main(tmp):
@@ -21,14 +22,20 @@ async def main(tmp):
     private.write_bytes(key.export_private_key())
     private.chmod(0o600)
 
+    offline = False
+
     class Server(asyncssh.SSHServer):
+        def connection_made(self, connection):
+            if offline:
+                connection.abort()
+
         def public_key_auth_supported(self):
             return True
 
         def validate_public_key(self, username, public):
             return username == "fixture" and public == key.convert_to_public()
 
-    allowed = [[str(CLI), "helper"], VERIFY_FILE]
+    allowed = [[str(CLI), "helper"], VERIFY_FILE, INTERRUPT]
 
     async def serve(session):
         parts = shlex.split(session.command)
@@ -42,6 +49,18 @@ async def main(tmp):
         p = await asyncio.create_subprocess_exec(
             *parts[6:], cwd=destination, stdin=-1, stdout=-1, stderr=-1
         )
+        if parts[6:] == INTERRUPT:
+            nonlocal offline
+            marker = destination / "attempts.txt"
+            for _ in range(100):
+                if marker.exists() and marker.read_text() == "started\n":
+                    break
+                await asyncio.sleep(0.05)
+            p.terminate()
+            await p.wait()
+            offline = True
+            session.channel.get_connection().abort()
+            return
         stdout, stderr = await p.communicate(await session.stdin.read())
         session.stdout.write(stdout)
         session.stderr.write(stderr)
@@ -93,11 +112,25 @@ async def main(tmp):
                 }
                 cfg = configure(c, env)
                 allowed.append(cfg["adapters"][1]["command"])
-                files(c, destination)
+                target, run = files(c, destination)
+
+                async def restore():
+                    nonlocal offline
+                    offline = False
+
+                recover(
+                    c,
+                    destination,
+                    target,
+                    run,
+                    lambda verify: verify(),
+                    lambda: asyncio.run_coroutine_threadsafe(restore(), loop).result(),
+                )
                 print(
                     "OK cliente OpenSSH, sessão efêmera com chave exclusiva, diretório com espaços e apóstrofos"
                 )
 
+        loop = asyncio.get_running_loop()
         try:
             await asyncio.to_thread(test)
         finally:

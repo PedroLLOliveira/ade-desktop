@@ -107,7 +107,7 @@ def files(c, remote):
     print(
         "OK auxiliar v1, edição, observação, conflito, pesquisa, execução e verificação"
     )
-    return target
+    return target, end["id"]
 
 
 def exercise(c, path):
@@ -144,7 +144,7 @@ def exercise(c, path):
     print(
         "OK manifesto, provedor em processo, custo zero, tokens desconhecidos e revisão de exportação"
     )
-    target = files(c, path)
+    target, _ = files(c, path)
     c.call(
         "ptyStart",
         workspace=c.ws,

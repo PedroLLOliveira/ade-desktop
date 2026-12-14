@@ -37,6 +37,9 @@ export interface Tab extends TextFile {
   id: string
   base: string
   external?: boolean
+  remoteRoot?: string
+  remoteError?: string
+  remoteUnloaded?: boolean
   dirty: boolean
 }
 export interface Named {
@@ -247,6 +250,7 @@ export interface Review {
   bufferOnly: boolean
 }
 export interface CheckResult {
+  uncertain?: boolean
   code: number
   command: string
   duration: number

@@ -346,6 +346,11 @@ export function Verification({ run }: { run: Run }) {
   const [revision, reload] = useState(0)
   const [page, show] = useState<{ count: number; check: CheckResult | null }>()
   const last = page?.check
+  const remote = useApp((s) =>
+    ['ssh', 'wsl', 'devcontainer', 'extension'].includes(
+      s.config?.environments.find((env) => env.id === run.environment)?.kind || '',
+    ),
+  )
   useEffect(() => {
     let mounted = true
     void call<{ count: number; check: CheckResult | null }>('checks', { id: run.id, offset })
@@ -358,6 +363,7 @@ export function Verification({ run }: { run: Run }) {
     }
   }, [run.id, offset, revision])
   async function verify() {
+    if (busy || !command.trim()) return
     working(true)
     try {
       await call<CheckResult>('verify', { id: run.id, command })
@@ -388,7 +394,8 @@ export function Verification({ run }: { run: Run }) {
       {last && (
         <details open>
           <summary className={last.code === 0 ? 'positive' : 'negative'} title={last.command}>
-            Saída {last.code} · {last.duration} ms · {timestamp(last.started)} · {last.command}
+            {last.uncertain ? 'Resultado incerto' : 'Saída ' + last.code} · {last.duration} ms ·{' '}
+            {timestamp(last.started)} · {last.command}
           </summary>
           {page.count > 1 && (
             <div className="row">
@@ -410,6 +417,12 @@ export function Verification({ run }: { run: Run }) {
                 Próxima
               </Button>
             </div>
+          )}
+          {(last.uncertain || (remote && last.code !== 0)) && (
+            <p className="notice">
+              Se houve uma desconexão, confira os efeitos no destino antes de executar novamente. A ADE não
+              repete verificações automaticamente.
+            </p>
           )}
           <pre className="scroll">{last.stdout + last.stderr}</pre>
         </details>
