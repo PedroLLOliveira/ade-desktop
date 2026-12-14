@@ -14,7 +14,14 @@ def exercise(d, base):
     text = remote / "src/orbita.mjs"
     text.write_text("const distancia = 1\n")
     env = example(remote)
-    env["helper"] = [str(CLI)]
+    offline = base / "offline"
+    launcher = base / "helper.py"
+    launcher.write_text(
+        "import os, pathlib, sys\n"
+        "if pathlib.Path(sys.argv[1]).exists(): sys.exit('Conexão interrompida')\n"
+        "os.execv(sys.argv[2], [sys.argv[2], 'helper'])\n"
+    )
+    env["helper"] = ["python3", str(launcher), str(offline), str(CLI), "helper"]
     cfg = cli("workspace", workspace=ws["id"])["config"]
     cfg["environments"].append(env)
     cli("saveConfig", workspace=ws["id"], config=cfg)
@@ -50,14 +57,47 @@ def exercise(d, base):
     d.js("document.querySelector('.cm-content').focus()")
     d.key("\ue011")
     d.type_keys("//local ")
+    offline.touch()
+    d.wait(
+        "document.querySelector('.remote-notice')?.innerText.includes('edição preservada')",
+        12,
+    )
     text.write_text("const externa = 3\n")
+    d.key("\ue009", "s")
+    assert text.read_text() == "const externa = 3\n"
+    assert "//local " in d.js("return document.querySelector('.cm-content').innerText")
+    offline.unlink()
+    d.button("Reconectar ambiente")
+    d.wait("!document.querySelector('.remote-notice')")
+    d.js("document.querySelector('.cm-content').focus()")
     d.key("\ue009", "s")
     d.wait("!!document.querySelector('dialog[aria-label^=Conciliar]')")
     assert text.read_text() == "const externa = 3\n"
     assert file.read_text() == original
     d.capture("remote-conflict")
+    d.text("dialog textarea", "//local const externa = 3\n")
+    d.button("Voltar ao editor com o resultado")
+    d.js("document.querySelector('.cm-content').focus()")
+    d.key("\ue009", "s")
+    d.wait("!document.querySelector('.file-tab .dirty')")
+    assert text.read_text() == "//local const externa = 3\n"
+    d.wait("!!document.querySelector('.file-tab.selected')")
+    d.wait("document.querySelector('.cm-content')?.innerText.includes('//local')")
+    # The saved layout restores the remote reference even while the helper is down.
+    d.wait("!!document.querySelector('.file-tab[title=\"src/orbita.mjs\"]')")
+    layout = d.call("workspace", workspace=ws["id"])["layout"]
+    assert any(source.get("remote") == "other" for source in layout["tabs"]), layout
+    d.close()
+    offline.touch()
+    d.start()
+    d.wait("!!document.querySelector('.remote-notice')")
+    assert not d.js("return !!document.querySelector('.cm-content')")
+    offline.unlink()
+    d.button("Reconectar ambiente")
+    d.wait("document.querySelector('.cm-content')?.innerText.includes('//local')")
+    assert file.read_text() == original
     print(
-        "OK aba remota, Ctrl S, acompanhamento de alteração externa, colisão e preservação da pasta local"
+        "OK aba remota, Ctrl S, acompanhamento de alteração externa, desconexão, conflito, reabertura e preservação da pasta local"
     )
 
 

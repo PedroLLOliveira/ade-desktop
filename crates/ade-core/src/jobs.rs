@@ -461,8 +461,17 @@ impl Core {
             "checkStarted",
             json!({"operation":operation,"command":command}),
         )?;
-        let (code, out, err) = process::capture(spec, b"", 1024 * 1024, 300).await?;
-        let result = json!({"operation":operation,"command":command,"started":started,"duration":now()-started,"code":code,"stdout":out,"stderr":err});
+        let (code, out, err, uncertain) = match process::capture(spec, b"", 1024 * 1024, 300).await
+        {
+            Ok((code, out, err)) => (
+                code,
+                out,
+                err,
+                code < 0 || (env.kind == "ssh" && code == 255),
+            ),
+            Err(error) => (-1, String::new(), format!("{error:#}"), true),
+        };
+        let result = json!({"operation":operation,"command":command,"started":started,"duration":now()-started,"code":code,"stdout":out,"stderr":err,"uncertain":uncertain});
         let path = self.dir(id)?.join("checks.json");
         let _guard = lock(&self.0.filesystem);
         let mut history: Vec<Value> = if path.exists() {
@@ -472,7 +481,7 @@ impl Core {
         };
         history.push(result.clone());
         fs::write(path, serde_json::to_vec_pretty(&history)?)?;
-        self.event(id,"check",json!({"operation":operation,"code":code,"command":command,"stdout":clip(&out,8192),"stderr":clip(&err,4096)}))?;
+        self.event(id,"check",json!({"operation":operation,"code":code,"uncertain":uncertain,"command":command,"stdout":clip(&out,8192),"stderr":clip(&err,4096)}))?;
         Ok(result)
     }
     pub async fn verify(&self, id: &str, command: &str) -> Result<Value> {

@@ -142,4 +142,6 @@ echo '{"version":1,"id":"1","method":"hello","params":{}}' | ade helper
 
 Os métodos são `hello`, `list`, `read`, `write`, `mkdir`, `search`, `watch` e `state`. No núcleo, chame `remote` com `op:"hello"` e repasse a chave `key` devolvida como `remoteKey` nas operações seguintes. Mudanças na configuração do destino invalidam essa chave. A operação `watch` aceita até 64 caminhos por chamada.
 
+Se a conexão cair, a aba remota mantém as edições em memória. Use **Reconectar ambiente** para consultar novamente o destino. Se o arquivo também mudou no destino, salvar abre a comparação antes de gravar. Ao reabrir o projeto, a ADE recupera as referências das abas remotas. Salve as edições antes de fechar o projeto. Quando a saída de uma verificação for interrompida, confira os efeitos no destino antes de iniciar outra verificação. A ADE registra o resultado disponível e não repete o comando automaticamente.
+
 As tarefas nesses destinos usam o modo **Checkout atual**, com confirmação e comparação do estado remoto antes e depois. Prefira um checkout remoto dedicado. Anexos e perfis ainda são obtidos das raízes locais. A integração e a aplicação de patches isolados usam áreas locais. O Runtime ADE atua em arquivos locais ou na montagem Docker.

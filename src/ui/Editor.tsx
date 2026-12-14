@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   EditorView,
   lineNumbers,
@@ -61,7 +61,8 @@ import {
   toggleSplit,
   useApp,
 } from '../lib/store'
-import { FileIcon, IconButton } from './common'
+import { Button, FileIcon, IconButton } from './common'
+import { reconnectFile } from './Remote'
 import { EditorHome } from './Welcome'
 import type { Tab } from '../lib/types'
 
@@ -404,12 +405,36 @@ function Pane({ pane }: { pane: 'active' | 'second' }) {
             ))}
             {file.external && <span className="warning">Alterado no disco</span>}
           </div>
-          <Buffer tab={file} pane={pane} />
+          {file.remoteError && <RemoteNotice tab={file} key={file.id} />}
+          {!file.remoteUnloaded && <Buffer tab={file} pane={pane} />}
         </>
       ) : (
         <EditorHome />
       )}
     </section>
+  )
+}
+function RemoteNotice({ tab }: { tab: Tab }) {
+  const [busy, setBusy] = useState(false)
+  async function reconnect() {
+    setBusy(true)
+    try {
+      await reconnectFile(tab)
+    } catch (error) {
+      fail(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="row remote-notice" role="status">
+      <span className="warning" title={tab.remoteError}>
+        Ambiente indisponível{tab.dirty ? ' · edição preservada' : ''}
+      </span>
+      <Button disabled={busy} onClick={() => void reconnect()}>
+        {busy ? 'Reconectando…' : 'Reconectar ambiente'}
+      </Button>
+    </div>
   )
 }
 export default function Editor() {

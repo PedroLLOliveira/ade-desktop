@@ -227,7 +227,10 @@ export async function persist() {
   await call('saveState', {
     workspace: workspace.id,
     key: 'layout',
-    data: { ...layout, tabs: tabs.filter((t) => !t.remote).map(({ root, path }) => ({ root, path })) },
+    data: {
+      ...layout,
+      tabs: tabs.map(({ root, path, remote, remoteKey }) => ({ root, path, remote, remoteKey })),
+    },
   })
 }
 let saveTimer: number | undefined
@@ -366,9 +369,18 @@ export async function activate(id: string, sample = false) {
           ]
         : options.tabs
     const restored = await Promise.allSettled(
-      sources
-        .slice(0, 50)
-        .map(async (s) => toTab(s, await call<TextFile>('read', { workspace: id, ...s }))),
+      sources.slice(0, 50).map(async (s) => {
+        try {
+          return toTab(s, await fileCall<TextFile>(id, s, 'read'))
+        } catch (error) {
+          if (!s.remote || !s.remoteKey) throw error
+          return {
+            ...toTab(s, { ...s, content: '', hash: '' }),
+            remoteUnloaded: true,
+            remoteError: describe(error),
+          }
+        }
+      }),
     )
     const tabs = restored.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
     if (!tabs.some((t) => t.id === options.active)) options.active = tabs[0]?.id || ''
@@ -514,7 +526,8 @@ export function editTab(id: string, patch: Partial<Tab>) {
 }
 export async function saveTab(tab = currentTab()) {
   const workspace = get().workspace?.id
-  if (!tab || !workspace || !tab.dirty) return
+  if (!tab || !workspace || !tab.dirty || tab.remoteUnloaded) return
+  if (tab.remoteError) return message('Reconecte o ambiente antes de salvar.', true)
   try {
     const result = await fileCall<{ hash: string }>(workspace, tab, 'write', {
       content: tab.content,
@@ -524,7 +537,9 @@ export async function saveTab(tab = currentTab()) {
     editTab(tab.id, { hash: result.hash, base: tab.content, external: false })
     void refreshGit().catch(fail)
   } catch (error) {
+    if (get().workspace?.id !== workspace) return
     if (!describe(error).includes('CONFLITO')) {
+      if (tab.remote) editTab(tab.id, { remoteError: describe(error) })
       fail(error)
       return
     }
@@ -547,7 +562,8 @@ export async function saveTab(tab = currentTab()) {
       current: disk.content,
       proposed: tab.content,
     })
-    set({ draftConflict: { tab, disk, ...merged } })
+    if (get().workspace?.id === workspace && get().tabs.find((t) => t.id === tab.id) === tab)
+      set({ draftConflict: { tab, disk, ...merged } })
   }
 }
 export async function closeTab(id: string) {
