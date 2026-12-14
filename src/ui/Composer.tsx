@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   BookOpen,
@@ -177,6 +177,12 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const config = useApp((s) => s.config!)
   const workspace = useApp((s) => s.workspace!)
   const task = useApp((s) => s.task)
+  const focus = useApp((s) => s.taskFocus)
+  const input = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (!focus || !get().taskOpen || (compact ? get().page !== 'editor' : get().page !== 'runs')) return
+    input.current?.focus()
+  }, [focus, compact])
   const [more, toggle] = useState(!compact)
   const [busy, working] = useState(false)
   const [preview, show] = useState<Composed>()
@@ -221,8 +227,12 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           <span className="agent-symbol">
             <Sparkles size={21} />
           </span>
-          <h2>Nova tarefa</h2>
-          <p>Escolha o executor e descreva o trabalho.</p>
+          <h2>{task.excerpt ? 'Trecho do editor' : 'Nova tarefa'}</h2>
+          <p>
+            {task.excerpt
+              ? 'Revise a sugestão antes de alterar o editor.'
+              : 'Para trabalhar em um trecho, selecione o código e use Ctrl I.'}
+          </p>
         </div>
       )}
       {task.previous && (
@@ -294,6 +304,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             options={config.environments}
             onChange={setEnvironment}
             label="Ambiente da tarefa"
+            disabled={!!task.excerpt}
           />
         </div>
         {workspace.roots.length > 1 && (
@@ -305,6 +316,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
               options={workspace.roots.map((p, i) => ({ id: String(i), name: basename(p) }))}
               onChange={(v) => setRoot(Number(v))}
               label="Raiz da tarefa"
+              disabled={!!task.excerpt}
             />
           </div>
         )}
@@ -316,6 +328,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             options={modes}
             onChange={(mode) => setTask({ mode: mode as TaskRequest['mode'] })}
             label="Acesso"
+            disabled={!!task.excerpt}
           />
         </div>
       </div>
@@ -417,9 +430,25 @@ export function Composer({ compact = false }: { compact?: boolean }) {
         </div>
       )}
       <div className="task-input">
+        {task.excerpt && (
+          <div className="excerpt">
+            <div className="row">
+              <FileCode2 size={14} />
+              <b title={task.excerpt.path}>
+                {basename(task.excerpt.path)} · L{task.excerpt.line}
+              </b>
+              <div className="grow" />
+              <IconButton icon={X} title="Remover trecho" onClick={() => setTask({ excerpt: undefined })} />
+            </div>
+            <pre className="scroll">{task.excerpt.text}</pre>
+          </div>
+        )}
         <textarea
+          ref={input}
           aria-label="Tarefa"
-          placeholder="Descreva uma tarefa ou faça uma pergunta…"
+          placeholder={
+            task.excerpt ? 'Como o trecho deve mudar?' : 'Descreva uma tarefa ou faça uma pergunta…'
+          }
           rows={4}
           value={task.prompt}
           onChange={(e) => setTask({ prompt: e.target.value })}

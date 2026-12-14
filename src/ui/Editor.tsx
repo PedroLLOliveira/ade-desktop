@@ -36,10 +36,12 @@ import {
   FilePlus2,
   PanelRightClose,
   Save,
+  Sparkles,
   SplitSquareHorizontal,
   X,
 } from 'lucide-react'
 import { language } from '../lib/languages'
+import { excerptFrom } from '../lib/excerpts'
 import { languageServer, lsp } from '../lib/protocol'
 import {
   basename,
@@ -49,6 +51,10 @@ import {
   get,
   layout,
   newFile,
+  newTask,
+  navigate,
+  sendSelection,
+  goToLine,
   openFile,
   saveTab,
   set,
@@ -138,6 +144,20 @@ function makeState(tab: Tab) {
       serverComp.of([]),
       ...(tab.content.includes('\r\n') ? [EditorState.lineSeparator.of('\r\n')] : []),
       keymap.of([
+        {
+          key: 'Mod-i',
+          run: () => {
+            sendSelection()
+            return true
+          },
+        },
+        {
+          key: 'Mod-g',
+          run: () => {
+            void goToLine().catch(fail)
+            return true
+          },
+        },
         ...closeBracketsKeymap,
         ...defaultKeymap,
         ...searchKeymap,
@@ -184,6 +204,26 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
       },
     })
     ref.current = view
+    async function attach(e: Event) {
+      if ((e as CustomEvent).detail !== pane) return
+      if (tab.remote) throw Error('Abra um arquivo local para editar um trecho com o agente.')
+      const { from, to } = view.state.selection.main
+      if (view.state.selection.ranges.length !== 1) throw Error('Selecione um único trecho por vez.')
+      const content = view.state.sliceDoc()
+      const excerpt = await excerptFrom(
+        tab.path,
+        content,
+        view.state.sliceDoc(0, from).length,
+        view.state.sliceDoc(0, to).length,
+      )
+      if (view !== ref.current || view.state.sliceDoc() !== content || workspace !== get().workspace?.id)
+        return
+      const draft = get().task
+      navigate('editor')
+      newTask({ ...draft, root: tab.root, environment: 'local', mode: 'read', excerpt })
+    }
+    const listener = (e: Event) => void attach(e).catch(fail)
+    window.addEventListener('ade:selection', listener)
     if (cached) view.scrollDOM.scrollTop = cached.scroll
     if (get().focused === pane && get().page === 'editor' && !get().modal) {
       view.focus()
@@ -200,6 +240,7 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
         if (cache.size > 24) cache.delete(cache.keys().next().value!)
       } else cache.delete(key)
       ref.current = null
+      window.removeEventListener('ade:selection', listener)
       view.destroy()
     }
   }, [tab.id, pane, workspace])
@@ -313,6 +354,16 @@ function Pane({ pane }: { pane: 'active' | 'second' }) {
           ))}
         </div>
         <div className="tab-tools">
+          {file && !file.remote && (
+            <IconButton
+              icon={Sparkles}
+              title="Enviar seleção ao agente (Ctrl I)"
+              onClick={() => {
+                set({ focused: pane })
+                sendSelection()
+              }}
+            />
+          )}
           {file?.dirty && (
             <IconButton
               icon={Save}

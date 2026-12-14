@@ -39,6 +39,7 @@ import {
   currentTab,
   fail,
   get,
+  goToLine,
   layout,
   navigate,
   newFile,
@@ -46,12 +47,16 @@ import {
   openFile,
   openTerminal,
   openWorkspace,
+  reopenTab,
   sample,
   saveTab,
+  saveAll,
+  sendSelection,
   set,
   setEnvironment,
   settings,
   showSide,
+  toggleAssistant,
   toggleSplit,
   trust,
   useApp,
@@ -90,6 +95,11 @@ const commands: Command[] = [
   { label: 'Trocar workspace', run: () => palette('workspace'), global: true },
   { label: 'Novo arquivo', shortcut: 'Ctrl N', run: () => newFile() },
   { label: 'Salvar arquivo', shortcut: 'Ctrl S', run: () => saveTab() },
+  { label: 'Salvar todos os arquivos', shortcut: 'Ctrl Shift S', run: saveAll },
+  { label: 'Reabrir aba fechada', shortcut: 'Ctrl Shift T', run: reopenTab },
+  { label: 'Ir para linha', shortcut: 'Ctrl G', run: goToLine },
+  { label: 'Enviar seleção ao agente', shortcut: 'Ctrl I', run: sendSelection },
+  { label: 'Alternar painel do agente', shortcut: 'Ctrl Alt L', run: toggleAssistant },
   { label: 'Fechar aba', shortcut: 'Ctrl W', run: () => closeTab(currentTab()?.id || '') },
   { label: 'Buscar arquivo', shortcut: 'Ctrl P', run: () => palette('files') },
   { label: 'Buscar no workspace', shortcut: 'Ctrl Shift F', run: () => showSide('search', false) },
@@ -400,11 +410,10 @@ export function Header() {
             <IconButton
               title="Painel do agente"
               icon={PanelRight}
-              className={opts.assistant && page === 'editor' ? 'on' : ''}
-              onClick={() => {
-                navigate('editor')
-                layout({ assistant: !opts.assistant || page !== 'editor' })
-              }}
+              className={
+                opts.assistant && page === 'editor' && (!opts.showSide || innerWidth > 1000) ? 'on' : ''
+              }
+              onClick={toggleAssistant}
             />
             <span className="divider" />
           </>

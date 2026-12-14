@@ -368,6 +368,18 @@ pub enum Mode {
     Direct,
 }
 
+/// The selected text is a frozen piece of the editor, including unsaved changes.
+/// Offsets use UTF-16 to match the WebView. The hash covers the complete buffer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditorExcerpt {
+    pub path: String,
+    pub text: String,
+    pub start: usize,
+    pub line: usize,
+    pub hash: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -387,6 +399,8 @@ pub struct Request {
     pub resume: bool,
     pub inputs: Vec<String>,
     pub direct_approved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<EditorExcerpt>,
 }
 
 impl Default for Request {
@@ -408,6 +422,7 @@ impl Default for Request {
             resume: false,
             inputs: vec![],
             direct_approved: false,
+            excerpt: None,
         }
     }
 }

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "adapters": [
+    { "id": "versoes", "name": "Conferir versões", "kind": "cli", "command": ["node", "scripts/versions.mjs", "--task"] }
+  ],
+  "agents": [
+    { "id": "entrega", "name": "ADE · Preparar versão", "runtime": "versoes", "role": "Alinhar os manifestos da distribuição", "tools": [], "timeout": 60 },
+    { "id": "desenvolver", "name": "ADE · Desenvolvimento", "runtime": "codex", "role": "Implementar e validar uma mudança na ADE", "tools": ["read", "search", "write", "command"], "timeout": 1800 }
+  ],
+  "profiles": [
+    { "id": "produto", "name": "ADE Desktop", "instructions": "Preserve os dados locais, os atalhos e o protocolo da CLI. Para alterações de comportamento inclua um teste de regressão.", "sources": [{ "root": 0, "path": "docs/arquitetura.md" }] }
+  ]
+}

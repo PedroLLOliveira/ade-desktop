@@ -86,6 +86,30 @@ impl Setup {
     }
 }
 #[tokio::test]
+async fn editor_excerpt_is_frozen_and_read_only() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut req = s.request("a");
+    req.mode = Mode::Read;
+    req.excerpt = Some(ade_core::EditorExcerpt {
+        path: "app.txt".into(),
+        text: "editado".into(),
+        start: 4,
+        line: 2,
+        hash: sha(b"123\neditado"),
+    });
+    let input = s.core.compose(req.clone())?;
+    assert!(input.composed.contains("editado"));
+    assert!(!input.composed.contains("123\neditado"));
+    assert!(!input.has("write"));
+    req.mode = Mode::Isolated;
+    assert!(s.core.compose(req.clone()).is_err());
+    req.mode = Mode::Read;
+    req.excerpt.as_mut().unwrap().path = "../outside".into();
+    assert!(s.core.compose(req).is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn parallel_worktrees_three_way_review_and_manual_change() -> Result<()> {
     let s = Setup::new(true).await?;
     let first = s.core.start(s.request("a"))?;

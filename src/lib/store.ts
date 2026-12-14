@@ -133,6 +133,8 @@ type State = {
   refresh: number
   task: TaskRequest
   taskOpen: boolean
+  taskFocus: number
+  closedTabs: Source[]
   draftConflict?: { tab: Tab; disk: TextFile; merged: string; conflict: boolean }
   terminals: TerminalSession[]
   terminalId: string
@@ -153,6 +155,8 @@ export const useApp = create<State>(() => ({
   refresh: 0,
   task: emptyTask,
   taskOpen: false,
+  taskFocus: 0,
+  closedTabs: [],
   terminals: [],
   terminalId: '',
   diagnostics: [],
@@ -392,6 +396,8 @@ export async function activate(id: string, sample = false) {
       page: 'editor',
       task,
       taskOpen: false,
+      closedTabs: [],
+      draftConflict: undefined,
       focused: 'active',
       runs,
       output: '',
@@ -543,8 +549,54 @@ export async function closeTab(id: string) {
   const fallback = tabs[Math.max(0, index - 1)]?.id || ''
   const active = s.layout.active === id ? fallback : s.layout.active
   const second = s.layout.second === id ? '' : s.layout.second
-  set({ tabs, focused: 'active' })
+  const { root, path, remote, remoteKey } = s.tabs[index]
+  set({
+    tabs,
+    focused: 'active',
+    closedTabs: [{ root, path, remote, remoteKey }, ...s.closedTabs.filter((t) => keyOf(t) !== id)].slice(
+      0,
+      16,
+    ),
+  })
   layout({ active, second, split: !!second && s.layout.split })
+}
+export async function reopenTab() {
+  const { closedTabs } = get()
+  if (!closedTabs.length) return message('Nenhuma aba fechada neste projeto.')
+  set({ closedTabs: closedTabs.slice(1) })
+  await openFile(closedTabs[0])
+}
+export async function saveAll() {
+  const workspace = get().workspace?.id
+  for (const { id } of get().tabs.filter((t) => t.dirty)) {
+    if (get().workspace?.id !== workspace) return
+    const current = get().tabs.find((t) => t.id === id)
+    if (!current) continue
+    await saveTab(current)
+    if (get().tabs.find((t) => t.id === id)?.dirty) return
+  }
+}
+export async function goToLine() {
+  const tab = currentTab()
+  if (!tab) return message('Abra um arquivo para navegar.')
+  const text = await requestText('Ir para linha', 'Linha ou linha:coluna', String(get().cursor.line))
+  if (!text) return
+  if (!/^[1-9]\d*(?::[1-9]\d*)?$/.test(text.trim()))
+    throw Error('Use uma linha positiva, por exemplo 15 ou 15:2.')
+  const [line, column = 1] = text.trim().split(':').map(Number)
+  if (line > tab.content.split('\n').length || !Number.isSafeInteger(column))
+    throw Error('Posição fora do arquivo.')
+  if (get().tabs.includes(tab)) await openFile(tab, line, column)
+}
+export function toggleAssistant() {
+  const s = get()
+  const visible = s.page === 'editor' && s.layout.assistant && (!s.layout.showSide || innerWidth > 1000)
+  navigate('editor')
+  layout({ assistant: !visible })
+}
+export function sendSelection() {
+  if (!currentTab()) return message('Abra um arquivo e selecione o código.')
+  window.dispatchEvent(new CustomEvent('ade:selection', { detail: get().focused }))
 }
 export async function newFile(dir = '', root = get().layout.root, folder = false) {
   const workspace = get().workspace?.id
@@ -582,6 +634,7 @@ export function newTask(patch: Partial<TaskRequest> = {}) {
       ...patch,
     },
     taskOpen: true,
+    taskFocus: s.taskFocus + 1,
   })
   layout({ assistant: true, selection: '' })
 }
@@ -595,6 +648,7 @@ export function updateRun(run: Run) {
   set((s) => ({ runs: mergeRun(s.runs, run) }))
 }
 export async function startTask(task = get().task) {
+  if (task.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
   if (!(await trust())) return
   if (
     task.mode === 'direct' &&
@@ -609,7 +663,15 @@ export async function startTask(task = get().task) {
   layout({ defaults: { agent, profile, runtime, provider, model } })
   updateRun(run)
   selectRun(run.id)
-  setTask({ prompt: '', sources: [], inputs: [], previous: '', resume: false, directApproved: false })
+  setTask({
+    prompt: '',
+    sources: [],
+    inputs: [],
+    previous: '',
+    resume: false,
+    directApproved: false,
+    excerpt: undefined,
+  })
   if (get().page !== 'editor') navigate('runs')
   return run
 }
@@ -618,6 +680,7 @@ export async function continueTask(run: Run, resume = false) {
   newTask({
     ...input?.request,
     workspace: run.workspace,
+    excerpt: undefined,
     prompt: '',
     previous: run.id,
     resume,

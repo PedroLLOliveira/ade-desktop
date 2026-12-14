@@ -6,7 +6,7 @@ Ambiente de desenvolvimento para editar código, abrir terminais, executar agent
 
 ## Abrir no Linux
 
-Nesta entrega, a pasta `artifacts/` reúne o executável Linux x86_64, a CLI `ade`, o instalador Debian, o instalador de Windows x64, o SDK, o código-fonte e os hashes SHA-256. Na raiz do projeto com a distribuição pronta, execute
+Os pacotes de distribuição ficam em [Releases](https://github.com/PedroLLOliveira/ade-desktop/releases). Em um clone local, siga as instruções de compilação abaixo ou use a pasta `artifacts/` se já tiver gerado os pacotes. Para iniciar na raiz do projeto, execute
 
 ```sh
 ./scripts/start-linux.sh
@@ -44,11 +44,17 @@ Use Node.js para o exemplo. A tarefa é determinística e roda localmente. Nenhu
 | `Ctrl K` · `Ctrl /` | Paleta de comandos · lista de atalhos |
 | `Ctrl O` · `Ctrl P` | Abrir pasta · localizar arquivo |
 | `Ctrl N` · `Ctrl S` · `Ctrl W` | Novo arquivo · salvar · fechar aba |
+| `Ctrl Shift S` · `Ctrl Shift T` · `Ctrl G` | Salvar tudo · reabrir aba · ir para linha |
+| `Ctrl I` · `Ctrl Alt L` | Enviar seleção ao agente · alternar o painel do agente |
 | `Ctrl Shift F` · `Ctrl Shift G` | Buscar conteúdo · Git e histórico |
 | `Ctrl \` · `Alt Z` | Dividir o editor · quebra de linha |
 | `Ctrl Shift O` · `F12` | Símbolos · definição via LSP |
 | `Ctrl L` · `Ctrl Enter` | Nova tarefa · executar no campo da tarefa |
 | `Ctrl ,` | Configurações |
+
+## Editar uma seleção
+
+Selecione código em um arquivo local e use **Ctrl I**. A tarefa recebe o texto selecionado, inclusive edições ainda não salvas. Confira o agente, os documentos e as ferramentas em **Ver contexto**. O modo de leitura ainda permite que um agente com acesso a arquivos consulte o projeto. Na resposta, abra **Comparar trecho**, edite a proposta e escolha **Substituir no editor**. A ADE confere se o conteúdo do editor continua igual ao do pedido. Use **Ctrl S** para gravar.
 
 ## Conectar um agente
 

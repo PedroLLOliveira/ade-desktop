@@ -48,6 +48,7 @@ import {
 } from '../lib/store'
 import type { Details, Run, RunEvent } from '../lib/types'
 import { Composer, ContextPreview } from './Composer'
+import { ExcerptReview } from './ExcerptReview'
 import { Button, Dialog, Empty, IconButton, PageTitle, Spinner, StatusBadge } from './common'
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -458,6 +459,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
     else if (details?.input)
       await startTask({
         ...details.input.request,
+        excerpt: undefined,
         prompt: text,
         previous: run.id,
         inputs: [],
@@ -502,6 +504,9 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
             {history && <EventHistory id={run.id} events={details.events} />}
             {!live && details.run.status === run.status && (
               <div className="row wrap run-actions">
+                {run.status === 'completed' && details.input?.request.excerpt && !!details.result && (
+                  <ExcerptReview details={details} />
+                )}
                 {run.mode === 'isolated' && details.artifacts.includes('base.json') && (
                   <Button icon={FileDiff} onClick={() => navigate('review')}>
                     Revisar
@@ -651,7 +656,8 @@ export function Assistant() {
   const run = runs.find((r) => r.id === id)
   const open = useApp((s) => s.taskOpen)
   const [history, toggle] = useState(false)
-  useEffect(() => toggle(false), [id])
+  const focus = useApp((s) => s.taskFocus)
+  useEffect(() => toggle(false), [id, focus])
   return (
     <aside className="assistant" style={{ width: useApp((s) => s.layout.assistantWidth) }}>
       <div className="side-head">

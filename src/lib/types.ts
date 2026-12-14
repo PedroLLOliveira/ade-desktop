@@ -104,7 +104,15 @@ export interface Config {
   policy: Policy
 }
 export type Mode = 'read' | 'isolated' | 'direct'
+export interface EditorExcerpt {
+  path: string
+  text: string
+  start: number
+  line: number
+  hash: string
+}
 export interface TaskRequest {
+  excerpt?: EditorExcerpt
   workspace: string
   root: number
   agent: string

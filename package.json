@@ -1,6 +1,6 @@
 {
   "name": "ade-desktop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Ambiente de desenvolvimento e agentes",
   "private": true,
   "type": "module",
@@ -19,6 +19,8 @@
     "package:native": "node scripts/package-native.mjs",
     "prepare:tests": "bash scripts/prepare-tests.sh",
     "test:desktop": "bash scripts/test-desktop.sh",
+    "test:day": "bash scripts/test-day.sh",
+    "check:version": "node scripts/versions.mjs",
     "test:e2e": "bash scripts/test-e2e.sh",
     "test:matrix": "node tests/matrix/run.mjs",
     "test:rust": "node scripts/cargo.mjs test --locked --workspace",
