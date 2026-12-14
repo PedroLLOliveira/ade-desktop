@@ -61,23 +61,55 @@ class Boundary extends Component<{ children: ReactNode }, { error?: string }> {
 
 function useEvents() {
   useEffect(() => {
-    let fileTimer: number | undefined, eventTimer: number | undefined
-    const files = new Map<string, Source>()
-    const refresh = async () => {
-      const ws = get().workspace
-      if (!ws) return
-      const pending = Array.from(files.values())
-      files.clear()
-      set((s) => ({ refresh: s.refresh + 1 }))
-      void refreshGit().catch(fail)
-      for (const source of pending) {
-        const id = keyOf(source)
-        if (!get().tabs.some((t) => t.id === id)) continue
-        const disk = await call<TextFile>('read', { workspace: ws.id, ...source }).catch(() => null)
-        const tab = get().tabs.find((t) => t.id === id)
-        if (!tab || get().workspace?.id !== ws.id || tab.hash === disk?.hash) continue
-        if (tab.dirty || !disk) editTab(id, { external: true })
-        else editTab(id, { content: disk.content, base: disk.content, hash: disk.hash, external: false })
+    let gitTimer: number | undefined, eventTimer: number | undefined
+    let reading = false,
+      polling = false,
+      stopped = false
+    const pending = new Set<string>()
+    let pendingWorkspace: string | undefined
+    const openFiles = () => get().tabs.filter((tab) => !tab.remote)
+    const updateFiles = async (workspace: string, sources: Source[]) => {
+      if (stopped || get().workspace?.id !== workspace) return
+      if (pendingWorkspace !== workspace) pending.clear()
+      pendingWorkspace = workspace
+      for (const source of sources) pending.add(keyOf(source))
+      if (reading) return
+      reading = true
+      try {
+        while (pending.size && !stopped) {
+          const ids = new Set(pending)
+          pending.clear()
+          const current = pendingWorkspace
+          if (!current || get().workspace?.id !== current) return
+          for (const { id, root, path, hash } of openFiles()) {
+            if (!ids.has(id)) continue
+            const disk = await call<TextFile>('read', { workspace: current, root, path }).catch(() => null)
+            if (stopped || get().workspace?.id !== current) break
+            const tab = get().tabs.find((t) => t.id === id)
+            if (!tab || tab.hash !== hash) continue
+            if (disk?.hash === tab.hash) {
+              if (tab.external) editTab(id, { external: false })
+            } else if (tab.dirty || !disk) {
+              if (!tab.external) editTab(id, { external: true })
+            } else {
+              editTab(id, { content: disk.content, base: disk.content, hash: disk.hash, external: false })
+            }
+          }
+        }
+      } finally {
+        reading = false
+      }
+    }
+    const pollOpenFiles = async () => {
+      const workspace = get().workspace?.id
+      const files = openFiles().map(({ root, path, hash }) => ({ root, path, hash }))
+      if (!workspace || !files.length || polling) return
+      polling = true
+      try {
+        const sources = await call<Source[]>('watchOpen', { workspace, files })
+        await updateFiles(workspace, sources)
+      } finally {
+        polling = false
       }
     }
     const listeners = [
@@ -96,11 +128,31 @@ function useEvents() {
           set((s) => ({ events: s.events + 1 }))
         }, 100)
       }),
-      on<Source & { workspace: string }>('file', (e) => {
+      on<{ workspace: string; root: number; paths: string[]; rescan: boolean }>('files', (e) => {
         if (e.workspace !== get().workspace?.id) return
-        if (files.size < 1000) files.set(keyOf(e), { root: e.root, path: e.path })
-        clearTimeout(fileTimer)
-        fileTimer = window.setTimeout(() => void refresh().catch(fail), 250)
+        const paths = new Set(e.paths)
+        const sources = openFiles().filter(({ root, path }) => {
+          if (root !== e.root) return false
+          if (e.rescan || paths.has('')) return true
+          for (let part = path; part;) {
+            if (paths.has(part)) return true
+            const slash = part.lastIndexOf('/')
+            part = slash < 0 ? '' : part.slice(0, slash)
+          }
+          return false
+        })
+        void updateFiles(e.workspace, sources).catch(fail)
+        set((s) => ({ refresh: s.refresh + 1 }))
+        if (get().layout.root === e.root) {
+          clearTimeout(gitTimer)
+          gitTimer = window.setTimeout(() => {
+            if (get().workspace?.id === e.workspace && get().layout.root === e.root)
+              void refreshGit().catch(fail)
+          }, 250)
+        }
+      }),
+      on<{ workspace: string; message: string }>('watchError', (e) => {
+        if (e.workspace === get().workspace?.id) fail(e.message)
       }),
       on<Source & { workspace: string; rows: Diagnostic[] }>('diagnostics', (ev) => {
         if (ev.workspace !== get().workspace?.id) return
@@ -147,6 +199,7 @@ function useEvents() {
     // A run can complete before the response to "start" reaches the WebView.
     // Reconcile open jobs if IPC notifications were missed or another process owns the run.
     const reconcile = setInterval(() => {
+      void pollOpenFiles().catch(fail)
       const { workspace, runs } = get()
       if (workspace && runs.some(activeRun)) {
         void call<Run[]>('runs', { workspace: workspace.id, limit: 150 })
@@ -159,7 +212,8 @@ function useEvents() {
     void init()
     return () => {
       listeners.forEach((p) => void p.then((unlisten) => unlisten()))
-      clearTimeout(fileTimer)
+      stopped = true
+      clearTimeout(gitTimer)
       clearTimeout(eventTimer)
       clearInterval(reconcile)
       window.removeEventListener('keydown', shortcuts)

@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use ade_core::{Core, Mode, Request, Run, sha};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command, time::Duration};
 
@@ -430,10 +430,15 @@ async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
         )
         .await?;
     let changed = flow_state(&s, retry["id"].as_str().unwrap(), "waiting").await?;
-    assert_eq!(
-        changed["nodes"]["independent"]["state"], "completed",
-        "A revisão da raiz mudou"
+    let independent = changed["nodes"]["independent"]["run"]
+        .as_str()
+        .context("A etapa independente deveria ter uma execução após a mudança da raiz")?;
+    assert_ne!(
+        Some(independent),
+        done["nodes"]["independent"]["run"].as_str(),
+        "A etapa independente deve executar novamente quando a revisão da raiz muda"
     );
+    assert_eq!(s.wait(independent).await?.status, "completed");
     s.core.cancel(retry["id"].as_str().unwrap())?;
     flow_state(&s, retry["id"].as_str().unwrap(), "cancelled").await?;
     Ok(())

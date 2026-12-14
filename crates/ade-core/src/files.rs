@@ -129,23 +129,24 @@ pub fn entries(root: &Path, rel: &str) -> Result<Vec<Value>> {
 }
 
 pub(crate) fn skip(name: &str) -> bool {
-    matches!(
-        name,
-        ".git"
-            | ".hg"
-            | ".svn"
-            | "node_modules"
-            | "vendor"
-            | "target"
-            | "dist"
-            | ".next"
-            | ".venv"
-            | "__pycache__"
-            | ".cache"
-            | ".local"
-            | ".idea"
-            | "build"
-    )
+    name.eq_ignore_ascii_case(".git")
+        || matches!(
+            name,
+            ".hg"
+                | ".svn"
+                | "node_modules"
+                | "vendor"
+                | "target"
+                | "dist"
+                | "artifacts"
+                | ".next"
+                | ".venv"
+                | "__pycache__"
+                | ".cache"
+                | ".local"
+                | ".idea"
+                | "build"
+        )
 }
 pub fn walk(root: &Path) -> impl Iterator<Item = PathBuf> {
     ignore::WalkBuilder::new(root)

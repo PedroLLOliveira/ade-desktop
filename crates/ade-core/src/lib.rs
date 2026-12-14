@@ -18,6 +18,7 @@ mod snapshot;
 mod store;
 mod terminal;
 mod types;
+mod watch;
 pub use remote::helper;
 pub use types::*;
 
@@ -79,9 +80,9 @@ struct Inner {
     emit: Emit,
     jobs: Mutex<HashMap<String, CancellationToken>>,
     approvals: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
-    watchers: Mutex<HashMap<String, notify::RecommendedWatcher>>,
+    watchers: Mutex<HashMap<(String, usize), watch::RootWatch>>,
     filesystem: Mutex<()>,
-    index: index::Index,
+    index: Arc<index::Index>,
     terminals: Mutex<HashMap<String, terminal::Terminal>>,
     scheduling: Mutex<()>,
     flow_guard: Mutex<()>,
