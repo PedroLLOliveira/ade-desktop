@@ -35,6 +35,16 @@ impl Core {
                 return Ok(Value::Null);
             }
             "remote" => return self.remote(&v).await,
+            "compose" => return Ok(json!(self.compose_async(parse(&v)?).await?)),
+            "start" => {
+                let input = self.compose_async(parse(&v)?).await?;
+                let core = self.clone();
+                let run = tokio::task::spawn_blocking(move || {
+                    core.enqueue(input, jobs::Origin::default())
+                })
+                .await??;
+                return Ok(json!(run));
+            }
             "adapterInfo" => return self.adapter_info(&v).await,
             "combine" => {
                 return self
@@ -114,8 +124,6 @@ impl Core {
             "validateFlow" | "flowStart" | "flowApprove" | "flowList" | "flowState" => {
                 self.flow(a, v)?
             }
-            "compose" => json!(self.compose(parse(v)?)?),
-            "start" => json!(self.start(parse(v)?)?),
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
             "bootstrap" => {
                 let tools = [

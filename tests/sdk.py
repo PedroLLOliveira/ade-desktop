@@ -110,6 +110,48 @@ def files(c, remote):
     return target, end["id"]
 
 
+def remote_attachments(c, path, target):
+    local = {"root": 0, "path": "teste.txt"}
+    remote = {**local, "remote": "other", "remoteKey": target["remoteKey"]}
+    request = {
+        "workspace": c.ws,
+        "runtime": "words",
+        "model": "teste",
+        "prompt": "Leia os dois documentos.",
+        "sources": [local, remote],
+    }
+    preview = c.call("compose", **request)
+    assert [doc["text"] for doc in preview["documents"]] == ["local", "externa"]
+    assert preview["documents"][0]["hash"] != preview["documents"][1]["hash"]
+    assert (
+        'origem="local"' in preview["composed"]
+        and 'origem="remoto:other"' in preview["composed"]
+    )
+    run = c.call("start", **request)
+    assert c.terminal(run["id"])["status"] == "completed"
+    assert c.call("details", id=run["id"])["input"]["documents"] == preview["documents"]
+    blocked = c.call(
+        "start",
+        workspace=c.ws,
+        environment="other",
+        runtime="change",
+        mode="isolated",
+        prompt="Edite a cópia remota.",
+    )
+    assert (
+        blocked["status"] == "blocked"
+        and "não oferece cópia isolada" in blocked["error"]
+    )
+    reject(
+        lambda: c.call(
+            "compose", **{**request, "sources": [{**remote, "remoteKey": "old"}]}
+        ),
+        "destino mudou",
+    )
+    assert (path / "teste.txt").read_text() == "externa"
+    assert (c.project / "teste.txt").read_text() == "local"
+
+
 def exercise(c, path):
     cfg = configure(c, example(path))
     for kind, id in [("environment", "other"), ("provider", "words")]:
@@ -120,6 +162,10 @@ def exercise(c, path):
             and info["capabilities"]
             and info["access"]
         )
+    probe = c.call(
+        "adapterInfo", workspace=c.ws, id="words", kind="provider", environment="other"
+    )
+    assert probe["environment"] == "other" and "stream" in probe["capabilities"], probe
     run = c.call(
         "start",
         workspace=c.ws,
@@ -145,6 +191,7 @@ def exercise(c, path):
         "OK manifesto, provedor em processo, custo zero, tokens desconhecidos e revisão de exportação"
     )
     target, _ = files(c, path)
+    remote_attachments(c, path, target)
     c.call(
         "ptyStart",
         workspace=c.ws,

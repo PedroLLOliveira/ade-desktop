@@ -11,6 +11,10 @@ const METHODS: &[&str] = &[
     "hello", "list", "read", "write", "mkdir", "search", "watch", "state",
 ];
 
+pub(super) fn destination_key(workspace: &str, root: &Path, env: &Environment) -> Result<String> {
+    Ok(sha(&serde_json::to_vec(&(workspace, root, env))?))
+}
+
 pub fn helper(request: &Value) -> Result<Value> {
     ensure!(request["version"] == 1, "Versão de protocolo não suportada");
     let root = std::env::current_dir()?.canonicalize()?;
@@ -126,55 +130,128 @@ impl Core {
         let cfg = self.0.db.config(&ws.id)?;
         let id = string(params, "id");
         let kind = string(params, "kind");
-        let mut args = match kind {
-            "environment" => cfg
-                .environments
-                .iter()
-                .find(|e| e.id == id && e.kind == "extension")
-                .context("Ambiente de extensão não registrado")?
-                .command
-                .clone(),
-            "provider" => cfg
-                .adapters
-                .iter()
-                .find(|a| a.id == id && a.kind == "provider")
-                .context("Provedor por processo não registrado")?
-                .command
-                .clone(),
+        let (mut args, disabled, name) = match kind {
+            "environment" => {
+                let item = cfg
+                    .environments
+                    .iter()
+                    .find(|e| e.id == id && e.kind == "extension")
+                    .context("Ambiente de extensão não registrado")?;
+                (item.command.clone(), item.disabled, item.name.clone())
+            }
+            "provider" => {
+                let item = cfg
+                    .adapters
+                    .iter()
+                    .find(|a| a.id == id && a.kind == "provider")
+                    .context("Provedor por processo não registrado")?;
+                (item.command.clone(), item.disabled, item.name.clone())
+            }
             _ => bail!("O registro v1 aceita ambiente ou provedor por processo"),
         };
+        ensure!(!disabled, "Ative o adaptador antes de verificar");
+        let selected = string(params, "environment");
+        // An environment extension's launcher is a local executable; providers use the selected destination.
+        let execution = if kind == "environment" {
+            ensure!(
+                matches!(selected, "" | "local"),
+                "Consulte o adaptador de ambiente pelo host local"
+            );
+            Environment::local()
+        } else {
+            cfg.env(if selected.is_empty() {
+                "local"
+            } else {
+                selected
+            })?
+        };
+        ensure!(
+            !cfg.policy.require_sandbox || execution.kind == "docker",
+            "A política exige verificação em contêiner"
+        );
+        ensure!(
+            !cfg.policy.offline || (execution.kind == "docker" && !execution.network),
+            "A política exige verificação em contêiner sem rede"
+        );
         let hash = sha(&serde_json::to_vec(&args)?);
         args.push("--ade-describe".into());
-        let spec = Environment::local().build(
-            &ws.root(number(params, "root"))?,
-            &args,
-            Default::default(),
-            true,
-            false,
-        )?;
-        let (code, text, err) = process::capture(spec, b"", 65536, 10).await?;
-        ensure!(code == 0, "Falha ao consultar o adaptador. {err}");
-        let mut info: Value = serde_json::from_str(&text)?;
+        let spec = execution
+            .build(
+                &ws.root(number(params, "root"))?,
+                &args,
+                Default::default(),
+                true,
+                false,
+            )
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "Não foi possível montar o comando no ambiente. Confira a configuração."
+                )
+            })?;
+        let (code, text, _) = process::capture(spec, b"", 65536, 10)
+            .await
+            .map_err(|error| {
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    anyhow::anyhow!(
+                        "Executável ausente no ambiente. Confira a instalação e o PATH."
+                    )
+                } else if error
+                    .downcast_ref::<tokio::time::error::Elapsed>()
+                    .is_some()
+                {
+                    anyhow::anyhow!(
+                        "O adaptador não respondeu em 10 segundos. Confira o modo --ade-describe."
+                    )
+                } else {
+                    anyhow::anyhow!(
+                        "Falha ao iniciar ou ler o adaptador. Confira o executável e as permissões."
+                    )
+                }
+            })?;
+        ensure!(
+            code == 0,
+            "Falha ao consultar o adaptador. Confira o executável, os argumentos e o ambiente."
+        );
+        let info: Value = serde_json::from_str(&text).map_err(|_| {
+            anyhow::anyhow!("Manifesto ausente ou inválido. Use o protocolo SDK v1.")
+        })?;
         ensure!(
             info["version"] == 1
                 && info["kind"] == kind
                 && !string(&info, "name").trim().is_empty(),
-            "Manifesto ausente ou incompatível"
+            "Manifesto incompatível. Use um adaptador SDK v1 do tipo selecionado."
         );
         for k in ["capabilities", "access"] {
             ensure!(
-                info[k]
-                    .as_array()
-                    .is_some_and(|v| v.iter().all(Value::is_string)),
+                info[k].as_array().is_some_and(|v| v.len() <= 32
+                    && v.iter().all(|value| {
+                        value.as_str().is_some_and(|s| {
+                            !s.is_empty()
+                                && s.len() <= 64
+                                && s.bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+                        })
+                    })),
                 "Lista {k} inválida no manifesto"
             );
         }
-        info["commandHash"] = json!(hash);
-        self.0
-            .db
-            .put(&ws.id, &format!("manifest:{kind}:{id}"), &info)?;
-        Ok(info)
+        let summary = json!({
+            "version": 1, "kind": kind, "name": name, "environment": execution.id,
+            "capabilities": info["capabilities"], "access": info["access"],
+        });
+        self.0.db.put(
+            &ws.id,
+            &format!("manifest:{kind}:{id}"),
+            &json!({
+                "manifest": summary, "commandHash": hash, "environment": execution.id,
+            }),
+        )?;
+        Ok(summary)
     }
+
     pub(super) async fn remote(&self, params: &Value) -> Result<Value> {
         let workspace = self.0.db.workspace(string(params, "workspace"))?;
         workspace.require_trust()?;
@@ -182,7 +259,7 @@ impl Core {
         let env = cfg.env(string(params, "environment"))?;
         let root = workspace.root(number(params, "root"))?;
         let method = string(params, "op");
-        let key = sha(&serde_json::to_vec(&(&workspace.id, &root, &env))?);
+        let key = destination_key(&workspace.id, &root, &env)?;
         if method == "hello" {
             let mut info = env.helper(&root, "hello", json!({})).await?;
             info["key"] = json!(key);

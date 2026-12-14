@@ -75,6 +75,7 @@ export interface Provider extends Named {
   outputPrice: number | null
 }
 export interface Environment extends Named {
+  disabled?: boolean
   kind: 'local' | 'docker' | 'devcontainer' | 'ssh' | 'wsl' | 'extension'
   image: string
   target: string
@@ -84,6 +85,7 @@ export interface Environment extends Named {
   helper?: string[]
 }
 export interface Adapter extends Named {
+  disabled?: boolean
   kind: 'acp' | 'cli' | 'mcp' | 'lsp' | 'dap' | 'provider'
   command: string[]
   extensions: string[]

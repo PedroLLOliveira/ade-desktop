@@ -318,6 +318,7 @@ impl Core {
                 (hash.as_deref() != Some(&file.hash)).then_some(Source {
                     root: file.root,
                     path: file.path,
+                    ..Source::default()
                 })
             })
             .collect()
