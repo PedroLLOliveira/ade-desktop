@@ -1,5 +1,15 @@
 # Relatório de validação da ADE
 
+## Publicar uma versão pelo GitHub
+
+Os PRs para a `main` executam os checks de Linux, Windows e macOS. A publicação é manual.
+
+1. Prepare e revise a versão na `main` antes de publicar. Use o agente **ADE · Preparar versão** com `preparar X.Y.Z` para uma release estável ou `preparar X.Y.Z-rc.1` para uma pré-release.
+2. Em **Actions → Publicar ADE Desktop → Run workflow**, selecione `main` e informe exatamente a versão dos manifestos, sem o prefixo `v`. Escolha `release` para uma versão estável ou `prerelease` para versões com sufixo `-alpha.N`, `-beta.N` ou `-rc.N`.
+3. O workflow testa e gera DEB, NSIS e DMG nos sistemas correspondentes. Depois publica uma tag apontando para o commit da execução, os instaladores sem assinatura, o pacote de exemplos do SDK e `SHA256SUMS`. Uma pré-release não substitui a release estável em destaque. A mesma tag não é publicada duas vezes.
+
+Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
+
 ## ADE 0.4.0
 
 A validação em Ubuntu 24.04 amd64 usou a CLI e a janela extraídas do pacote Debian. A tipagem, os 11 testes Vitest, os 17 testes Rust, o Clippy e os nove roteiros na janela Tauri passaram. A suíte incluiu as oito combinações da matriz Claude Code e OpenCode, além de Codex com servidor local, Docker, Dev Containers e OpenSSH. As respostas de IA usadas nessa suíte foram controladas localmente.

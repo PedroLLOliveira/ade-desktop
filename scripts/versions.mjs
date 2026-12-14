@@ -5,9 +5,9 @@ const read = (name) => readFileSync(name, 'utf8')
 const json = (name) => JSON.parse(read(name))
 const current = json('package.json').version
 const task = process.argv[2] === '--task' ? readFileSync(0, 'utf8').trim().split('\n').at(-1) : 'conferir'
-const match = /^preparar (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(task)
-assert(task === 'conferir' || match, 'Use conferir ou preparar X.Y.Z')
-const target = match ? match.slice(1).join('.') : current
+const match = /^preparar ((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:alpha|beta|rc)\.(?:0|[1-9]\d*))?)$/.exec(task)
+assert(task === 'conferir' || match, 'Use conferir ou preparar X.Y.Z. Para pré-release, use um sufixo como -rc.1.')
+const target = match?.[1] ?? current
 const pending = new Map()
 const verify = (value) => assert.equal(value, current, 'Os manifestos já estão divergentes')
 for (const path of ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json']) {
@@ -24,7 +24,10 @@ for (const path of ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.j
   if (path === 'package-lock.json') {
     const changed = text.replace(
       /("": \{\s+"name": "ade-desktop",\s+"version": ")([^"]+)(")/,
-      '$1' + target + '$3',
+      (_, start, value, end) => {
+        verify(value)
+        return start + target + end
+      },
     )
     assert.equal(JSON.parse(changed).packages[''].version, target)
     pending.set(path, changed)
