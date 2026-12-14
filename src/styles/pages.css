@@ -275,6 +275,11 @@
   flex-shrink: 0;
   font-size: 12px;
 }
+.remote-destination code {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .session-filter {
   padding: 0 2px 3px;
   color: var(--muted);

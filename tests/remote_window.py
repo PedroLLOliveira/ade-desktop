@@ -59,7 +59,7 @@ def exercise(d, base):
     d.type_keys("//local ")
     offline.touch()
     d.wait(
-        "document.querySelector('.remote-notice')?.innerText.includes('edição preservada')",
+        "document.querySelector('[role=status].remote-notice')?.innerText.includes('edição preservada')",
         12,
     )
     text.write_text("const externa = 3\n")
@@ -68,7 +68,9 @@ def exercise(d, base):
     assert "//local " in d.js("return document.querySelector('.cm-content').innerText")
     offline.unlink()
     d.button("Reconectar ambiente")
-    d.wait("!document.querySelector('.remote-notice')")
+    d.wait("!document.querySelector('.remote-notice[role=status]')")
+    destination = d.wait("document.querySelector('.remote-destination')?.innerText")
+    assert "Pasta à parte" in destination and str(text) in destination, destination
     d.js("document.querySelector('.cm-content').focus()")
     d.key("\ue009", "s")
     d.wait("!!document.querySelector('dialog[aria-label^=Conciliar]')")
@@ -90,11 +92,14 @@ def exercise(d, base):
     d.close()
     offline.touch()
     d.start()
-    d.wait("!!document.querySelector('.remote-notice')")
+    d.wait("!!document.querySelector('.remote-notice[role=status]')")
     assert not d.js("return !!document.querySelector('.cm-content')")
     offline.unlink()
     d.button("Reconectar ambiente")
     d.wait("document.querySelector('.cm-content')?.innerText.includes('//local')")
+    assert str(text) in d.js(
+        "return document.querySelector('.remote-destination').innerText"
+    )
     assert file.read_text() == original
     print(
         "OK aba remota, Ctrl S, acompanhamento de alteração externa, desconexão, conflito, reabertura e preservação da pasta local"

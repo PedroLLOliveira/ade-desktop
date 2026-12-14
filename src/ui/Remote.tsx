@@ -169,12 +169,17 @@ export async function reconnectFile(tab: Tab) {
         content: disk.content,
         hash: disk.hash,
         external: false,
+        remoteRoot: info.root,
         remoteError: undefined,
         remoteUnloaded: false,
       })
     } else {
       if (!disk && latest.remoteUnloaded) throw Error('O arquivo não existe mais no destino.')
-      editTab(tab.id, { external: disk?.hash !== latest.hash, remoteError: undefined })
+      editTab(tab.id, {
+        external: disk?.hash !== latest.hash,
+        remoteRoot: info.root,
+        remoteError: undefined,
+      })
     }
   } catch (error) {
     if (current()) editTab(tab.id, { remoteError: describe(error) })

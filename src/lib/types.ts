@@ -37,6 +37,7 @@ export interface Tab extends TextFile {
   id: string
   base: string
   external?: boolean
+  remoteRoot?: string
   remoteError?: string
   remoteUnloaded?: boolean
   dirty: boolean
