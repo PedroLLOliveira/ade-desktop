@@ -1,0 +1,345 @@
+export interface Workspace {
+  id: string
+  name: string
+  roots: string[]
+  trusted: boolean
+  updated: number
+}
+export interface Bootstrap {
+  recent: Workspace[]
+  active: string
+  tools: Record<string, string | null>
+  home: string
+  os: string
+  version: string
+}
+export interface Source {
+  root: number
+  path: string
+  remote?: string
+  remoteKey?: string
+}
+export interface Entry {
+  dir: boolean
+  name: string
+  path: string
+}
+export interface SearchResult extends Source {
+  line: number
+  column: number
+  text?: string
+}
+export interface TextFile extends Source {
+  hash: string
+  content: string
+}
+export interface Tab extends TextFile {
+  id: string
+  base: string
+  external?: boolean
+  dirty: boolean
+}
+export interface Named {
+  id: string
+  name: string
+}
+export interface Profile extends Named {
+  instructions: string
+  sources: Source[]
+  checks: string[]
+  required: string[]
+}
+export interface Agent extends Named {
+  role: string
+  runtime: string
+  model: string
+  provider: string
+  prompt: string
+  output: string
+  tools: string[]
+  sources: Source[]
+  delegates: string[]
+  timeout: number
+  turns: number
+  maxTokens: number
+  maxCost: number | null
+}
+export interface Provider extends Named {
+  url: string
+  credential: string
+  models: string[]
+  inputPrice: number | null
+  outputPrice: number | null
+}
+export interface Environment extends Named {
+  kind: 'local' | 'docker' | 'devcontainer' | 'ssh' | 'wsl' | 'extension'
+  image: string
+  target: string
+  path: string
+  network: boolean
+  command: string[]
+  helper?: string[]
+}
+export interface Adapter extends Named {
+  kind: 'acp' | 'cli' | 'mcp' | 'lsp' | 'dap' | 'provider'
+  command: string[]
+  extensions: string[]
+  options: Record<string, unknown> | null
+}
+export interface Policy {
+  concurrency: number
+  write: boolean
+  commands: boolean
+  requireSandbox: boolean
+  offline: boolean
+  retentionDays: number
+}
+export interface Config {
+  version: 1
+  agents: Agent[]
+  profiles: Profile[]
+  environments: Environment[]
+  providers: Provider[]
+  adapters: Adapter[]
+  policy: Policy
+}
+export type Mode = 'read' | 'isolated' | 'direct'
+export interface TaskRequest {
+  workspace: string
+  root: number
+  agent: string
+  prompt: string
+  profile: string
+  runtime: string
+  provider: string
+  model: string
+  mode: Mode
+  environment: string
+  previous: string
+  resume: boolean
+  inputs: string[]
+  required: string[]
+  sources: Source[]
+  directApproved: boolean
+}
+export interface Composed {
+  request: TaskRequest
+  agent: Agent
+  environment: Environment
+  profile: Profile | null
+  provider: Provider | null
+  adapter: Adapter | null
+  tools: string[]
+  documents: { hash: string; revision: string | null; source: Source; text: string }[]
+  composed: string
+  capabilities: Record<string, boolean | null>
+  blocked: string[]
+  nativeId: string | null
+}
+export type Status =
+  | 'queued'
+  | 'running'
+  | 'waiting'
+  | 'delegating'
+  | 'cancelling'
+  | 'cancelled'
+  | 'completed'
+  | 'blocked'
+  | 'interrupted'
+  | 'failed'
+export interface Run {
+  revision: number
+  replayedFrom?: string | null
+  id: string
+  session: string
+  workspace: string
+  root: number
+  prompt: string
+  agent: string
+  runtime: string
+  model: string
+  environment: string
+  profile: string
+  mode: Mode
+  status: Status
+  created: number
+  started: number | null
+  finished: number | null
+  attempt: number
+  parent: string | null
+  previous: string | null
+  nativeId: string | null
+  base: string | null
+  error: string | null
+  exitCode: number | null
+  tokens: number | null
+  cost: number | null
+  toolCalls: number
+  pid: number | null
+  flow: string | null
+  step: string | null
+  summary: string
+  fingerprint: string | null
+}
+export interface RunEvent {
+  seq: number
+  ts: number
+  kind: string
+  data: Record<string, unknown>
+}
+export interface Details {
+  run: Run
+  input: Composed | null
+  result: string
+  events: RunEvent[]
+  directory: string
+  artifacts: string[]
+}
+export interface ChangedFile {
+  path: string
+  kind: 'added' | 'modified' | 'deleted'
+  before: string | null
+  after: string | null
+}
+export interface HunkLine {
+  kind: '+' | '-' | ' '
+  old: number | null
+  new: number | null
+  text: string
+}
+export interface Hunk {
+  id: number
+  start: number
+  lines: HunkLine[]
+}
+export interface Comment {
+  version: string
+  line: number
+  text: string
+  ts: number
+}
+export interface FileDiff {
+  path: string
+  version: string
+  before: string | null
+  after: string | null
+  hunks: Hunk[]
+  comments: Comment[]
+}
+export interface Review {
+  token: string
+  merged: string
+  conflict: boolean
+  delete: boolean
+  current: string | null
+  base: string | null
+  proposed: string
+  hash: string | null
+  bufferOnly: boolean
+}
+export interface CheckResult {
+  code: number
+  command: string
+  duration: number
+  stdout: string
+  stderr: string
+  operation: string
+  started: number
+}
+export interface Git {
+  git: boolean
+  branch?: string
+  head?: string
+  files: { index: string; working: string; path: string }[]
+  history?: string[]
+  tree?: string
+}
+export type Page = 'editor' | 'agents' | 'runs' | 'review' | 'lab' | 'flows' | 'settings'
+export type Side = 'files' | 'search' | 'git' | 'debug'
+export type Bottom = 'terminal' | 'events' | 'problems' | 'output'
+export interface Layout {
+  side: Side
+  showSide: boolean
+  sideWidth: number
+  assistant: boolean
+  assistantWidth: number
+  bottom: Bottom
+  showBottom: boolean
+  bottomHeight: number
+  tabs: Source[]
+  active: string
+  second: string
+  split: boolean
+  root: number
+  environment: string
+  fontSize: number
+  wrap: boolean
+  explorer: string[]
+  selection: string
+  defaults: Partial<TaskRequest>
+}
+export interface TestCase extends Named {
+  input: string
+  expected: string
+}
+export interface PromptVersion {
+  id: string
+  prompt: string
+  ts: number
+}
+export interface Evaluation {
+  id: string
+  ts: number
+  version: string
+  agent: string
+  caseId: string
+  run: string
+  passed: boolean | null
+  reason: string
+  judge?: string
+  caseName?: string
+  comparison?: string
+  criterion?: string
+  metrics?: Pick<
+    Run,
+    'agent' | 'runtime' | 'model' | 'started' | 'finished' | 'tokens' | 'cost' | 'toolCalls'
+  >
+}
+export interface Lab {
+  versions: PromptVersion[]
+  cases: TestCase[]
+  evaluations: Evaluation[]
+}
+export interface Step {
+  id: string
+  name: string
+  after: string[]
+  condition: 'success' | 'failure' | 'always'
+  approval: boolean
+  attempts: number
+  task: Partial<TaskRequest>
+}
+export interface Workflow extends Named {
+  version: 1
+  steps: Step[]
+  timeout: number
+  maxCost: number | null
+}
+export interface Restored {
+  workspace: Workspace
+  config: Config
+  layout: Partial<Layout> | null
+  lab: Lab | null
+  flows: Workflow[] | null
+}
+export interface Diagnostic extends Source {
+  line: number
+  column: number
+  message: string
+  severity: number
+}
+export interface TerminalSession {
+  id: string
+  root: number
+  environment: string
+}

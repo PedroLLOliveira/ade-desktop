@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "adapters": [
+    {
+      "id": "roteiro",
+      "kind": "cli",
+      "name": "Demonstração local",
+      "command": ["node", ".ade/demo.mjs"]
+    }
+  ],
+  "agents": [
+    {
+      "id": "limites",
+      "name": "Órbita · Testes de limite",
+      "runtime": "roteiro",
+      "role": "Exemplo determinístico em Node.js",
+      "tools": ["read", "write"],
+      "timeout": 30
+    }
+  ],
+  "profiles": [
+    {
+      "id": "contrato",
+      "name": "Contrato orbital",
+      "instructions": "Confira as unidades e dê preferência aos casos de borda.",
+      "sources": [
+        { "root": 0, "path": "docs/contrato.md" },
+        { "root": 0, "path": ".ade/skills/revisao/SKILL.md" }
+      ],
+      "checks": ["node --test"]
+    }
+  ]
+}

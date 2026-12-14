@@ -1,0 +1,334 @@
+"""Local OpenAI-compatible provider. The test never contacts a paid service."""
+
+import json
+import tempfile
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from driver import ROOT, Client
+
+CASES = [
+    {
+        "id": "mars",
+        "name": "Marte",
+        "input": "Qual é o quarto planeta?",
+        "expected": "Marte",
+    },
+    {
+        "id": "earth",
+        "name": "Terra",
+        "input": "Qual é o terceiro planeta?",
+        "expected": "Terra",
+    },
+]
+AGENTS = [
+    {
+        "id": name,
+        "name": title,
+        "runtime": "builtin",
+        "provider": "test",
+        "model": name,
+        "tools": [],
+    }
+    for name, title in [("atlas", "Atlas"), ("luna", "Luna")]
+]
+
+
+def tool(name, **params):
+    return {
+        "id": "call_" + name,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(params)},
+    }
+
+
+def answer(body):
+    model = body["model"]
+    messages = body["messages"]
+    query = messages[0]["content"]
+    history = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
+    names = [t["function"]["name"] for t in body.get("tools", [])]
+    if model == "judge":
+        assert not names
+        return '~~~json\n{"passed":true,"reason":"Coerente"}\n~~~'
+    if model in ["tools", "refusal"]:
+        assert set(names) == {
+            "list_files",
+            "read_file",
+            "search",
+            "write_file",
+            "run_command",
+            "mcp_0_0",
+            "delegate",
+        }, names
+        if not history:
+            return [tool("read_file", path="entrada.txt")]
+        word = history[0]["content"]
+        if len(history) == 1:
+            return [
+                tool("write_file", path="saida.txt", content=word + "!"),
+                tool("run_command", argv=["node", "-e", "console.log('ok-local')"]),
+                tool("mcp_0_0", value=word),
+                tool("delegate", agent="child", prompt="Leia o dado selecionado."),
+            ]
+        assert len(history) == 5, history
+        if model == "refusal":
+            assert all("error" in h for h in history[2:]), history
+            return "Permissões recusadas"
+        assert history[2]["stdout"].strip() == "ok-local", history
+        assert history[3]["content"][0]["text"] == "Eco MCP " + word, history
+        assert history[4]["result"] == "Etapa filha", history
+        return "Concluído " + word
+    if model == "limited":
+        assert names == ["list_files", "read_file", "delegate"], names
+        if not history:
+            return [tool("delegate", agent="child", prompt="Leia o dado selecionado.")]
+        assert history[0]["result"] == "Etapa filha", history
+        return "Filho limitado"
+    if model == "child":
+        assert names == (
+            ["list_files", "read_file"]
+            if "somente de leitura" in query
+            else ["list_files", "read_file", "search", "write_file", "run_command"]
+        ), names
+        return "Etapa filha"
+    if model == "slow":
+        time.sleep(0.65)
+        return messages[-1]["content"]
+    if model == "luna" and "regressão" in query and "quarto" in query:
+        return "Júpiter"
+    return "Marte" if "quarto" in query else "Terra"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        assert self.path == "/v1/chat/completions"
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert body["stream"] is True
+        self.server.requests.append(body["model"])
+        result = answer(body)
+        usage = {"prompt_tokens": 120, "completion_tokens": 20}
+        if body["model"] == "luna":
+            payload = json.dumps(
+                {
+                    "choices": [
+                        {"message": {"content": result}, "finish_reason": "stop"}
+                    ],
+                    "usage": usage,
+                }
+            ).encode()
+            mime = "application/json"
+        else:
+            chunks = []
+
+            def send(delta, reason=None):
+                chunks.append({"choices": [{"delta": delta, "finish_reason": reason}]})
+
+            if isinstance(result, str):
+                send({"content": result[:3]})
+                send({"content": result[3:]}, "stop")
+            else:
+                for i, item in enumerate(result):
+                    args = item["function"]["arguments"]
+                    item["function"]["arguments"] = args[:2]
+                    send({"tool_calls": [{"index": i, **item}]})
+                    send(
+                        {
+                            "tool_calls": [
+                                {"index": i, "function": {"arguments": args[2:]}}
+                            ]
+                        }
+                    )
+                send({}, "tool_calls")
+            if body["model"] != "unknown":
+                chunks.append({"choices": [], "usage": usage})
+            payload = (
+                "".join(
+                    "data: " + json.dumps(c, ensure_ascii=False) + "\r\n\r\n"
+                    for c in chunks
+                )
+                + "data: [DONE]\n\n"
+            ).encode()
+            mime = "text/event-stream; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-type", mime)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        try:
+            for index in range(0, len(payload), 61):
+                self.wfile.write(payload[index : index + 61])
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+@contextmanager
+def endpoint():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.requests = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def provider(server):
+    return {
+        "id": "test",
+        "name": "Simulador local",
+        "url": f"http://127.0.0.1:{server.server_port}/v1",
+        "inputPrice": 1.0,
+        "outputPrice": 2.0,
+    }
+
+
+def exercise(c, server):
+    cfg = c.call("workspace", workspace=c.ws)["config"]
+    cfg["policy"].update({"commands": True, "concurrency": 1})
+    cfg["providers"] = [provider(server)]
+    cfg["agents"] = list(AGENTS)
+    for name in [
+        "tools",
+        "refusal",
+        "judge",
+        "slow",
+        "child",
+        "limited",
+        "unknown",
+        "budget",
+        "missingusage",
+    ]:
+        agent = {**AGENTS[0], "id": name, "name": name, "model": name}
+        if name in ["tools", "refusal"]:
+            agent.update(
+                tools=["read", "search", "write", "command", "delegate", "mcp:echo"],
+                delegates=["child"],
+            )
+        if name == "child":
+            agent.update(tools=["read", "write", "command", "search"])
+        if name == "limited":
+            agent.update(tools=["read", "delegate"], delegates=["child"])
+        if name == "budget":
+            agent.update(maxCost=0.000001)
+        if name == "missingusage":
+            agent.update(model="unknown", maxCost=0.5)
+        cfg["agents"].append(agent)
+    cfg["adapters"] = [
+        {
+            "id": "echo",
+            "kind": "mcp",
+            "name": "Echo",
+            "command": ["node", str(ROOT / "tests/fixtures/mcp.mjs")],
+        }
+    ]
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+
+    def start(name, query="Teste", mode="read"):
+        row = c.call("start", workspace=c.ws, agent=name, prompt=query, mode=mode)
+        assert row["status"] != "blocked", row
+        return row["id"]
+
+    def wait_event(run, kind):
+        return c.wait(
+            lambda v: (
+                v.get("event") == "event"
+                and v["data"]["id"] == run
+                and v["data"]["kind"] == kind
+            )
+        )["data"]
+
+    for agent in AGENTS:
+        for case in CASES:
+            id = start(agent["id"], case["input"])
+            row = c.terminal(id)
+            assert (
+                row["status"] == "completed"
+                and row["tokens"] == 140
+                and abs(row["cost"] - 0.00016) < 1e-10
+            ), row
+            assert c.call(
+                "evaluate", id=id, kind="contains", expected=case["expected"]
+            )["passed"]
+    assert c.call("evaluate", id=id, kind="model", judge="judge", expected="Terra")[
+        "passed"
+    ]
+    evaluation = c.call(
+        "evaluate",
+        id=id,
+        kind="command",
+        command="""node -e "let x=JSON.parse(require('fs').readFileSync(0)); process.exit(x.response===x.expected?0:1)" """,
+        expected="Terra",
+    )
+    assert evaluation["passed"], evaluation
+    id = start("luna", "regressão " + CASES[0]["input"])
+    c.terminal(id)
+    assert not c.call("evaluate", id=id, kind="contains", expected="Marte")["passed"]
+    assert c.call("details", id=id)["result"] == "Júpiter"
+    print("OK dois modelos, dois casos, três avaliadores e evidência de regressão")
+    (c.project / "entrada.txt").write_text("Órbita")
+    for model, allow in [("tools", True), ("refusal", False)]:
+        id = start(model, mode="isolated")
+        for title in ["Executar comando", "Usar ferramenta MCP", "Delegar tarefa"]:
+            ev = wait_event(id, "permission")
+            p = next(
+                e["data"] for e in c.call("events", id=id) if e["seq"] == ev["seq"]
+            )
+            assert p["title"] == title, p
+            c.call("approve", id=p["id"], allow=allow)
+        row = c.terminal(id)
+        assert (
+            row["status"] == "completed"
+            and row["toolCalls"] == 5
+            and row["tokens"] == 420
+        ), row
+        assert c.call("changes", id=id)[0]["path"] == "saida.txt"
+        assert not (c.project / "saida.txt").exists()
+        child = [r for r in c.call("runs", workspace=c.ws) if r["parent"] == id]
+        assert len(child) == int(allow), child
+        if allow:
+            assert c.call("details", id=child[0]["id"])["input"]["tools"] == [
+                "read",
+                "write",
+                "command",
+                "search",
+            ]
+    id = start("limited")
+    wait_event(id, "permission")
+    p = next(e["data"] for e in c.call("events", id=id) if e["kind"] == "permission")
+    assert p["request"]["tools"] == ["read"], p
+    c.call("approve", id=p["id"], allow=True)
+    assert c.terminal(id)["summary"] == "Filho limitado"
+    print("OK SSE, leitura, escrita isolada, comando, MCP, delegação e recusa")
+    id = start("slow")
+    wait_event(id, "turn")
+    c.call("redirect", id=id, text="Nova instrução")
+    assert c.terminal(id)["summary"] == "Nova instrução"
+    id = start("slow")
+    wait_event(id, "turn")
+    c.call("cancel", id=id)
+    assert c.terminal(id)["status"] == "cancelled"
+    row = c.terminal(start("unknown"))
+    assert (
+        row["cost"] is None and row["tokens"] is None and row["status"] == "completed"
+    )
+    assert c.terminal(start("missingusage"))["status"] == "failed"
+    assert c.terminal(start("budget"))["status"] == "failed"
+    assert "budget" not in server.requests
+    print("OK redirecionamento, cancelamento, custo desconhecido e limite de gasto")
+
+
+if __name__ == "__main__":
+    with (
+        endpoint() as server,
+        tempfile.TemporaryDirectory(prefix="ade-models-") as data,
+        Client(data) as client,
+    ):
+        exercise(client, server)

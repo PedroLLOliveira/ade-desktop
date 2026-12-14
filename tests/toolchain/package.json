@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "@anthropic-ai/claude-code": "^2.1.346",
+    "@devcontainers/cli": "0.92.0",
+    "opencode-ai": "^1.19.6",
+    "typescript": "^5.9.3",
+    "typescript-language-server": "^6.1.0"
+  }
+}

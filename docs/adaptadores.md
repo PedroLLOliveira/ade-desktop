@@ -1,0 +1,145 @@
+# Conectar ferramentas, ambientes e agentes
+
+Comece em **Configurações** para provedores, ambientes e adaptadores. Em **Agentes e perfis**, escolha o runtime, o papel, as instruções, os documentos e as permissões. O botão **JSON** permite editar o mesmo item do formulário. Salve para que a alteração valha para as próximas execuções. Em uma nova tarefa, escolha o perfil separadamente.
+
+## Uma configuração para começar
+
+O [arquivo do Órbita](../examples/orbita/.ade/config.json) é um exemplo executável sem serviço externo. Para trabalhar com um modelo seu, edite estes valores no **Workspace → Arquivo versionável** ou use os formulários correspondentes. Substitua `modelo-instalado` pelo ID de um modelo servido localmente. A importação substitui a configuração ativa do workspace após confirmação. Preserve sua versão atual se quiser retomá-la.
+
+```json
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "leitor",
+      "name": "Leitor de contratos",
+      "role": "Revisor de interfaces",
+      "runtime": "builtin",
+      "provider": "local",
+      "model": "modelo-instalado",
+      "prompt": "Cite arquivos e identifique hipóteses que ainda precisam de teste.",
+      "tools": ["read", "search"],
+      "timeout": 300,
+      "turns": 6,
+      "maxTokens": 2048
+    }
+  ],
+  "profiles": [
+    {
+      "id": "equipe",
+      "name": "Contrato da equipe",
+      "instructions": "Confira a compatibilidade com clientes existentes.",
+      "sources": [{"root": 0, "path": "docs/contrato.md"}],
+      "required": ["files"]
+    }
+  ],
+  "providers": [
+    {
+      "id": "local",
+      "name": "Modelo local",
+      "url": "http://127.0.0.1:11434/v1",
+      "models": ["modelo-instalado"]
+    }
+  ]
+}
+```
+
+Com o perfil **Contrato da equipe**, o arquivo `docs/contrato.md` deve existir na primeira raiz. Omitir `environments` preserva os valores padrão de uma nova configuração, com os ambientes Local e Container. Caso forneça a lista, inclua `{"id":"local","name":"Local","kind":"local","network":true}`. IDs devem ser únicos dentro da respectiva coleção.
+
+### Documentos e skills
+
+O seletor **Localizar skills** procura arquivos `SKILL.md` nas raízes. Selecione fontes pontuais para anexar. A prévia mostra o texto e sua versão. Um repositório de regras pode ser uma raiz adicional e servir vários perfis. Escolha o índice correto em `root`. Um diretório como `stack-docs` pode fornecer documentos selecionados. Não há conversão automática de sua estrutura interna ou execução dos scripts ali contidos.
+
+## Runtimes e provedores
+
+| Escolha | Integração implementada | O que preparar |
+| --- | --- | --- |
+| Claude Code | CLI em modo não interativo, eventos JSON, ferramentas selecionadas, custo e sessão quando informados | Executável `claude` e autenticação do CLI no ambiente escolhido |
+| Codex | `codex exec --json`, modo de acesso por tarefa, mensagens e uso reportado | Executável `codex` configurado no destino |
+| OpenCode | Sessões pelo protocolo ACP, eventos, modelos e permissões negociados | Executável `opencode` com suporte a [ACP](https://opencode.ai/docs/cli/acp/) |
+| Runtime ADE | Chat Completions por HTTP, streaming SSE ou resposta JSON, ferramentas, delegação e redirecionamento | URL base, ID do modelo, credencial quando necessária e capacidades do servidor |
+| Adaptador ACP | Processo com JSON-RPC, comunicação de sessões e cancelamento | Adaptador da categoria `acp` com `command` definido |
+| CLI genérica | Prompt em stdin até EOF, linhas de stdout como mensagens, código de saída | Adaptador `cli`. A ADE observa o processo e os arquivos resultantes |
+| Provedor por processo | Pedido `complete` e resposta JSONL do SDK v1 | Adaptador `provider`. Veja [o SDK](../examples/sdk/README.md) |
+
+No Runtime ADE, informe a URL base sem `/chat/completions`. A ADE acrescenta essa parte ao enviar o pedido e não segue redirecionamentos HTTP. Use HTTPS fora de localhost. Para usar uma chave, configure um identificador em `credential`, salve o provedor e depois grave a chave pelo campo de credencial. Se o cofre estiver indisponível, a chamada com credencial falha.
+
+Os preços de entrada e saída são informados em dólares por milhão de tokens. Um custo ausente aparece como desconhecido. Se a execução tiver um orçamento, o Runtime ADE exige ambos os preços, verifica a estimativa antes de cada turno e interrompe a execução quando o uso necessário ao cálculo não é informado. Um orçamento é uma proteção operacional e o faturamento efetivo continua sob controle do provedor.
+
+**Ver contexto** lista as capacidades e as restrições que bloqueiam a tarefa. Para ACP, parte delas permanece desconhecida até a [inicialização do protocolo](https://agentclientprotocol.com/protocol/v1/initialization). A ADE confirma os requisitos pendentes antes de enviar o prompt. Há diferenças entre uma sessão filha criada pela ADE e um subagente interno do runtime. A visibilidade dos internos depende dos eventos recebidos, como os [eventos opcionais do ACP](https://agentclientprotocol.com/protocol/v1/subagents).
+
+## MCP e delegação
+
+Exemplo de adaptador stdio para o servidor usado nos testes, com caminho a ajustar.
+
+```json
+{
+  "id": "amostra",
+  "name": "Ferramenta local",
+  "kind": "mcp",
+  "command": ["node", "/caminho/ade-desktop/tests/fixtures/mcp.mjs"]
+}
+```
+
+Registre a integração, habilite os comandos na política do workspace confiável e escolha `mcp:amostra` nas ferramentas do agente do Runtime ADE. Use uma cópia isolada. Confira cada solicitação antes de autorizar. O cliente negocia a sessão, lista ferramentas e encaminha as chamadas em stdio. [Contrato de ferramentas MCP](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+Para delegar, inclua `delegate` em `tools` e os IDs permitidos em `delegates`. A ADE pede confirmação, mostra o destinatário e limita as permissões da sessão filha às do pai e do workspace. A profundidade de delegação é limitada a três níveis. Use as etapas de um fluxo se a sequência e os responsáveis já forem conhecidos.
+
+## Servidores de linguagem e depuração
+
+Estes dois objetos podem ser cadastrados separadamente em **Configurações → Adaptadores**. Use o caminho absoluto do binário se ele não estiver no PATH do aplicativo.
+
+```json
+[
+  {
+    "id": "ts",
+    "name": "TypeScript",
+    "kind": "lsp",
+    "extensions": ["ts", "tsx", "js", "jsx"],
+    "command": ["typescript-language-server", "--stdio"]
+  },
+  {
+    "id": "gdb",
+    "name": "GDB",
+    "kind": "dap",
+    "command": ["gdb", "-nx", "--quiet", "-i=dap"],
+    "options": {"stopAtBeginningOfMainSubprogram": true}
+  }
+]
+```
+
+Abra um arquivo correspondente para sincronizar o texto com o servidor. Use **Ctrl Shift O** para símbolos e **F12** para definição. Em **Depuração**, abra o código-fonte salvo, selecione um adaptador DAP e preencha o caminho relativo do programa já compilado. Indique as linhas dos pontos de parada separadas por vírgula. O painel aceita pausa, continuação, avanço, entrada, saída e inspeção da pilha. [Teste reproduzível com TypeScript, GCC e GDB](../tests/protocols.py).
+
+## Ambientes
+
+Cada objeto representa um item da coleção `environments`. Os caminhos e identificadores abaixo são exemplos.
+
+```json
+[
+  {"id":"local","name":"Local","kind":"local","network":true},
+  {"id":"node","name":"Node sem rede","kind":"docker","image":"node:22-bookworm-slim","network":false},
+  {"id":"dev","name":"Dev Container","kind":"devcontainer","path":"/workspaces/projeto","helper":["ade"]},
+  {"id":"laboratorio","name":"Servidor SSH","kind":"ssh","target":"minha-maquina","path":"/srv/projeto","helper":["/opt/ade/bin/ade"]},
+  {"id":"ubuntu","name":"Ubuntu WSL","kind":"wsl","target":"Ubuntu","path":"/home/dev/projeto","helper":["ade"]}
+]
+```
+
+- **Docker** monta a cópia da tarefa em `/workspace`. A imagem deve existir localmente e conter as ferramentas usadas. A imagem Node inicial permite executar JavaScript. Para executar um CLI de IA dentro do contêiner, prepare uma imagem com o executável e um método apropriado de autenticação. O contêiner usa `--pull=never`, sistema-base somente leitura e rede desativada por padrão.
+- **SSH** usa o cliente local com `BatchMode=yes`. Configure a autenticação e confira a chave do host fora da ADE. O diretório remoto deve ser absoluto. A montagem de um terminal interativo solicita PTY.
+- **WSL** usa `wsl.exe`, o nome da distribuição e o caminho Linux. Instale o auxiliar Linux dentro da distribuição.
+- **Dev Container** usa `devcontainer exec --workspace-folder` com a raiz local que identifica o ambiente em execução. Prepare e inicie o contêiner previamente. Instale o auxiliar e as ferramentas necessárias dentro dele.
+- **Extensão** permite implementar um transporte por processo. [Exemplo de ambiente do SDK](../examples/sdk/environment.mjs).
+
+### Arquivos em outro ambiente
+
+Para SSH, WSL, Dev Container e extensões, disponibilize a CLI `ade` compatível com o sistema de destino. Defina o campo `helper` se ela estiver fora do PATH. Escolha o ambiente pela barra inferior, abra o explorador e conecte-se ao destino. Os arquivos remotos ficam em abas próprias. Enquanto houver abas abertas, a ADE consulta seus hashes periodicamente. Ao reiniciar, a conexão precisa ser aberta novamente.
+
+No destino, `ade helper` recebe um objeto por stdin e responde com `version`, `id` e `result` ou `error`. A pasta corrente é a raiz da operação. Por exemplo, em uma pasta de teste com a CLI no PATH, execute
+
+```sh
+echo '{"version":1,"id":"1","method":"hello","params":{}}' | ade helper
+```
+
+Os métodos são `hello`, `list`, `read`, `write`, `mkdir`, `search`, `watch` e `state`. No núcleo, chame `remote` com `op:"hello"` e repasse a chave `key` devolvida como `remoteKey` nas operações seguintes. Mudanças na configuração do destino invalidam essa chave. A operação `watch` aceita até 64 caminhos por chamada.
+
+As tarefas nesses destinos usam o modo **Checkout atual**, com confirmação e comparação do estado remoto antes e depois. Prefira um checkout remoto dedicado. Anexos e perfis ainda são obtidos das raízes locais. A integração e a aplicação de patches isolados usam áreas locais. O Runtime ADE atua em arquivos locais ou na montagem Docker.

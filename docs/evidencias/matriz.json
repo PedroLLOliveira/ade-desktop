@@ -1,0 +1,74 @@
+[
+  {
+    "runtime": "claude",
+    "environment": "local",
+    "profile": "vazio",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 398,
+    "ok": true
+  },
+  {
+    "runtime": "claude",
+    "environment": "local",
+    "profile": "team",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 341,
+    "ok": true
+  },
+  {
+    "runtime": "opencode",
+    "environment": "local",
+    "profile": "vazio",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 3293,
+    "ok": true
+  },
+  {
+    "runtime": "opencode",
+    "environment": "local",
+    "profile": "team",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 3101,
+    "ok": true
+  },
+  {
+    "runtime": "claude",
+    "environment": "docker",
+    "profile": "vazio",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 541,
+    "ok": true
+  },
+  {
+    "runtime": "claude",
+    "environment": "docker",
+    "profile": "team",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 487,
+    "ok": true
+  },
+  {
+    "runtime": "opencode",
+    "environment": "docker",
+    "profile": "vazio",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 3615,
+    "ok": true
+  },
+  {
+    "runtime": "opencode",
+    "environment": "docker",
+    "profile": "team",
+    "status": "completed",
+    "toolCalls": 1,
+    "ms": 3341,
+    "ok": true
+  }
+]

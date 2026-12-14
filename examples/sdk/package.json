@@ -1,0 +1,20 @@
+{
+  "name": "ade-exemplo-adaptadores",
+  "version": "1.0.0",
+  "description": "Exemplos de integração de provedor e ambiente para o ADE",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "sdk.mjs",
+    "provider.mjs",
+    "environment.mjs",
+    "README.md"
+  ],
+  "exports": "./sdk.mjs",
+  "bin": {
+    "ade-provider-example": "./provider.mjs",
+    "ade-environment-example": "./environment.mjs"
+  }
+}

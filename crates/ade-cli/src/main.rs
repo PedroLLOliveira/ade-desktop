@@ -1,0 +1,147 @@
+use ade_core::{Core, default_home};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use std::{
+    io::{self, Read, Write},
+    sync::Arc,
+};
+use tokio::io::AsyncBufReadExt;
+
+fn send(value: Value) {
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{value}");
+    let _ = out.flush();
+}
+
+async fn serve(core: &Core) -> Result<()> {
+    let mut stdin = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    while let Some(line) = stdin.next_line().await? {
+        let Ok(request) = serde_json::from_str::<Value>(&line) else {
+            send(json!({"error":"JSON inválido"}));
+            continue;
+        };
+        let core = core.clone();
+        tokio::spawn(async move {
+            let id = request["id"].clone();
+            let method = request["method"].as_str().unwrap_or("");
+            let answer = match core.dispatch(method, request["params"].clone()).await {
+                Ok(value) => json!({"id":id,"result":value}),
+                Err(e) => json!({"id":id,"error":format!("{e:#}")}),
+            };
+            send(answer);
+        });
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let action = args.next().unwrap_or_default();
+    if action == "helper" {
+        let mut input = Vec::new();
+        io::stdin()
+            .take(32 * 1024 * 1024 + 1)
+            .read_to_end(&mut input)?;
+        if input.len() > 32 * 1024 * 1024 {
+            bail!("Pedido acima de 32 MiB");
+        }
+        let request: Value = serde_json::from_slice(&input)?;
+        match ade_core::helper(&request) {
+            Ok(result) => send(result),
+            Err(error) => {
+                send(json!({"version":1,"id":request["id"],"error":format!("{error:#}")}))
+            }
+        }
+        return Ok(());
+    }
+    if matches!(action.as_str(), "--help" | "-h" | "help" | "") {
+        println!(
+            "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowStart -   executa um fluxo sem interação\nade serve         comandos e eventos JSONL em stdin/stdout\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    let stream = action == "serve";
+    let core = Core::new(
+        &default_home()?,
+        Arc::new(move |event, data| {
+            if stream {
+                send(json!({"event":event,"data":data}));
+            }
+        }),
+    )?;
+    if stream {
+        serve(&core).await?;
+    } else {
+        let mut input = args.next().unwrap_or_else(|| "{}".into());
+        if input == "-" {
+            input.clear();
+            io::stdin().read_to_string(&mut input)?;
+        }
+        let payload: Value = serde_json::from_str(&input).context("Use JSON válido")?;
+        let mut result = core.dispatch(&action, payload).await?;
+        if action == "flowStart" {
+            let id = result["id"].as_str().context("ID ausente")?.to_owned();
+            let ws = result["workspace"]
+                .as_str()
+                .context("Workspace ausente")?
+                .to_owned();
+            loop {
+                result = core
+                    .dispatch("flowState", json!({"id":id,"workspace":ws}))
+                    .await?;
+                if result["finished"].is_i64() {
+                    if result["status"] != "completed" {
+                        send(result);
+                        core.close().await;
+                        bail!("Fluxo encerrado sem sucesso");
+                    }
+                    break;
+                }
+                let waiting = result["nodes"].as_object().is_some_and(|nodes| {
+                    nodes.values().any(|n| {
+                        n["run"]
+                            .as_str()
+                            .is_some_and(|run| core.run(run).is_ok_and(|r| r.status == "waiting"))
+                    })
+                });
+                if result["status"] == "waiting" || waiting {
+                    eprintln!("O fluxo exige interação. Use a janela ou ade serve.");
+                    let _ = core.cancel(&id);
+                }
+                tokio::select! {
+                    _=tokio::signal::ctrl_c()=>{let _=core.cancel(&id);}
+                    _=tokio::time::sleep(std::time::Duration::from_millis(120))=>()
+                }
+            }
+        }
+        if matches!(action.as_str(), "start" | "replay") {
+            let id = result["id"].as_str().context("ID ausente")?.to_owned();
+            loop {
+                let run = core.run(&id)?;
+                if !run.active() {
+                    result = json!({"run":run,"result":core.result(&id)?});
+                    if run.status != "completed" {
+                        send(result);
+                        bail!("Execução encerrada com estado {}", run.status);
+                    }
+                    break;
+                }
+                if run.status == "waiting" {
+                    eprintln!(
+                        "Uma ferramenta requer aprovação interativa. Use a janela ou ade serve."
+                    );
+                    core.cancel(&id)?;
+                }
+                tokio::select! {
+                    _=tokio::signal::ctrl_c()=>{let _=core.cancel(&id);}
+                    _=tokio::time::sleep(std::time::Duration::from_millis(60))=>()
+                }
+            }
+        }
+        send(result);
+    }
+    core.close().await;
+    Ok(())
+}

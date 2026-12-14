@@ -1,0 +1,477 @@
+import { useEffect, useState } from 'react'
+import {
+  Braces,
+  Check,
+  GitMerge,
+  History,
+  Play,
+  Plus,
+  RotateCcw,
+  Save,
+  Square,
+  Trash2,
+  Workflow as Graph,
+  X,
+} from 'lucide-react'
+import { call, on } from '../lib/bridge'
+import {
+  basename,
+  fail,
+  get,
+  message,
+  requestText,
+  runtimeOptions,
+  saveFlows,
+  selectRun,
+  short,
+  timestamp,
+  trust,
+  useApp,
+} from '../lib/store'
+import type { Step, Workflow } from '../lib/types'
+import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select } from './common'
+
+type NodeState = { state: string; runs: string[]; run?: string; error?: string; fingerprint?: string }
+type Batch = {
+  id: string
+  workspace: string
+  spec: Workflow
+  status: string
+  started: number
+  nodes: Record<string, NodeState>
+  error?: string
+  cost: number
+}
+const labels: Record<string, string> = {
+  pending: 'Pendente',
+  skipped: 'Ignorada',
+  reused: 'Reaproveitada',
+  running: 'Em execução',
+  failed: 'Falha',
+  completed: 'Concluída',
+  approval: 'Aguardando aprovação',
+  waiting: 'Aguardando',
+  cancelled: 'Cancelada',
+  interrupted: 'Interrompida',
+}
+const newStep = (n: number): Step => ({
+  id: 'etapa-' + n,
+  name: 'Etapa ' + n,
+  after: [],
+  condition: 'success',
+  approval: false,
+  attempts: 1,
+  task: { prompt: '', runtime: 'claude', root: 0, environment: 'local', mode: 'read' },
+})
+const empty = (): Workflow => ({
+  id: 'fluxo-' + crypto.randomUUID().slice(0, 6),
+  version: 1,
+  name: 'Novo fluxo',
+  timeout: 900,
+  maxCost: null,
+  steps: [newStep(1)],
+})
+const live = (b?: Batch) => b?.status === 'running' || b?.status === 'waiting'
+
+export default function Flows() {
+  const ws = useApp((s) => s.workspace!)
+  const flows = useApp((s) => s.flows)
+  const config = useApp((s) => s.config!)
+  const [spec, change] = useState<Workflow>(() => flows[0] || empty())
+  const [index, pick] = useState(0)
+  const [json, show] = useState<string>()
+  const [batches, store] = useState<Batch[]>([])
+  const [selected, choose] = useState('')
+  const batch =
+    batches.find((b) => b.id === selected && b.spec.id === spec.id) ||
+    batches.find((b) => b.spec.id === spec.id)
+  const current = spec.steps[index]
+  const update = (patch: Partial<Step>) =>
+    change({ ...spec, steps: spec.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)) })
+  const task = (patch: Step['task']) => update({ task: { ...current.task, ...patch } })
+  const load = (item: Workflow) => {
+    change(item)
+    pick(0)
+    choose('')
+  }
+  useEffect(() => {
+    let active = true
+    const listen = on<Batch>('flow', (b) => {
+      if (active && b.workspace === ws.id)
+        store((rows) => [b, ...rows.filter((a) => a.id !== b.id)].sort((a, b) => b.started - a.started))
+    })
+    void call<Batch[]>('flowList', { workspace: ws.id })
+      .then((v) => {
+        if (active) store(v)
+      })
+      .catch(fail)
+    return () => {
+      active = false
+      void listen.then((f) => f())
+    }
+  }, [ws.id])
+  async function save(item = spec, quiet = false) {
+    await call('validateFlow', { spec: item })
+    await saveFlows([item, ...get().flows.filter((f) => f.id !== item.id)])
+    if (!quiet) message('Fluxo validado e salvo.')
+  }
+  async function start(step?: string) {
+    if (!(await trust())) return
+    await save(spec, true)
+    const b = await call<Batch>('flowStart', {
+      spec,
+      workspace: ws.id,
+      ...(step ? { id: batch?.id, step } : {}),
+    })
+    choose(b.id)
+    store((rows) => [b, ...rows.filter((a) => a.id !== b.id)])
+  }
+  function approve(step: string, allow: boolean) {
+    void call('flowApprove', { workspace: ws.id, id: batch?.id, step, allow }).catch(fail)
+  }
+  async function exportFile() {
+    const path = await requestText(
+      'Gravar novo arquivo',
+      'Caminho relativo à raiz selecionada',
+      '.ade/flows/' + spec.id + '.json',
+    )
+    if (!path) return
+    await call('write', {
+      workspace: ws.id,
+      root: get().layout.root,
+      path,
+      content: JSON.stringify(spec, null, 2) + '\n',
+    })
+    message('Fluxo exportado em ' + path)
+  }
+  const stepOptions = spec.steps.filter((s) => s !== current)
+  return (
+    <section className="page">
+      <PageTitle
+        title="Fluxos"
+        icon={Graph}
+        actions={
+          <>
+            <Button icon={Plus} onClick={() => load(empty())}>
+              Novo
+            </Button>
+            <Button icon={Braces} onClick={() => show(JSON.stringify(spec, null, 2))}>
+              JSON
+            </Button>
+            <Button icon={Save} onClick={() => void save().catch(fail)}>
+              Salvar
+            </Button>
+            {live(batch) ? (
+              <Button
+                icon={Square}
+                className="danger"
+                onClick={() => void call('cancel', { id: batch?.id }).catch(fail)}
+              >
+                Cancelar
+              </Button>
+            ) : (
+              <Button className="primary" icon={Play} onClick={() => void start().catch(fail)}>
+                Executar fluxo
+              </Button>
+            )}
+          </>
+        }
+      />
+      <div className="page-columns">
+        <aside className="flow-sidebar scroll">
+          <Select
+            options={flows}
+            value={spec.id}
+            label="Fluxos salvos"
+            empty="Fluxos salvos"
+            onChange={(id) => load(flows.find((f) => f.id === id) || empty())}
+          />
+          <div className="row">
+            <h3>Etapas</h3>
+            <div className="grow" />
+            <IconButton
+              icon={Plus}
+              title="Adicionar etapa"
+              onClick={() => {
+                let n = spec.steps.length + 1
+                while (spec.steps.some((s) => s.id === 'etapa-' + n)) n++
+                change({ ...spec, steps: [...spec.steps, newStep(n)] })
+                pick(spec.steps.length)
+              }}
+            />
+          </div>
+          {spec.steps.map((s, i) => {
+            const node = batch?.nodes[s.id]
+            return (
+              <div key={s.id} className={'step-node ' + (i === index ? 'selected' : '')}>
+                <button onClick={() => pick(i)}>
+                  <span>{i + 1}</span>
+                  <div>
+                    <b>{s.name}</b>
+                    <small>
+                      {s.task.agent || s.task.runtime} · {s.task.environment}
+                    </small>
+                  </div>
+                </button>
+                {!!s.after.length && (
+                  <small>
+                    <GitMerge size={13} />
+                    {s.after.map((id) => spec.steps.find((t) => t.id === id)?.name).join(' + ')}
+                  </small>
+                )}
+                {node && (
+                  <div className="node-info">
+                    <button
+                      className={'status ' + node.state}
+                      disabled={!node.run}
+                      onClick={() => node.run && selectRun(node.run, true)}
+                    >
+                      {labels[node.state]}
+                      {node.run && ' · ' + short(node.run)}
+                    </button>
+                    {node.state === 'approval' && (
+                      <div className="row">
+                        <Button icon={Check} className="primary small" onClick={() => approve(s.id, true)}>
+                          Aprovar
+                        </Button>
+                        <IconButton icon={X} title="Recusar" onClick={() => approve(s.id, false)} />
+                      </div>
+                    )}
+                    {!live(batch) && (
+                      <IconButton
+                        title="Reexecutar etapa"
+                        icon={RotateCcw}
+                        onClick={() => void start(s.id).catch(fail)}
+                      />
+                    )}
+                    {node.error && <small className="negative">{node.error}</small>}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {batch && (
+            <>
+              <h3>
+                <History size={14} /> Histórico
+              </h3>
+              <small>
+                {batch.spec.maxCost ? 'Teto de US$ ' + batch.spec.maxCost + ' · ' : ''}Gasto informado{' '}
+                {batch.cost > 0 ? 'US$ ' + batch.cost.toFixed(5) : '—'}
+              </small>
+              <Select
+                options={batches
+                  .filter((b) => b.spec.id === spec.id)
+                  .map((b) => ({
+                    id: b.id,
+                    name: timestamp(b.started) + ' · ' + (labels[b.status] || b.status),
+                  }))}
+                value={batch.id}
+                label="Tentativa do fluxo"
+                onChange={(id) => {
+                  choose(id)
+                  change(batches.find((b) => b.id === id)!.spec)
+                  pick(0)
+                }}
+              />
+              {batch.error && <div className="error-block">{batch.error}</div>}
+            </>
+          )}
+        </aside>
+        <div className="config-scroll scroll">
+          <div className="form-body">
+            <Field label="Nome do fluxo">
+              <input value={spec.name} onChange={(e) => change({ ...spec, name: e.target.value })} />
+            </Field>
+            <div className="form-grid">
+              <Field label="Limite total em segundos">
+                <input
+                  type="number"
+                  value={spec.timeout}
+                  onChange={(e) => change({ ...spec, timeout: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Orçamento total em US$">
+                <input
+                  type="number"
+                  placeholder="Sem correções automáticas"
+                  value={spec.maxCost ?? ''}
+                  onChange={(e) => change({ ...spec, maxCost: Number(e.target.value) || null })}
+                />
+              </Field>
+            </div>
+            <div className="row section-rule">
+              <h2>{current.name}</h2>
+              <div className="grow" />
+              <IconButton
+                icon={Trash2}
+                title="Remover etapa"
+                disabled={spec.steps.length === 1}
+                onClick={() => {
+                  change({
+                    ...spec,
+                    steps: stepOptions.map((t) => ({
+                      ...t,
+                      after: t.after.filter((id) => id !== current.id),
+                    })),
+                  })
+                  pick(0)
+                }}
+              />
+            </div>
+            <Field label="Nome da etapa">
+              <input value={current.name} onChange={(e) => update({ name: e.target.value })} />
+            </Field>
+            <div className="form-grid">
+              <Field label="Agente">
+                <Select
+                  label="Agente da etapa"
+                  value={current.task.agent || ''}
+                  options={config.agents}
+                  empty="Usar runtime"
+                  onChange={(agent) => task({ agent, runtime: agent ? '' : 'claude' })}
+                />
+              </Field>
+              {!current.task.agent && (
+                <Field label="Runtime">
+                  <Select
+                    label="Runtime"
+                    value={current.task.runtime || 'claude'}
+                    options={runtimeOptions(config)}
+                    onChange={(runtime) => task({ runtime })}
+                  />
+                </Field>
+              )}
+              <Field label="Raiz">
+                <Select
+                  label="Raiz"
+                  value={String(current.task.root || 0)}
+                  options={ws.roots.map((p, i) => ({ id: String(i), name: basename(p) }))}
+                  onChange={(v) => task({ root: Number(v) })}
+                />
+              </Field>
+              <Field label="Ambiente">
+                <Select
+                  label="Ambiente"
+                  value={current.task.environment || 'local'}
+                  options={config.environments}
+                  onChange={(environment) => task({ environment })}
+                />
+              </Field>
+              <Field label="Perfil">
+                <Select
+                  label="Perfil"
+                  value={current.task.profile || ''}
+                  options={config.profiles}
+                  empty="Sem perfil"
+                  onChange={(profile) => task({ profile })}
+                />
+              </Field>
+              <Field label="Acesso">
+                <Select
+                  label="Acesso"
+                  value={current.task.mode || 'read'}
+                  options={[
+                    { id: 'read', name: 'Leitura' },
+                    { id: 'isolated', name: 'Cópia isolada' },
+                  ]}
+                  onChange={(m) => task({ mode: m as 'read' | 'isolated' })}
+                />
+              </Field>
+            </div>
+            <Field label="Objetivo e saída esperada">
+              <textarea
+                rows={4}
+                value={current.task.prompt || ''}
+                onChange={(e) => task({ prompt: e.target.value })}
+              />
+            </Field>
+            <section>
+              <h3>Receber resultados de</h3>
+              <CheckList
+                values={current.after}
+                options={stepOptions}
+                onChange={(after) => update({ after })}
+              />
+              <small>
+                Etapas sem dependências podem iniciar em paralelo. Os resultados, patches e testes das
+                etapas selecionadas entram no contexto.
+              </small>
+            </section>
+            <div className="form-grid">
+              <Field label="Condição">
+                <Select
+                  label="Condição"
+                  value={current.condition}
+                  options={[
+                    { id: 'success', name: 'Em caso de sucesso' },
+                    { id: 'failure', name: 'Em caso de falha' },
+                    { id: 'always', name: 'Sempre' },
+                  ]}
+                  onChange={(c) => update({ condition: c as Step['condition'] })}
+                />
+              </Field>
+              <Field label="Tentativas (máx. 8)">
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={current.attempts}
+                  onChange={(e) => update({ attempts: Number(e.target.value) })}
+                />
+              </Field>
+            </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={current.approval}
+                onChange={(e) => update({ approval: e.target.checked })}
+              />
+              Solicitar aprovação antes desta etapa
+            </label>
+          </div>
+        </div>
+      </div>
+      {json !== undefined && (
+        <Dialog
+          title="Fluxo versionado"
+          wide
+          onClose={() => show(undefined)}
+          actions={
+            <>
+              <Button onClick={() => void exportFile().catch(fail)}>
+                Exportar versão salva no formulário
+              </Button>
+              <Button
+                className="primary"
+                onClick={() => {
+                  try {
+                    const v = JSON.parse(json) as Workflow
+                    void save(v)
+                      .then(() => {
+                        load(v)
+                        show(undefined)
+                      })
+                      .catch(fail)
+                  } catch (e) {
+                    fail(e)
+                  }
+                }}
+              >
+                Validar e salvar
+              </Button>
+            </>
+          }
+        >
+          <textarea
+            className="code-input"
+            rows={21}
+            spellCheck={false}
+            value={json}
+            onChange={(e) => show(e.target.value)}
+          />
+        </Dialog>
+      )}
+    </section>
+  )
+}

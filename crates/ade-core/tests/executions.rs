@@ -1,0 +1,573 @@
+#![cfg(unix)]
+use ade_core::{Core, Mode, Request, Run, sha};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{fs, path::Path, process::Command, time::Duration};
+
+fn git(root: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=Teste",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgSign=false",
+        ])
+        .args(args)
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "git: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?)
+}
+struct Setup {
+    _tmp: tempfile::TempDir,
+    root: std::path::PathBuf,
+    home: std::path::PathBuf,
+    core: Core,
+    workspace: String,
+}
+impl Setup {
+    async fn new(git_repo: bool) -> Result<Self> {
+        let temp = tempfile::tempdir()?;
+        let home = temp.path().join("data");
+        let root = temp.path().join("app");
+        fs::create_dir(&root)?;
+        fs::write(root.join("app.txt"), "um\n2\n3\n4\n5\n6\n7\n8\n9\ndez\n")?;
+        fs::write(root.join("rules.md"), "Guarde a versão original")?;
+        if git_repo {
+            git(&root, &["init", "-q"])?;
+            git(&root, &["add", "."])?;
+            git(&root, &["commit", "-qm", "início"])?;
+        }
+        let core = Core::silent(&home)?;
+        let w = core.dispatch("open", json!({"roots":[root]})).await?;
+        let ws = w["id"].as_str().unwrap();
+        core.dispatch("trust", json!({"workspace":ws,"trusted":true}))
+            .await?;
+        let cfg = json!({
+            "profiles":[{"id":"team","name":"Equipe","instructions":"Revisar","sources":[{"root":0,"path":"rules.md"}]}],
+            "adapters":[
+                {"id":"a","name":"A","kind":"cli","command":["sh","-c","cat >/dev/null; sleep .15; sed -i '1s/um/um alterado/' app.txt; echo novo > a.txt; echo Feito"]},
+                {"id":"b","name":"B","kind":"cli","command":["sh","-c","cat >/dev/null; sleep .15; sed -i '10s/dez/dez alterado/' app.txt; echo novo > b.txt; echo Feito"]},
+                {"id":"slow","name":"Lento","kind":"cli","command":["sh","-c","cat >/dev/null; echo esperando; sleep 30"]},
+                {"id":"error","name":"Falha","kind":"cli","command":["sh","-c","cat >/dev/null; echo falhou >&2; exit 3"]},
+                {"id":"acp","name":"ACP","kind":"acp","command":["node",concat!(env!("CARGO_MANIFEST_DIR"),"/../../tests/fixtures/acp.mjs")]}
+            ]
+        });
+        core.dispatch("saveConfig", json!({"workspace":ws,"config":cfg}))
+            .await?;
+        Ok(Self {
+            _tmp: temp,
+            root,
+            home,
+            core,
+            workspace: ws.into(),
+        })
+    }
+    fn request(&self, runtime: &str) -> Request {
+        Request {
+            workspace: self.workspace.clone(),
+            runtime: runtime.into(),
+            prompt: "Atualizar contrato".into(),
+            profile: "team".into(),
+            mode: Mode::Isolated,
+            ..Request::default()
+        }
+    }
+    async fn wait(&self, id: &str) -> Result<Run> {
+        tokio::time::timeout(Duration::from_secs(10), self.core.wait(id)).await?
+    }
+}
+#[tokio::test]
+async fn parallel_worktrees_three_way_review_and_manual_change() -> Result<()> {
+    let s = Setup::new(true).await?;
+    let first = s.core.start(s.request("a"))?;
+    let second = s.core.start(s.request("b"))?;
+    let a = s.wait(&first.id).await?;
+    let b = s.wait(&second.id).await?;
+    assert_eq!(a.status, "completed", "{:?}", a.error);
+    assert_eq!(b.status, "completed", "{:?}", b.error);
+    assert_eq!(a.base, b.base);
+    assert_eq!(git(&s.root, &["worktree", "list"])?.lines().count(), 3);
+    let merged=s.core.dispatch("combine",json!({"workspace":s.workspace,"ids":[a.id,b.id],"command":"grep 'dez alterado' app.txt"})).await?;
+    assert_eq!(merged["runs"][0]["status"], "completed", "{merged}");
+    assert_eq!(merged["check"]["code"], 0);
+    let changes = s
+        .core
+        .dispatch("changes", json!({"id":merged["runs"][0]["id"]}))
+        .await?;
+    assert_eq!(changes.as_array().unwrap().len(), 3);
+    let original = fs::read_to_string(s.root.join("app.txt"))?;
+    assert!(original.starts_with("um\n"));
+    assert!(!s.root.join("a.txt").exists());
+    let manual = original.replace("5\n", "intervenção manual\n");
+    let info = s
+        .core
+        .dispatch("diff", json!({"id":a.id,"path":"app.txt"}))
+        .await?;
+    let mut sel = json!({"id":a.id,"path":"app.txt","hunks":[0],"version":info["version"],"buffer":manual,"bufferHash":sha(original.as_bytes())});
+    let merged = s.core.dispatch("review", sel.clone()).await?;
+    assert_eq!(merged["conflict"], false);
+    sel["token"] = merged["token"].clone();
+    let approved = s.core.dispatch("apply", sel).await?;
+    assert_eq!(approved["bufferOnly"], true);
+    assert_eq!(fs::read_to_string(s.root.join("app.txt"))?, original);
+    let text = approved["merged"].as_str().unwrap();
+    assert!(text.contains("intervenção manual") && text.contains("um alterado"));
+    s.core.dispatch("write",json!({"workspace":s.workspace,"path":"app.txt","hash":sha(original.as_bytes()),"content":text})).await?;
+    let diff = s
+        .core
+        .dispatch("diff", json!({"id":b.id,"path":"app.txt"}))
+        .await?;
+    let mut sel = json!({"id":b.id,"path":"app.txt","hunks":[0],"version":diff["version"]});
+    let review = s.core.dispatch("review", sel.clone()).await?;
+    assert_eq!(review["conflict"], false);
+    sel["token"] = review["token"].clone();
+    fs::write(
+        s.root.join("app.txt"),
+        text.replace("7\n", "outra alteração\n"),
+    )?;
+    assert!(s.core.dispatch("apply", sel.clone()).await.is_err());
+    sel["token"] = s.core.dispatch("review", sel.clone()).await?["token"].clone();
+    s.core.dispatch("apply", sel).await?;
+    let final_text = fs::read_to_string(s.root.join("app.txt"))?;
+    assert!(
+        [
+            "um alterado",
+            "dez alterado",
+            "outra alteração",
+            "intervenção manual"
+        ]
+        .iter()
+        .all(|w| final_text.contains(w))
+    );
+    let check = s.core.verify(&a.id, "grep 'um alterado' app.txt").await?;
+    assert_eq!(check["code"], 0);
+    let reopen = Core::silent(&s.home)?;
+    let page = reopen.dispatch("checks", json!({"id":a.id})).await?;
+    assert_eq!(page["check"]["operation"], check["operation"]);
+    let failed = reopen.verify(&a.id, "grep missing app.txt").await?;
+    assert_eq!(failed["code"], 1);
+    let older = reopen
+        .dispatch("checks", json!({"id":a.id,"offset":1}))
+        .await?;
+    assert_eq!(older["check"], check);
+    assert_eq!(older["count"], 2);
+    assert_eq!(reopen.run(&a.id)?.status, "completed");
+    let handoff = reopen.compose(Request {
+        previous: a.id.clone(),
+        ..s.request("b")
+    })?;
+    assert!(handoff.composed.contains("um alterado") && handoff.composed.contains("grep"));
+    Ok(())
+}
+#[tokio::test]
+async fn active_owner_cancel_snapshot_and_failure() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let run = s.core.start(s.request("slow"))?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while s.core.run(&run.id).unwrap().pid.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    fs::write(s.root.join("rules.md"), "Altere depois")?;
+    let other = Core::silent(&s.home)?;
+    assert_eq!(other.run(&run.id)?.status, "running");
+    assert_eq!(
+        other.input(&run.id)?.documents[0].text,
+        "Guarde a versão original"
+    );
+    s.core.cancel(&run.id)?;
+    let done = s.wait(&run.id).await?;
+    assert_eq!(done.status, "cancelled");
+    let another = s.core.start(s.request("error"))?;
+    let done = s.wait(&another.id).await?;
+    assert_eq!(done.status, "failed");
+    assert_eq!(done.exit_code, Some(3));
+    let blocked = s.core.start(Request {
+        required: vec!["sandbox".into()],
+        ..s.request("a")
+    })?;
+    assert_eq!(blocked.status, "blocked");
+    assert!(blocked.pid.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn acp_negotiation_permission_child_and_native_resume() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let run = s.core.start(Request {
+        model: "example".into(),
+        ..s.request("acp")
+    })?;
+    let id = &run.id;
+    let request = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let events = s.core.dispatch("events", json!({"id":id})).await.unwrap();
+            if let Some(event) = events
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["kind"] == "permission")
+            {
+                return event["data"]["id"].clone();
+            }
+            if !s.core.run(id).unwrap().active() {
+                panic!("Terminou cedo {events}");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    s.core.approve(request.as_str().unwrap(), true)?;
+    let done = s.wait(id).await?;
+    assert_eq!(done.status, "completed", "{:?}", done.error);
+    assert_eq!(done.native_id.as_deref(), Some("session-one"));
+    assert_eq!(s.core.result(id)?, "ok");
+    let events = s.core.dispatch("events", json!({"id":id})).await?;
+    assert!(
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "subagent")
+    );
+    let next = s.core.start(Request {
+        previous: id.clone(),
+        resume: true,
+        ..s.request("acp")
+    })?;
+    assert_eq!(s.wait(&next.id).await?.status, "completed");
+    assert_eq!(s.core.result(&next.id)?, "retomada");
+    assert_eq!(
+        s.core.dispatch("run", json!({"id":id})).await?["error"],
+        Value::Null
+    );
+    Ok(())
+}
+
+async fn flow_state(s: &Setup, id: &str, expected: &str) -> Result<Value> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let result = s
+                .core
+                .dispatch("flowState", json!({"id":id,"workspace":s.workspace}))
+                .await?;
+            if result["status"] == expected {
+                return Ok(result);
+            }
+            ensure!(
+                result["status"] == "running" || result["status"] == "waiting",
+                "{result}"
+            );
+            tokio::time::sleep(Duration::from_millis(70)).await;
+        }
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let step = |id: &str, after: Vec<&str>, approval: bool| json!({"id":id,"name":id,"task":s.request("a"),"after":after,"condition":"success","approval":approval,"attempts":1});
+    let mut spec = json!({"id":"test","version":1,"name":"teste","timeout":25,"maxCost":null,"steps":[step("read",vec![],false),step("independent",vec![],false),step("write",vec!["read"],true)]});
+    let mut cyclic = spec.clone();
+    cyclic["steps"][0]["after"] = json!(["write"]);
+    assert!(
+        s.core
+            .dispatch("flowStart", json!({"workspace":s.workspace,"spec":cyclic}))
+            .await
+            .is_err()
+    );
+    let start = s
+        .core
+        .dispatch("flowStart", json!({"workspace":s.workspace,"spec":spec}))
+        .await?;
+    let id = start["id"].as_str().unwrap();
+    let waiting = flow_state(&s, id, "waiting").await?;
+    assert_eq!(waiting["nodes"]["write"]["state"], "approval");
+    s.core
+        .dispatch(
+            "flowApprove",
+            json!({"workspace":s.workspace,"id":id,"step":"write","allow":true}),
+        )
+        .await?;
+    let done = flow_state(&s, id, "completed").await?;
+    let retry = s
+        .core
+        .dispatch(
+            "flowStart",
+            json!({"workspace":s.workspace,"id":id,"step":"read","spec":spec}),
+        )
+        .await?;
+    let next = flow_state(&s, retry["id"].as_str().unwrap(), "completed").await?;
+    assert_ne!(next["nodes"]["read"]["run"], done["nodes"]["read"]["run"]);
+    assert_eq!(next["nodes"]["independent"]["state"], "reused");
+    assert_eq!(next["nodes"]["write"]["state"], "reused");
+    spec["steps"][0]["task"]["runtime"] = json!("b");
+    let retry = s
+        .core
+        .dispatch(
+            "flowStart",
+            json!({"workspace":s.workspace,"id":id,"step":"read","spec":spec}),
+        )
+        .await?;
+    let changed = flow_state(&s, retry["id"].as_str().unwrap(), "waiting").await?;
+    assert_eq!(changed["nodes"]["write"]["state"], "approval");
+    assert_eq!(changed["nodes"]["independent"]["state"], "reused");
+    s.core.cancel(retry["id"].as_str().unwrap())?;
+    flow_state(&s, retry["id"].as_str().unwrap(), "cancelled").await?;
+    fs::write(s.root.join("app.txt"), "nova base")?;
+    let retry = s
+        .core
+        .dispatch(
+            "flowStart",
+            json!({"workspace":s.workspace,"id":id,"step":"read","spec":spec}),
+        )
+        .await?;
+    let changed = flow_state(&s, retry["id"].as_str().unwrap(), "waiting").await?;
+    assert_eq!(
+        changed["nodes"]["independent"]["state"], "completed",
+        "A revisão da raiz mudou"
+    );
+    s.core.cancel(retry["id"].as_str().unwrap())?;
+    flow_state(&s, retry["id"].as_str().unwrap(), "cancelled").await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_restores_exact_dirty_base_without_touching_checkout() -> Result<()> {
+    let s = Setup::new(true).await?;
+    std::os::unix::fs::symlink("/tmp", s.root.join("outside"))?;
+    fs::write(s.root.join("unstaged.txt"), "estado original")?;
+    fs::write(s.root.join("app.txt"), "um\nbase com alterações\n")?;
+    let first = s.core.start(s.request("a"))?;
+    let first = s.wait(&first.id).await?;
+    assert_eq!(first.status, "completed", "{:?}", first.error);
+    fs::write(s.root.join("unstaged.txt"), "outro estado")?;
+    fs::write(s.root.join("app.txt"), "nova versão")?;
+    fs::write(s.root.join("rules.md"), "outras regras")?;
+    let next = s.core.dispatch("replay", json!({"id":first.id})).await?;
+    let replay = s.wait(next["id"].as_str().unwrap()).await?;
+    assert_eq!(replay.status, "completed", "{:?}", replay.error);
+    assert_eq!(replay.fingerprint, first.fingerprint);
+    assert_eq!(replay.replayed_from.as_deref(), Some(first.id.as_str()));
+    assert_eq!(
+        s.core.input(&replay.id)?.documents[0].text,
+        "Guarde a versão original"
+    );
+    let work = s.home.join("runs").join(&replay.id).join("work");
+    assert_eq!(
+        fs::read_to_string(work.join("unstaged.txt"))?,
+        "estado original"
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("app.txt"))?,
+        "um alterado\nbase com alterações\n"
+    );
+    assert_eq!(fs::read_to_string(s.root.join("app.txt"))?, "nova versão");
+    assert!(!work.join("outside").exists());
+    let events = s.core.dispatch("events", json!({"id":replay.id})).await?;
+    assert!(
+        events
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "reconciled")
+    );
+    let cfg = s
+        .core
+        .dispatch("workspace", json!({"workspace":s.workspace}))
+        .await?;
+    let mut cfg = cfg["config"].clone();
+    cfg["policy"]["write"] = json!(false);
+    s.core
+        .dispatch("saveConfig", json!({"workspace":s.workspace,"config":cfg}))
+        .await?;
+    assert!(
+        s.core
+            .dispatch("replay", json!({"id":first.id}))
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn stages_exact_approved_index_and_disables_repository_hooks() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let s = Setup::new(true).await?;
+    git(&s.root, &["config", "user.name", "Teste"])?;
+    git(&s.root, &["config", "user.email", "teste@example.invalid"])?;
+    let hook = s.root.join(".git/hooks/post-commit");
+    fs::write(&hook, "#!/bin/sh\ntouch HOOK_EXECUTADO\n")?;
+    fs::set_permissions(hook, fs::Permissions::from_mode(0o755))?;
+    let op = |action: &str| json!({"workspace":s.workspace,"op":action,"path":"novo arquivo","message":"Alteração revisada"});
+    fs::write(s.root.join("novo arquivo"), "conteúdo")?;
+    assert!(
+        s.core.dispatch("git", op("diff")).await?["text"]
+            .as_str()
+            .unwrap()
+            .contains("conteúdo")
+    );
+    s.core.dispatch("git", op("stage")).await?;
+    let preview = s.core.dispatch("git", op("preview")).await?;
+    s.core.dispatch("git", op("unstage")).await?;
+    let mut commit = op("commit");
+    commit["token"] = preview["token"].clone();
+    assert!(s.core.dispatch("git", commit.clone()).await.is_err());
+    fs::write(s.root.join("novo arquivo"), "versão revisada")?;
+    s.core.dispatch("git", op("stage")).await?;
+    assert!(s.core.dispatch("git", commit.clone()).await.is_err());
+    commit["token"] = s.core.dispatch("git", op("preview")).await?["token"].clone();
+    fs::write(s.root.join("novo arquivo"), "mudança fora do índice")?;
+    s.core.dispatch("git", commit).await?;
+    assert_eq!(
+        git(&s.root, &["show", "HEAD:novo arquivo"])?,
+        "versão revisada"
+    );
+    assert!(!s.root.join("HOOK_EXECUTADO").exists());
+    assert_eq!(
+        fs::read_to_string(s.root.join("novo arquivo"))?,
+        "mudança fora do índice"
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn interrupted_flow_and_orphaned_run_recover_without_an_automatic_retry() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let r = s.core.start(s.request("a"))?;
+    let mut run = s.wait(&r.id).await?;
+    let step = json!({"id":"read","name":"ler","task":s.request("a"),"after":[],"condition":"success","approval":true,"attempts":1});
+    let spec =
+        json!({"id":"test","version":1,"name":"teste","timeout":25,"maxCost":null,"steps":[step]});
+    let start = s
+        .core
+        .dispatch("flowStart", json!({"workspace":s.workspace,"spec":spec}))
+        .await?;
+    let id = start["id"].as_str().unwrap();
+    let original = flow_state(&s, id, "waiting").await?;
+    let other = Core::silent(&s.home)?;
+    assert_eq!(
+        other
+            .dispatch("flowState", json!({"workspace":s.workspace,"id":id}))
+            .await?["status"],
+        "waiting"
+    );
+    s.core.cancel(id)?;
+    flow_state(&s, id, "cancelled").await?;
+    // Simulate the records left by a killed controller with no owner lock.
+    let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
+    run.status = "running".into();
+    run.pid = Some(std::process::id());
+    run.finished = None;
+    db.execute(
+        "UPDATE runs SET data=?1,status='running' WHERE id=?2",
+        rusqlite::params![json!(run).to_string(), run.id],
+    )?;
+    db.execute(
+        "UPDATE state SET data=?1 WHERE key=?2",
+        rusqlite::params![original.to_string(), format!("flow:{id}")],
+    )?;
+    let reopened = Core::silent(&s.home)?;
+    assert_eq!(reopened.run(&run.id)?.status, "interrupted");
+    let restored = reopened
+        .dispatch("flowState", json!({"workspace":s.workspace,"id":id}))
+        .await?;
+    assert_eq!(restored["status"], "interrupted");
+    assert_eq!(restored["nodes"]["read"]["state"], "interrupted");
+    assert!(
+        reopened
+            .dispatch("replay", json!({"id":run.id}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        reopened
+            .dispatch("runs", json!({"workspace":s.workspace}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn separate_controllers_share_one_queue() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut cfg = s
+        .core
+        .dispatch("workspace", json!({"workspace":s.workspace}))
+        .await?["config"]
+        .clone();
+    cfg["policy"]["concurrency"] = json!(1);
+    s.core
+        .dispatch("saveConfig", json!({"workspace":s.workspace,"config":cfg}))
+        .await?;
+    let other = Core::silent(&s.home)?;
+    let first = s.core.start(s.request("slow"))?;
+    let next = other.start(s.request("b"))?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.core.run(&first.id)?.status, "running");
+    assert_eq!(other.run(&next.id)?.status, "queued");
+    s.core.cancel(&first.id)?;
+    assert_eq!(s.wait(&next.id).await?.status, "completed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_never_removes_a_direct_linked_worktree() -> Result<()> {
+    let s = Setup::new(true).await?;
+    let checkout = s.root.parent().unwrap().join("linked");
+    git(
+        &s.root,
+        &["worktree", "add", "--detach", checkout.to_str().unwrap()],
+    )?;
+    let workspace = s.core.dispatch("open", json!({"roots":[checkout]})).await?["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    s.core
+        .dispatch("trust", json!({"workspace":workspace,"trusted":true}))
+        .await?;
+    let config = s
+        .core
+        .dispatch("workspace", json!({"workspace":s.workspace}))
+        .await?["config"]
+        .clone();
+    s.core
+        .dispatch("saveConfig", json!({"workspace":workspace,"config":config}))
+        .await?;
+    let r = s.core.start(Request {
+        workspace: workspace.clone(),
+        mode: Mode::Direct,
+        direct_approved: true,
+        ..s.request("a")
+    })?;
+    let mut run = s.wait(&r.id).await?;
+    assert_eq!(run.status, "completed");
+    run.finished = Some(0);
+    let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
+    db.execute(
+        "UPDATE runs SET data=?1 WHERE id=?2",
+        rusqlite::params![json!(run).to_string(), r.id],
+    )?;
+    let list = s
+        .core
+        .dispatch("purge", json!({"workspace":workspace,"confirm":true}))
+        .await?;
+    assert_eq!(list, json!([r.id]));
+    assert!(s.core.run(&r.id).is_err());
+    assert!(checkout.join(".git").is_file());
+    assert!(checkout.join("a.txt").is_file());
+    Ok(())
+}

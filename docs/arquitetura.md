@@ -1,0 +1,122 @@
+# Arquitetura e operação
+
+A interface e a CLI usam a mesma biblioteca Rust. Uma tarefa identifica o workspace, a raiz, o ambiente, o perfil opcional, o agente e o runtime. O Runtime ADE aceita a seleção independente de provedor e modelo. Um CLI pode controlar essas escolhas internamente. A composição informa o que cada integração aceita.
+
+## Componentes
+
+| Caminho | Responsabilidade |
+| --- | --- |
+| [src-tauri](../src-tauri/src/main.rs) | Janela Tauri, diálogos nativos, comando `dispatch` e eventos `ade:*` |
+| [src](../src/App.tsx) | React, estado no Zustand, CodeMirror 6, terminal xterm.js, páginas carregadas sob demanda |
+| [ade-cli](../crates/ade-cli/src/main.rs) | Cliente de uma chamada, servidor JSONL e processo auxiliar para ambientes remotos |
+| [api.rs](../crates/ade-core/src/api.rs) e [types.rs](../crates/ade-core/src/types.rs) | Validação e despacho das ações, tipos persistidos e limites de configuração |
+| [store.rs](../crates/ade-core/src/store.rs) e [schema.sql](../crates/ade-core/src/schema.sql) | SQLite em WAL, workspaces, estado, execuções, eventos paginados e comentários |
+| [files.rs](../crates/ade-core/src/files.rs) e [index.rs](../crates/ade-core/src/index.rs) | Resolução de caminhos, gravação atômica, busca e índice opcional de nomes |
+| [context.rs](../crates/ade-core/src/context.rs) e [runtime](../crates/ade-core/src/runtime) | Ferramentas efetivas, documentos, capacidades, ACP, executáveis, MCP e cliente de modelos |
+| [jobs.rs](../crates/ade-core/src/jobs.rs) e [flow.rs](../crates/ade-core/src/flow.rs) | Fila compartilhada, tentativas, dependências, autorizações e cancelamento |
+| [snapshot.rs](../crates/ade-core/src/snapshot.rs), [integrate.rs](../crates/ade-core/src/integrate.rs) e [git.rs](../crates/ade-core/src/git.rs) | Área de trabalho por tentativa, comparação, combinação, aplicação e commit local |
+| [process.rs](../crates/ade-core/src/process.rs), [terminal.rs](../crates/ade-core/src/terminal.rs) e [remote.rs](../crates/ade-core/src/remote.rs) | Processos, pseudoterminais, transportes e auxiliar de arquivos |
+| [protocol.rs](../crates/ade-core/src/protocol.rs), [evaluation.rs](../crates/ade-core/src/evaluation.rs) e [resources.rs](../crates/ade-core/src/resources.rs) | LSP, DAP, critérios do laboratório e contabilidade de processos |
+
+## Usar a CLI
+
+Na instalação Debian, use `ade`. Para trabalhar com os binários locais, rode os comandos abaixo na raiz desta entrega. O exemplo cria uma área de dados de teste e abre apenas o projeto de exemplo embutido.
+
+```sh
+export ADE_HOME="$(mktemp -d)"
+ADE="$PWD/artifacts/ade"
+"$ADE" bootstrap
+"$ADE" sample
+```
+
+O comando `sample` devolve o identificador do workspace e as raízes absolutas. O índice da primeira raiz é zero. Para consultar os arquivos, copie o valor de `id` e substitua `ID_DO_WORKSPACE`.
+
+```sh
+"$ADE" list '{"workspace":"ID_DO_WORKSPACE","root":0,"path":""}'
+"$ADE" read '{"workspace":"ID_DO_WORKSPACE","path":"src/orbita.mjs"}'
+"$ADE" search '{"workspace":"ID_DO_WORKSPACE","query":"periodoOrbital"}'
+"$ADE" runs '{"workspace":"ID_DO_WORKSPACE","limit":20}'
+```
+
+O primeiro argumento é a ação. O segundo aceita um objeto JSON ou `-` para ler o JSON por stdin. Sem segundo argumento, a CLI usa `{}`. Em chamadas avulsas, `start` e `replay` esperam o término e imprimem `run` e `result`. `flowStart` espera o fluxo. Use a janela ou `ade serve` para tarefas interativas. Uma chamada avulsa que detectar uma autorização pendente cancela a execução. Para voltar ao diretório de dados padrão no mesmo terminal, use `unset ADE_HOME`.
+
+### Comandos e eventos com uma conexão persistente
+
+Execute `ade serve` e mantenha stdin aberto durante as tarefas. Cada linha representa um objeto JSON. Escolha um `id` distinto para cada pedido, correlacione as respostas e espere a resposta de uma ação antes de enviar outra que dependa dela. O servidor permite pedidos concorrentes.
+
+```json
+{"id":1,"method":"open","params":{"roots":["/projetos/api","/projetos/cliente"],"name":"Loja"}}
+```
+
+A resposta usa `{"id":1,"result":...}` ou `{"id":1,"error":"..."}`. As notificações usam `{"event":"run","data":...}`. Em Tauri, a interface invoca `dispatch` com `{action,payload}` e escuta `ade:run`, `ade:event`, `ade:flow`, `ade:file`, `ade:pty`, `ade:ptyExit`, `ade:diagnostics`, `ade:dap` e `ade:protocolExit`.
+
+A CLI envia cada notificação de atividade com o ID da execução, o tipo e o número de sequência. Na janela, o Tauri agrupa os avisos `ade:event` por execução em intervalos de 65 ms. O núcleo grava cada evento no SQLite antes de emitir o aviso. Para ler o histórico completo, use `events` com o último número de sequência lido em `after`. O cliente Python [driver.py](../tests/driver.py) implementa o protocolo.
+
+| Objetivo | Ações e campos principais |
+| --- | --- |
+| Abrir e persistir | `bootstrap`, `open {roots,name}`, `workspace {workspace}`, `trust {workspace,trusted}`, `saveState {workspace,key,data}` |
+| Editar | `list`, `read`, `write`, `rename`, `mkdir` com `workspace,root,path`. Para substituir o texto em `write`, envie `content` e o `hash` lido |
+| Pesquisar | `search {workspace,query,names,regex,sensitive,limit}`, `index {workspace,enabled}`, `skills`, `watch` |
+| Configurar | `validateConfig` e `saveConfig` recebem `workspace,config`. A versão do esquema é 1 |
+| Preparar e iniciar | `compose` e `start` recebem a mesma tarefa. Confira `blocked`, `capabilities`, `documents` e `tools` antes de executar |
+| Observar | `runs {workspace,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
+| Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
+| Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
+| Fluxos | `validateFlow {spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,allow}`, `flowList` |
+| Diagnóstico | `resources`, `reconcile {id}`, `replay {id}`, `pending`, `shutdown` |
+
+Exemplo de entrada de `compose` ou `start` após importar a configuração do Órbita e autorizar o projeto.
+
+```json
+{
+  "workspace": "ID_DO_WORKSPACE",
+  "root": 0,
+  "agent": "limites",
+  "profile": "contrato",
+  "environment": "local",
+  "mode": "isolated",
+  "prompt": "Teste uma altitude negativa"
+}
+```
+
+[O teste do Órbita](../tests/orbita.py) mostra a sequência completa. A autorização da verificação está vinculada à solicitação pendente do processo que executa a tarefa. Responda na mesma instância.
+
+## Do pedido à revisão
+
+1. O núcleo valida a raiz, a confiança e a política. Ele combina os documentos do perfil, agente e tarefa, elimina duplicatas, registra os hashes e inclui os resultados selecionados. As capacidades podem ser conhecidas, ausentes ou ainda desconhecidas. O adaptador ACP negocia recursos ao iniciar.
+2. A execução recebe ID, sessão, número de tentativa e registro no SQLite. A concorrência padrão é três, ajustável entre um e dezesseis. O escalonamento coordena as instâncias que compartilham o mesmo diretório de dados.
+3. `read` usa uma cópia de leitura e retira as ferramentas gerenciadas de alteração. `isolated` usa uma worktree destacada quando a raiz é Git com base disponível, ou uma cópia em outros casos. `direct` exige autorização explícita e atua no checkout selecionado. Evite `direct` para experimentar código.
+4. Uma proposta isolada conserva a base, a lista de mudanças e o conteúdo para comparar. `diff` retorna a versão e os trechos. Envie a `review` os campos `id,path,version,hunks`. Se houver edições abertas, inclua `buffer,bufferHash`. Ao resolver um conflito manualmente, envie `resolution` e gere uma nova prévia.
+5. `apply` recebe a seleção exata e o `token` da prévia. O núcleo recalcula a versão do disco e o resultado. Alterações entre revisão e aplicação exigem uma nova confirmação. Com `bufferOnly`, o editor recebe o texto mesclado e o usuário decide quando salvá-lo.
+6. Em um workspace com várias raízes, `combine` monta cópias para a integração, com diretórios como `root-0` e `root-1`. Os testes integrados locais usam o diretório comum e registram o resultado. A combinação não altera os checkouts originais. Veja [o fluxo API e cliente](../tests/contract.py).
+
+![Revisão de base, estado atual e proposta](images/apply.png)
+
+A confirmação de commit local inclui HEAD, árvore preparada e mensagem. A operação usa comandos Git com hooks desabilitados, cria o commit e verifica a referência ao atualizá-la. Confira as mudanças preparadas antes de aprovar. O aplicativo não faz push automático.
+
+## Retomada e repetição
+
+- **Retomar** usa o identificador nativo quando o runtime confirmou suporte e a sessão é compatível.
+- **Transferir contexto** cria uma sessão com objetivo, decisões, dados selecionados, patch e verificações da anterior. Revise a composição antes de enviar informações para outro provedor.
+- **Reproduzir** usa entradas congeladas e reconstrói a base original em outra cópia. Exige que o ambiente, a política e os adaptadores necessários continuem compatíveis. Uma reprodução solicita novas aprovações. O binário externo, o serviço e o modelo ainda podem variar.
+- **Recuperar** usa travas de propriedade. Após uma interrupção, a ADE marca tentativas abandonadas e fluxos incompletos. `reconcile` apresenta PIDs conhecidos, referências Git, arquivos e operações observadas. Ações externas podem ter consequências fora desse registro. Confira os efeitos antes de repetir uma tarefa.
+
+### Fluxos
+
+Use **Fluxos → JSON** para editar uma especificação da versão 1. O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada.
+
+Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
+
+![Reexecução de uma etapa e reaproveitamento de outra](images/graph-reuse.png)
+
+## Dados e limites
+
+A CLI informa o caminho de dados em `bootstrap.home`. No Linux o padrão usual é `~/.local/share/ade-desktop`. `ADE_HOME` escolhe outro diretório. Mantenha-o fora do projeto que será analisado. O banco `ade.sqlite3` guarda metadados e estado. A pasta `runs/<id>/` guarda os artefatos disponíveis, incluindo `input.json`, `base.json`, `result.md` e `checks.json`. O layout conserva caminhos de abas locais. Salve os buffers para preservar o texto ao encerrar.
+
+**Conteúdo sensível.** Arquivos, prompts, respostas, diffs, logs, testes, comentários e exemplos do laboratório podem conter dados privados em texto claro. Chaves do Runtime ADE são armazenadas no cofre do sistema, vinculadas à referência e à URL do provedor. CLIs externos controlam a própria autenticação e podem ler o ambiente do usuário. Evite incluir segredos em prompts, argumentos ou arquivos de configuração. Leia o conteúdo revisável antes de exportar em `ade.run/1` ou criar um caso de regressão.
+
+**Retenção.** A janela padrão é 30 dias. O valor zero indica retenção ilimitada. A limpeza é explícita em Configurações. `purge` lista os IDs elegíveis e só remove com `confirm:true`, sem tarefas ativas no workspace. Guarde alterações importantes antes de retirar uma área de trabalho. A limpeza do histórico não apaga cópias exportadas nem os casos do laboratório.
+
+**Limites de trabalho.** Até 32 raízes por workspace. Editor de texto UTF-8 com até 4 MiB por arquivo. Índice opcional de até 250 mil nomes, em memória. A criação de uma base limita cada arquivo a 64 MiB, o conjunto a 1 GiB e a contagem a 100 mil arquivos. Links simbólicos e arquivos administrativos de Git são excluídos das operações de arquivo da ADE. Builds podem precisar de dependências ignoradas pelo Git. Prepare-as na cópia ou use uma imagem adequada. A composição admite até 64 documentos, 1 MiB na etapa dos documentos e 2 MiB no contexto final.
+
+**Fronteiras de acesso.** O acesso aos arquivos pela API é limitado à raiz. A worktree protege a revisão das mudanças e compartilha os metadados Git. Executáveis de terceiros, terminais, depuradores e verificações são código com o acesso do processo que os inicia. Use projetos confiáveis. Para tarefas com exigência de isolamento ou sem rede, selecione Docker e ative as políticas correspondentes. Verifique o que a imagem fornece e os volumes montados. O Runtime ADE executa o cliente de inferência no host e é bloqueado quando essas garantias de processo são obrigatórias.

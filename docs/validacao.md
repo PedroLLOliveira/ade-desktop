@@ -1,0 +1,85 @@
+# Relatório de validação da ADE 0.2.0
+
+O foco da entrega é Linux x86_64. O teste de aceitação executou a CLI e a janela extraídas do pacote Debian em diretórios de dados temporários. As integrações de IA usaram respostas locais controladas. Os testes não medem a qualidade de um modelo comercial e não exigem acesso às contas pessoais do usuário.
+
+| Etapa do plano | Resultado e evidência |
+| --- | --- |
+| 1. Prova Linux | Pacote Debian, WebKitGTK, editor, PTY, SQLite e oito combinações bem-sucedidas de runtime, ambiente e perfil. [Matriz em JSON](evidencias/matriz.json) |
+| 2. Trabalho diário | Dois repositórios Git, duas investigações, decisão manual, falha integrada, troca do executor do cliente, verificação, comentários e aplicação após reinício. [Cenário do contrato](../tests/contract.py) e [teste da janela](../tests/daily.py) |
+| 3. Engenharia de IA | Dois agentes configurados pela interface, dois modelos simulados, dois casos com duas versões de prompt, três avaliadores, MCP, delegação e inspeção de regressão. [Laboratório](../tests/lab.py) e [teste do runtime](../tests/models.py) |
+| 4. Expansão | Parcial. SSH, Dev Containers, DAP, SDK instalável e instalador Windows foram exercitados no alcance indicado abaixo. Faltam a validação nativa no Windows e macOS e o teste em uma distribuição WSL real |
+
+## Matriz da primeira etapa
+
+A mesma tarefa solicita a leitura de um identificador imprevisível de `contrato.txt`. Cada CLI recebe um diretório pessoal temporário e um servidor de teste em loopback. O servidor só recebe o identificador pelo resultado da ferramenta usada pelo próprio CLI. O teste exige o texto certo, o marcador de perfil correspondente, pelo menos uma chamada de ferramenta e o arquivo original intacto.
+
+| Runtime real | Local sem perfil | Local com perfil | Docker sem perfil | Docker com perfil |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.346 | 398 ms | 341 ms | 541 ms | 487 ms |
+| OpenCode 1.19.6 via ACP | 3.293 ms | 3.101 ms | 3.615 ms | 3.341 ms |
+
+Os tempos são observações individuais desta execução. O caso de controle exigiu `offline` em um processo local e terminou bloqueado antes de iniciar o runtime. Uma verificação separada usou Codex CLI 0.177.4 com servidor Responses local, conferiu o ID nativo, a resposta estruturada, 120 tokens informados pelo simulador e o custo desconhecido.
+
+## Desempenho no Linux
+
+<!-- measurements -->
+
+O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo de 12.000 linhas. A janela manteve 37 linhas de diff na árvore visual. A abertura da revisão levou 184 ms na amostra registrada. [Dados do teste de carga](evidencias/stress.json).
+
+## O que foi exercitado
+
+- **Núcleo e interface.** Quinze testes Rust e oito testes Vitest. A verificação de tipos, o Clippy com avisos tratados como erros, rustfmt, Prettier e Ruff passaram. A instalação limpa com o arquivo `package-lock.json` também foi conferida.
+- **Sete roteiros de janela.** Abertura e paleta, [tutorial do Órbita com histórico de verificações](../tests/tutorial_window.py), edição com terminal e revisão, cadastro de agentes e fluxos, laboratório com regressão, edição remota com conflito e carga de diff e eventos. O WebKitWebDriver interagiu com janelas Tauri em um monitor virtual X11. As capturas desta documentação foram produzidas nesses roteiros.
+- **Sessões e Git.** Worktrees simultâneas, pastas sem Git, buffers com alterações manuais, rejeição de aprovação desatualizada, commit em repositório de teste sem executar hooks, restauração da base original, cancelamento, retenção, recuperação de interrupções e reaproveitamento de etapas.
+- **Ferramentas.** TypeScript Language Server 6.1.0 e TypeScript 5.9.3 para símbolos, definição e diagnóstico. GCC e GDB 15.1 via DAP para ponto de parada, pilha, avanço e encerramento. O teste de estabilidade alternou vinte vezes a parada em `main` e uma linha de código. Um servidor MCP de teste verificou chamadas aprovadas e recusadas.
+- **Ambientes.** Docker executado sem rede e com montagem de leitura, métricas e encerramento. A CLI Dev Containers 0.92.0 conectou-se a um contêiner Docker temporário já em execução. OpenSSH conectou-se a um servidor AsyncSSH em loopback com chaves efêmeras e validação do host. A suíte inclui observação, edição, conflito e comando sobre os arquivos criados no destino.
+- **Windows x64.** Compilação cruzada com o alvo GNU. O NSIS passou pela verificação de integridade com 7-Zip e contém a janela, `bin/ade.exe` e `WebView2Loader.dll`. A CLI extraída do instalador foi executada no Wine 9 com o [teste de portabilidade](../tests/portability.py). A janela WebView2 e a instalação em uma máquina Windows continuam sem teste nativo.
+- **Extensões.** O SDK foi empacotado, instalado pelo npm em outra pasta e exercitado por `tests/sdk.py` com os dois executáveis instalados. O pacote local fica em `artifacts/ade-exemplo-adaptadores-1.0.0.tgz`. Nenhum pacote foi enviado a um registro público.
+
+![Comparação entre duas versões e identificação de uma regressão no laboratório](images/lab-results.png)
+
+## Reproduzir as verificações
+
+Na raiz do projeto, use as dependências indicadas no [README](../README.md). Os testes completos de integração utilizam Node 24, Python 3.12, Git, GCC, GDB com DAP, OpenSSH, Xvfb, xauth, WebKitWebDriver e Docker. A CLI de Codex é opcional. Para instalar somente as ferramentas de teste da matriz e do servidor de linguagem, use `npm run prepare:tests`. O script usa a trava em `tests/toolchain/` e cria `.local/tools`.
+
+```sh
+npm ci
+npm run check
+npm test
+npm run test:rust
+npm run lint:rust
+cargo fmt --all -- --check
+npm run package:linux
+npm run prepare:tests
+npm run test:e2e
+```
+
+Para testar OpenSSH, instale `asyncssh` em um ambiente Python ou em `.local/testing`. A imagem Docker `node:22-bookworm-slim` precisa estar disponível localmente. A matriz cria a imagem `ade-fixture:local` com os CLIs de teste. A opção `ADE_CODEX=1` requer um executável `codex` no PATH.
+
+```sh
+python3 -m pip install --target .local/testing asyncssh==2.24.2
+ADE_DOCKER=1 ADE_CODEX=1 npm run test:e2e
+npm run test:matrix -- --local
+```
+
+Para usar exatamente o conteúdo do instalador e repetir as medições, execute
+
+```sh
+dpkg-deb --extract target/release/bundle/deb/ADE_0.2.0_amd64.deb .local/test-deb
+export ADE_BIN="$PWD/.local/test-deb/usr/bin/ade"
+export ADE_APP="$PWD/.local/test-deb/usr/bin/ade-desktop"
+export PATH="$PWD/.local/sysroot/usr/bin:$PATH"
+xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/performance.py
+ADE_STRESS=1 xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/performance.py
+```
+
+## Distribuir
+
+- **Linux.** `npm run package:linux` compila primeiro a CLI e depois a janela, gerando o `.deb` com ambos os executáveis. O script `scripts/start-linux.sh` aceita o binário local sem instalação.
+- **Windows.** Em um host Windows com a cadeia nativa do Tauri, use `npm run package:native`. Para a compilação cruzada em Linux, prepare o alvo Rust `x86_64-pc-windows-gnu`, MinGW-w64 e NSIS e rode `npm run package:windows`. O empacotador do Tauri pode baixar componentes adicionais. [Guia de instaladores Windows do Tauri](https://v2.tauri.app/distribute/windows-installer/).
+- **macOS.** O projeto configura o aplicativo e o DMG via `npm run package:native` em macOS. O ambiente Linux desta entrega não dispõe do SDK Apple nem de uma máquina Mac para compilar, assinar, notarizar ou testar esses pacotes.
+- **Arquivos de entrega.** Depois de gerar as versões Linux e Windows e executar `npm run package:sdk`, rode `python3 scripts/assemble-release.py` na raiz do repositório Git com Python 3.11 ou superior. Esse script usa os arquivos do projeto não ignorados pelo Git para gerar o ZIP. Confira a seleção antes de distribuir uma cópia. Verifique os binários e o ZIP com `(cd artifacts && sha256sum --check SHA256SUMS)`.
+
+## Pendências e escopo da comprovação
+
+A execução de `tests/wsl_transport.py` verifica os argumentos e o fluxo de operações por meio de um substituto de `wsl.exe`. O caminho nativo Windows ↔ WSL ainda precisa de validação. Testes de teclado, composição de texto, terminal, cofre de credenciais e atalhos nas WebViews de Windows e macOS dependem dessas plataformas. A integração com um provedor pago e o comportamento com credenciais pessoais não foram testados. A importação da estrutura real do `stack-docs` permanece condicionada a uma cópia autorizada, como previsto no [plano](plano-tecnico.md). A publicação externa e a assinatura dos instaladores ficam fora desta entrega local.

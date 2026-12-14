@@ -1,0 +1,29 @@
+# Órbita
+
+Exemplo local do ADE com uma pequena biblioteca de JavaScript.
+
+Abra `src/orbita.mjs` e altere o arredondamento do tempo orbital.
+A especificação está em `docs/contrato.md`.
+
+## Testes
+
+Execute `node --test` na raiz. O projeto não requer instalação de dependências.
+
+## Faça uma revisão local com Node.js
+
+1. Leia `.ade/demo.mjs`. O roteiro executa uma tarefa fixa, sem modelo ou chave.
+2. Em **Configurações → Workspace → Arquivo versionável**, escolha **Importar e revisar**.
+   Confira `.ade/config.json` e aplique a configuração no exemplo.
+3. Abra uma tarefa com **Ctrl L**, selecione **Órbita · Testes de limite**, perfil
+   **Contrato orbital**, ambiente **Local** e modo **Cópia isolada**.
+4. Peça **Teste uma altitude negativa**. Confira **Ver contexto**. Autorize o
+   exemplo se concordar com os comandos e inicie a execução.
+5. Na conversa, confira o comando `node --test` e clique em **Permitir uma vez**.
+6. Em **Revisão**, examine `tests/limites.test.mjs`, confira o resultado dos
+   quatro testes e selecione o trecho que deseja aplicar. O exercício preserva arquivos existentes.
+
+## Experimente com um modelo
+
+Anexe o contrato e peça uma revisão das unidades de medida. Depois, em uma
+cópia isolada, peça um teste para uma altitude infinita.
+Confira a alteração em Revisão e execute a suíte antes de aplicá-la.
