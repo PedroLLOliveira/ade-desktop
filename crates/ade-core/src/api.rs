@@ -1,6 +1,5 @@
 use crate::*;
 use anyhow::{bail, ensure};
-use notify::{RecursiveMode, Watcher};
 use serde::de::DeserializeOwned;
 use std::fs;
 
@@ -97,40 +96,6 @@ impl Core {
         };
         Ok((root, dir, work))
     }
-    fn watch(&self, ws: Workspace) -> Result<()> {
-        let mut watchers = lock(&self.0.watchers);
-        watchers.clear();
-        self.0.index.clear();
-        let emit = self.0.emit.clone();
-        for (idx, root) in ws.roots.iter().enumerate() {
-            let path = ws.root(idx)?;
-            let emit = emit.clone();
-            let id = ws.id.clone();
-            let weak = Arc::downgrade(&self.0);
-            let mut watcher =
-                notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-                    if let Ok(ev) = ev {
-                        if ev.kind.is_access() {
-                            return;
-                        }
-                        if let Some(inner) = weak.upgrade() {
-                            inner.index.invalidate(&id);
-                        }
-                        for p in ev.paths {
-                            if let Ok(rel) = files::relative(&path, &p) {
-                                if rel.split('/').any(files::skip) {
-                                    continue;
-                                }
-                                emit("file", json!({"workspace":id,"root":idx,"path":rel}));
-                            }
-                        }
-                    }
-                })?;
-            watcher.watch(root, RecursiveMode::Recursive)?;
-            watchers.insert(format!("{}-{idx}", ws.id), watcher);
-        }
-        Ok(())
-    }
     fn sync(&self, a: &str, v: &Value) -> Result<Value> {
         let data = &self.0;
         let db = &data.db;
@@ -217,6 +182,7 @@ impl Core {
                 self.watch(db.workspace(ws)?)?;
                 Value::Null
             }
+            "watchOpen" => json!(self.changed_open_files(&db.workspace(ws)?, parse(&v["files"])?)),
             "saveState" => {
                 db.workspace(ws)?;
                 let key = string(v, "key");

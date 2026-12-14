@@ -52,6 +52,32 @@ Os tempos são observações individuais desta execução. O caso de controle ex
 
 O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo de 12.000 linhas. A janela manteve 37 linhas de diff na árvore visual. A abertura da revisão levou 184 ms na amostra registrada. [Dados do teste de carga](evidencias/stress.json).
 
+### Observação de arquivos em duas raízes
+
+O observador do Linux registra apenas os diretórios elegíveis. Ele usa as mesmas exclusões padrão de dependências e artefatos da busca e do índice, incluindo `node_modules`, `target`, `dist` e `artifacts`. A busca e o índice também leem as regras de ignore do repositório. Windows e macOS mantêm a observação recursiva nativa e filtram os eventos antes de atualizar a interface.
+
+Abra um arquivo excluído pelo Explorador para acompanhar alterações nesse arquivo. A ADE verifica periodicamente as abas locais em pastas excluídas e nas raízes cuja observação falhou. Para acompanhar uma pasta excluída inteira, adicione-a como raiz do workspace. Se o sistema atingir o limite de observadores, a ADE indica a raiz afetada e orienta a reabertura do workspace. O [teste da janela](../tests/watch_window.py) cobre a atualização de um arquivo excluído aberto e a preservação de um rascunho após uma gravação externa.
+
+O [roteiro de desempenho](../tests/watch_performance.py) cria duas raízes temporárias, copia as dependências do projeto e adiciona 2.000 diretórios sob `target` e `node_modules`. Ele executa `npm run build` da ADE e mede a abertura da janela, o registro dos observadores, a CPU do processo principal e os eventos e atualizações de Git durante o build. A etapa de controle edita um arquivo visível em cada raiz. Execute a partir da raiz do projeto para cada par de binários produzido no mesmo perfil de compilação.
+
+```sh
+ADE_APP=target/release/ade-desktop ADE_BIN=target/release/ade \
+  xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/watch_performance.py
+```
+
+Uma comparação em Ubuntu 26.04.1 x64, kernel 7.0.0-48, Intel Core i5-13420H, Node 24.21.0 e builds de desenvolvimento com Rust 1.96.1 produziu estes resultados.
+
+| Medida | Base `2d25d30` | Observação seletiva |
+| --- | ---: | ---: |
+| Abertura até o editor aparecer | 1.245 ms | 1.244 ms |
+| Registro dos observadores das duas raízes | 100 ms | 52 ms |
+| Registros no inotify | 2.781 | 38 |
+| CPU da ADE durante o build e a espera de 600 ms | 230 ms | 240 ms |
+| Eventos entregues à janela e chamadas de `git status` durante o build | 0 / 0 | 0 / 0 |
+| Caminhos entregues e chamadas de `git status` após duas edições de controle | 2 / 1 | 2 / 1 |
+
+A contagem do inotify reflete diretórios registrados. Os eventos da tabela são os que chegaram à janela. A amostra mostrou uma redução de 98,6% nos registros e CPU semelhante durante a compilação do frontend.
+
 ## O que foi exercitado
 
 - **Núcleo e interface.** Quinze testes Rust e oito testes Vitest. A verificação de tipos, o Clippy com avisos tratados como erros, rustfmt, Prettier e Ruff passaram. A instalação limpa com o arquivo `package-lock.json` também foi conferida.
