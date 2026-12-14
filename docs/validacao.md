@@ -56,6 +56,12 @@ O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo
 
 ## Reproduzir as verificações
 
+A [matriz de regressão](../.github/workflows/build.yml) verifica manifestos, tipagem, Vitest e o workspace Rust no Ubuntu x64, Windows x64 e macOS ARM64. No Linux, ela também confere formatação e Clippy, executa os roteiros da janela real sob Xvfb e testa contratos da CLI, SDK, modelos locais, WSL simulado, LSP e GDB/DAP. No Windows e no macOS, o roteiro nativo exercita a CLI e confirma que a aplicação inicializa com um banco isolado.
+
+Em builds com instaladores, os roteiros nativos usam os executáveis extraídos do DEB, NSIS e DMG. Confira o resumo de cada job e o artefato `validation-*` antes de publicar. O relatório JSON registra versão, arquitetura, SHA-256 do instalador e dos executáveis e resultados por revisão. O nome do artefato inclui a tentativa para manter rastreáveis as reexecuções e ajudar a investigar falhas intermitentes.
+
+Os testes da matriz usam projetos temporários e respostas controladas. Para uma validação autenticada opcional, configure o provedor e sua credencial no cofre da ADE em uma máquina de teste. Abra um workspace temporário com dados sintéticos e execute a mesma tarefa de leitura em modo **Somente leitura** no provedor escolhido. Registre o provedor, a versão e o resultado sem incluir credenciais ou transcrições privadas. Os testes de SSH e Docker também têm execução separada, conforme os comandos abaixo.
+
 Na raiz do projeto, use as dependências indicadas no [README](../README.md). Os testes completos de integração utilizam Node 24, Python 3.12, Git, GCC, GDB com DAP, OpenSSH, Xvfb, xauth, WebKitWebDriver e Docker. A CLI de Codex é opcional. Para instalar somente as ferramentas de teste da matriz e do servidor de linguagem, use `npm run prepare:tests`. O script usa a trava em `tests/toolchain/` e cria `.local/tools`.
 
 ```sh
@@ -64,7 +70,7 @@ npm run check
 npm test
 npm run test:rust
 npm run lint:rust
-cargo fmt --all -- --check
+npm run check:format
 npm run package:linux
 npm run prepare:tests
 npm run test:e2e

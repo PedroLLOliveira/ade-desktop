@@ -54,8 +54,8 @@ impl Setup {
         let cfg = json!({
             "profiles":[{"id":"team","name":"Equipe","instructions":"Revisar","sources":[{"root":0,"path":"rules.md"}]}],
             "adapters":[
-                {"id":"a","name":"A","kind":"cli","command":["sh","-c","cat >/dev/null; sleep .15; sed -i '1s/um/um alterado/' app.txt; echo novo > a.txt; echo Feito"]},
-                {"id":"b","name":"B","kind":"cli","command":["sh","-c","cat >/dev/null; sleep .15; sed -i '10s/dez/dez alterado/' app.txt; echo novo > b.txt; echo Feito"]},
+                {"id":"a","name":"A","kind":"cli","command":["sh","-ec","cat >/dev/null; sleep 0.15; sed '1s/um/um alterado/' app.txt > app.tmp; mv app.tmp app.txt; echo novo > a.txt; echo Feito"]},
+                {"id":"b","name":"B","kind":"cli","command":["sh","-ec","cat >/dev/null; sleep 0.15; sed '10s/dez/dez alterado/' app.txt > app.tmp; mv app.tmp app.txt; echo novo > b.txt; echo Feito"]},
                 {"id":"slow","name":"Lento","kind":"cli","command":["sh","-c","cat >/dev/null; echo esperando; sleep 30"]},
                 {"id":"error","name":"Falha","kind":"cli","command":["sh","-c","cat >/dev/null; echo falhou >&2; exit 3"]},
                 {"id":"acp","name":"ACP","kind":"acp","command":["node",concat!(env!("CARGO_MANIFEST_DIR"),"/../../tests/fixtures/acp.mjs")]}

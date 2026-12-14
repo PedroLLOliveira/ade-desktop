@@ -22,4 +22,6 @@ run(process.execPath, [
   platform.bundle,
   '--config',
   JSON.stringify(config),
+  '--',
+  '--locked',
 ])
