@@ -3,8 +3,12 @@ name: Build ADE Desktop
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      upload_installers:
+        description: Guardar os instaladores para publicação
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -77,7 +81,14 @@ jobs:
           npm run lint:rust
           npm run test:rust
 
+      - name: Compile desktop and CLI for checks
+        if: '!inputs.upload_installers'
+        run: |
+          npm run build
+          cargo build --locked --release --workspace --features ade-desktop/custom-protocol
+
       - name: Build installer
+        if: inputs.upload_installers
         run: npm run ${{ matrix.command }}
 
       - name: Test CLI on the native runner
@@ -88,9 +99,23 @@ jobs:
         run: npm run test:desktop
 
       - name: Upload installer
+        if: inputs.upload_installers
         uses: actions/upload-artifact@v6.0.0
         with:
           name: ADE-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}
           path: ${{ matrix.installer }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Package SDK examples
+        if: inputs.upload_installers && runner.os == 'Linux'
+        run: npm run package:sdk
+
+      - name: Upload SDK examples
+        if: inputs.upload_installers && runner.os == 'Linux'
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ADE-${{ steps.version.outputs.number }}-sdk-${{ github.sha }}
+          path: artifacts/ade-exemplo-adaptadores-*.tgz
           if-no-files-found: error
           retention-days: 14
