@@ -20,7 +20,7 @@ notify = "8"
 portable-pty = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled", "functions"] }
 sha2 = "0.10"
 shell-words = "1"
 similar = "2"

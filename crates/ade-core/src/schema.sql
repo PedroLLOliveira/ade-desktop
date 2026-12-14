@@ -10,4 +10,17 @@ CREATE INDEX IF NOT EXISTS event_run ON events(run,seq);
 CREATE INDEX IF NOT EXISTS run_workspace ON runs(workspace,created DESC);
 CREATE INDEX IF NOT EXISTS run_session ON runs(session,created DESC);
 CREATE INDEX IF NOT EXISTS active_run ON runs(status);
+CREATE TABLE IF NOT EXISTS session_labels (
+    workspace TEXT NOT NULL,
+    session TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace,session)
+);
+CREATE TRIGGER IF NOT EXISTS session_reopen AFTER INSERT ON runs
+BEGIN
+    UPDATE session_labels SET archived=0
+    WHERE workspace=NEW.workspace AND session=NEW.session AND archived=1;
+END;
 PRAGMA user_version=1;

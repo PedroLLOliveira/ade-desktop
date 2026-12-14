@@ -307,6 +307,10 @@ impl Core {
         }
         let mut ids = request.inputs.clone();
         let mut native_id = None;
+        ensure!(
+            !request.resume || request.handoff == Handoff::Full,
+            "Uma retomada nativa mantém o histórico completo do executor."
+        );
         if !request.previous.is_empty() {
             let prev = self.run(&request.previous)?;
             ensure!(
@@ -338,6 +342,15 @@ impl Core {
                 "Entrada inválida ou em andamento"
             );
             let dir = self.dir(&id)?;
+            if request.handoff != Handoff::Full {
+                let answer = clip(&self.result(&id)?, 65536);
+                composed.push_str(&format!("\n<resultado>\n{answer}\n</resultado>\n"));
+                if request.handoff == Handoff::ResultAndChecks {
+                    let checks = fs::read_to_string(dir.join("checks.json")).unwrap_or_default();
+                    composed.push_str(&format!("Verificações: {}\n", clip(&checks, 32768)));
+                }
+                continue;
+            }
             let patch = fs::read_to_string(dir.join("patch.diff")).unwrap_or_default();
             let checks = fs::read_to_string(dir.join("checks.json")).unwrap_or_default();
             let prior = self.input(&id)?;

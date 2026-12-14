@@ -59,7 +59,8 @@ A CLI envia cada notificação de atividade com o ID da execução, o tipo e o n
 | Pesquisar | `search {workspace,query,names,regex,sensitive,limit}`, `index {workspace,enabled}`, `skills`, `watch` |
 | Configurar | `validateConfig` e `saveConfig` recebem `workspace,config`. A versão do esquema é 1 |
 | Preparar e iniciar | `compose` e `start` recebem a mesma tarefa. Confira `blocked`, `capabilities`, `documents` e `tools` antes de executar |
-| Observar | `runs {workspace,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
+| Conversas | `sessions {workspace,scope,query,offset,limit}` e `sessionEdit {workspace,id,patch}` |
+| Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
 | Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
 | Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
 | Fluxos | `validateFlow {spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,allow}`, `flowList` |
@@ -94,16 +95,30 @@ Exemplo de entrada de `compose` ou `start` após importar a configuração do Ó
 
 A confirmação de commit local inclui HEAD, árvore preparada e mensagem. A operação usa comandos Git com hooks desabilitados, cria o commit e verifica a referência ao atualizá-la. Confira as mudanças preparadas antes de aprovar. O aplicativo não faz push automático.
 
+## Conversas
+
+Uma conversa agrupa tentativas com o mesmo `session` no workspace. Uma continuação com o mesmo runtime conserva esse identificador. Ao trocar o runtime, a nova sessão referencia a tentativa anterior em `previous`. A busca também localiza uma tentativa antiga pelo pedido ou resumo. A lista dá preferência a solicitações de autorização e conversas fixadas.
+
+```sh
+"$ADE" sessions '{"workspace":"ID_DO_WORKSPACE","scope":"inbox","query":"órbita","limit":30}'
+"$ADE" sessionEdit '{"workspace":"ID_DO_WORKSPACE","id":"ID_DA_TENTATIVA","patch":{"title":"Órbita","pinned":true}}'
+"$ADE" runs '{"workspace":"ID_DO_WORKSPACE","session":"ID_DA_CONVERSA","limit":12}'
+```
+
+`sessions` devolve `count` e uma página de `sessions`. Cada item contém a tentativa representativa em `run`, a quantidade total em `total`, o título, a marca de atividade e os indicadores de fixação e arquivamento. Os filtros são `inbox`, `active`, `waiting`, `failed`, `pinned` e `archived`. Use `offset` para avançar a página.
+
+`sessionEdit` recebe o ID de **uma tentativa**. Cada campo do patch é opcional. O título admite uma linha de até 100 caracteres. O texto vazio restaura o pedido original. `pinned` altera a fixação e `archived` altera o arquivamento. Uma conversa com trabalho em curso permanece acessível. Iniciar outra tentativa na mesma sessão a restaura. Arquivar preserva os arquivos e os dados locais. As regras de retenção continuam valendo.
+
 ## Retomada e repetição
 
 - **Retomar** usa o identificador nativo quando o runtime confirmou suporte e a sessão é compatível.
-- **Transferir contexto** cria uma sessão com objetivo, decisões, dados selecionados, patch e verificações da anterior. Revise a composição antes de enviar informações para outro provedor.
+- **Transferir** permite definir `handoff` para a tentativa em `previous` e as entradas em `inputs`. O padrão `full` inclui objetivo, decisões, referências, resposta, patch e verificações. `answer` envia a resposta. `resultAndChecks` acrescenta as verificações. O modo reduzido é incompatível com `resume: true`. Revise a prévia, os documentos, o perfil e as ferramentas do próximo agente. Respostas e saídas de testes podem conter dados sensíveis.
 - **Reproduzir** usa entradas congeladas e reconstrói a base original em outra cópia. Exige que o ambiente, a política e os adaptadores necessários continuem compatíveis. Uma reprodução solicita novas aprovações. O binário externo, o serviço e o modelo ainda podem variar.
 - **Recuperar** usa travas de propriedade. Após uma interrupção, a ADE marca tentativas abandonadas e fluxos incompletos. `reconcile` apresenta PIDs conhecidos, referências Git, arquivos e operações observadas. Ações externas podem ter consequências fora desse registro. Confira os efeitos antes de repetir uma tarefa.
 
 ### Fluxos
 
-Use **Fluxos → JSON** para editar uma especificação da versão 1. O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada.
+Use **Fluxos → JSON** para editar uma especificação da versão 1. O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Cada etapa usa `task.handoff` para definir o conteúdo recebido das tentativas das quais depende.
 
 Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
 

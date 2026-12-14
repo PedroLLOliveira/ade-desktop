@@ -60,6 +60,11 @@ export const capabilities = [
   { id: 'write', name: 'Escrita' },
   { id: 'command', name: 'Comandos' },
 ]
+export const handoffOptions = [
+  { id: 'full', name: 'Objetivo, resposta, patch e verificações' },
+  { id: 'answer', name: 'Somente resposta' },
+  { id: 'resultAndChecks', name: 'Resposta e verificações' },
+]
 export const modes = [
   { id: 'read', name: 'Somente leitura' },
   { id: 'isolated', name: 'Cópia isolada' },
@@ -240,7 +245,9 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           <Layers3 size={16} />
           <div>
             <b>{task.resume ? 'Retomar sessão' : 'Transferir contexto'}</b>
-            <small>Execução {short(task.previous)} · objetivo, patch e testes</small>
+            <small>
+              Execução {short(task.previous)} · {task.resume ? 'histórico nativo' : 'contexto selecionado'}
+            </small>
           </div>
           <IconButton
             title="Remover histórico"
@@ -248,6 +255,19 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             onClick={() => setTask({ previous: '', resume: false })}
           />
         </div>
+      )}
+      {!task.resume && (task.previous || task.inputs.length > 0) && (
+        <Field
+          label="Compartilhar das execuções anteriores"
+          hint="Confira a composição em Ver contexto. A resposta do agente pode conter trechos de código."
+        >
+          <Select
+            label="Dados transferidos"
+            value={task.handoff || 'full'}
+            options={handoffOptions}
+            onChange={(handoff) => setTask({ handoff: handoff as TaskRequest['handoff'] })}
+          />
+        </Field>
       )}
       <div className="task-fields">
         <div className="task-row">
@@ -394,10 +414,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             </details>
           )}
           {more && runs.some((r) => !activeRun(r)) && (
-            <Field
-              label="Resultados anteriores"
-              hint="Inclui objetivo, resposta, decisões, patch e verificações. Confira em Ver contexto."
-            >
+            <Field label="Resultados anteriores" hint="Escolha os dados a compartilhar após anexar.">
               <Select
                 label="Anexar execução"
                 value=""

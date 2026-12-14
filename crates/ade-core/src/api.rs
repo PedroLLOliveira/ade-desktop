@@ -336,6 +336,17 @@ impl Core {
                     op => git::operation(&root, op, path, message, string(v, "token"))?,
                 }
             }
+            "sessions" => db.sessions(
+                ws,
+                string(v, "scope"),
+                string(v, "query"),
+                number(v, "offset"),
+                size,
+            )?,
+            "sessionEdit" => {
+                db.session_edit(ws, id, &v["patch"])?;
+                Value::Null
+            }
             "runs" => json!(db.runs(
                 ws,
                 string(v, "session"),

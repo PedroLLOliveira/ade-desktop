@@ -86,6 +86,70 @@ impl Setup {
     }
 }
 #[tokio::test]
+async fn sessions_keep_labels_search_and_limited_handoffs() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let core = &s.core;
+    let ws = &s.workspace;
+    let first = core.start(s.request("a"))?;
+    let r = s.wait(&first.id).await?;
+    assert_eq!(r.status, "completed");
+    let mut req = s.request("a");
+    req.prompt = "Segunda análise".into();
+    req.previous = first.id.clone();
+    req.handoff = ade_core::Handoff::Answer;
+    let preview = core.compose(req.clone())?;
+    assert!(preview.composed.contains("Feito"));
+    assert!(
+        !preview.composed.contains("Atualizar contrato") && !preview.composed.contains("a.txt")
+    );
+    req.resume = true;
+    assert!(core.compose(req.clone()).is_err());
+    req.resume = false;
+    let second = core.start(req)?;
+    s.wait(&second.id).await?;
+    let patch = json!({"workspace":ws,"id":second.id,"patch":{"title":"Avaliação de pagamentos","pinned":true}});
+    core.dispatch("sessionEdit", patch).await?;
+    let wrong = json!({"workspace":"other","id":second.id,"patch":{"archived":true}});
+    assert!(core.dispatch("sessionEdit", wrong).await.is_err());
+    let reopened = Core::silent(&s.home)?;
+    let search = reopened
+        .dispatch("sessions", json!({"workspace":ws,"query":"contrato"}))
+        .await?;
+    assert_eq!(search["sessions"][0]["run"]["id"], r.id);
+    let pins = reopened
+        .dispatch(
+            "sessions",
+            json!({"workspace":ws,"scope":"pinned","query":"AVALIAÇÃO"}),
+        )
+        .await?;
+    assert_eq!(pins["count"], 1);
+    assert_eq!(pins["sessions"][0]["total"], 2);
+    assert_eq!(pins["sessions"][0]["run"]["id"], second.id);
+    let edit = json!({"workspace":ws,"id":r.id,"patch":{"archived":true}});
+    reopened.dispatch("sessionEdit", edit).await?;
+    assert_eq!(
+        core.dispatch("sessions", json!({"workspace":ws})).await?["count"],
+        0
+    );
+    assert_eq!(
+        core.dispatch("sessions", json!({"workspace":ws,"scope":"archived"}))
+            .await?["count"],
+        1
+    );
+    let mut again = s.request("a");
+    again.previous = second.id;
+    let third = core.start(again)?;
+    let edit = json!({"workspace":ws,"id":r.id,"patch":{"archived":true}});
+    assert!(core.dispatch("sessionEdit", edit).await.is_err());
+    s.wait(&third.id).await?;
+    assert_eq!(
+        core.dispatch("sessions", json!({"workspace":ws})).await?["count"],
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn editor_excerpt_is_frozen_and_read_only() -> Result<()> {
     let s = Setup::new(false).await?;
     let mut req = s.request("a");
@@ -303,6 +367,7 @@ async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
     let s = Setup::new(false).await?;
     let step = |id: &str, after: Vec<&str>, approval: bool| json!({"id":id,"name":id,"task":s.request("a"),"after":after,"condition":"success","approval":approval,"attempts":1});
     let mut spec = json!({"id":"test","version":1,"name":"teste","timeout":25,"maxCost":null,"steps":[step("read",vec![],false),step("independent",vec![],false),step("write",vec!["read"],true)]});
+    spec["steps"][2]["task"]["handoff"] = json!("answer");
     let mut cyclic = spec.clone();
     cyclic["steps"][0]["after"] = json!(["write"]);
     assert!(
@@ -325,6 +390,13 @@ async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
         )
         .await?;
     let done = flow_state(&s, id, "completed").await?;
+    let info = s
+        .core
+        .dispatch("details", json!({"id":done["nodes"]["write"]["run"]}))
+        .await?;
+    let received = info["input"]["composed"].as_str().unwrap();
+    assert!(received.contains("Feito") && !received.contains("a.txt"));
+    assert_eq!(info["input"]["request"]["handoff"], "answer");
     let retry = s
         .core
         .dispatch(

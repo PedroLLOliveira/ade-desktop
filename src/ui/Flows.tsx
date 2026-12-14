@@ -13,6 +13,7 @@ import {
   Workflow as Graph,
   X,
 } from 'lucide-react'
+import { handoffOptions } from './Composer'
 import { call, on } from '../lib/bridge'
 import {
   basename,
@@ -393,10 +394,17 @@ export default function Flows() {
                 options={stepOptions}
                 onChange={(after) => update({ after })}
               />
-              <small>
-                Etapas sem dependências podem iniciar em paralelo. Os resultados, patches e testes das
-                etapas selecionadas entram no contexto.
-              </small>
+              <small>Etapas sem dependências podem iniciar em paralelo.</small>
+              {current.after.length > 0 && (
+                <Field label="Dados recebidos das etapas anteriores">
+                  <Select
+                    label="Dados recebidos"
+                    options={handoffOptions}
+                    value={current.task.handoff || 'full'}
+                    onChange={(value) => task({ handoff: value as Step['task']['handoff'] })}
+                  />
+                </Field>
+              )}
             </section>
             <div className="form-grid">
               <Field label="Condição">

@@ -15,6 +15,14 @@ impl Store {
     pub fn new(home: &Path) -> Result<Self> {
         let db = Connection::open(home.join("ade.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(5))?;
+        // SQLite's default lower() only handles ASCII.
+        use rusqlite::functions::FunctionFlags;
+        db.create_scalar_function(
+            "ade_lower",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| Ok(ctx.get::<String>(0)?.to_lowercase()),
+        )?;
         db.execute_batch(include_str!("schema.sql"))?;
         Ok(Self(Mutex::new(db)))
     }
@@ -111,8 +119,103 @@ impl Store {
         self.get(id, "config")
     }
     pub fn save(&self, r: &Run) -> Result<()> {
-        self.db().execute("INSERT INTO runs VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data",params![r.id,r.workspace,r.session,r.status,r.created,serde_json::to_string(r)?])?;
+        let db = self.db();
+        db.execute("INSERT INTO runs VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data",params![r.id,r.workspace,r.session,r.status,r.created,serde_json::to_string(r)?])?;
         Ok(())
+    }
+    pub fn session_edit(&self, workspace: &str, id: &str, patch: &Value) -> Result<()> {
+        let run = self.run(id)?;
+        ensure!(run.workspace == workspace, "Execução de outro projeto");
+        let title = patch
+            .get("title")
+            .cloned()
+            .map(serde_json::from_value::<String>)
+            .transpose()?;
+        let title = title.as_deref().map(str::trim);
+        ensure!(
+            title.is_none_or(|s| s.chars().count() <= 100 && !s.chars().any(char::is_control)),
+            "Use até 100 caracteres em uma linha"
+        );
+        let pinned = patch
+            .get("pinned")
+            .cloned()
+            .map(serde_json::from_value::<bool>)
+            .transpose()?;
+        let archived = patch
+            .get("archived")
+            .cloned()
+            .map(serde_json::from_value::<bool>)
+            .transpose()?;
+        ensure!(
+            title.is_some() || pinned.is_some() || archived.is_some(),
+            "Informe uma mudança"
+        );
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let (members,active):(i64,bool)=tx.query_row("SELECT count(*), coalesce(max(status IN ('queued','running','waiting','delegating','cancelling')),0) FROM runs WHERE workspace=?1 AND session=?2",params![workspace,run.session],|row|Ok((row.get(0)?,row.get(1)?)))?;
+        ensure!(
+            members > 0 && !(active && archived == Some(true)),
+            "Aguarde o término da conversa para arquivar"
+        );
+        tx.execute("INSERT INTO session_labels(workspace,session,title,pinned,archived) VALUES (?1,?2,coalesce(?3,''),coalesce(?4,0),coalesce(?5,0)) ON CONFLICT(workspace,session) DO UPDATE SET title=coalesce(?3,title), pinned=coalesce(?4,pinned), archived=coalesce(?5,archived)", params![workspace,run.session,title,pinned,archived])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Rank after filtering, so a match in an old attempt opens that attempt.
+    pub fn sessions(
+        &self,
+        ws: &str,
+        scope: &str,
+        query: &str,
+        offset: usize,
+        size: usize,
+    ) -> Result<Value> {
+        ensure!(
+            matches!(
+                scope,
+                "" | "inbox" | "waiting" | "active" | "failed" | "archived" | "pinned"
+            ),
+            "Filtro inválido"
+        );
+        ensure!(query.len() <= 512, "Texto de busca muito longo");
+        let db = self.db();
+        let mut stmt=db.prepare("
+          WITH members AS (
+            SELECT r.session, r.rowid AS seq, r.created, r.data, r.status,
+                   coalesce(l.title,'') AS title, coalesce(l.pinned,0) AS pinned,
+                   coalesce(l.archived,0) AS archived,
+                   count(*) OVER (PARTITION BY r.session) AS total,
+                   max(r.status IN ('waiting','queued','running','delegating','cancelling')) OVER (PARTITION BY r.session) AS active
+            FROM runs r LEFT JOIN session_labels l ON r.workspace=l.workspace AND r.session=l.session
+            WHERE r.workspace=?1
+          ), matches AS (
+            SELECT *, row_number() OVER (PARTITION BY session ORDER BY (status='waiting') DESC, created DESC,seq DESC) AS position
+            FROM members
+            WHERE (CASE ?2 WHEN 'archived' THEN archived WHEN 'pinned' THEN pinned AND NOT archived
+                   WHEN 'active' THEN status IN ('queued','running','delegating','waiting','cancelling')
+                   WHEN 'waiting' THEN status='waiting'
+                   WHEN 'failed' THEN NOT archived AND status IN ('failed','interrupted','blocked')
+                   ELSE NOT archived END)
+             AND (?3='' OR instr(ade_lower(title || ' ' || json_extract(data,'$.prompt') || ' ' || json_extract(data,'$.runtime') || ' ' || json_extract(data,'$.agent') || ' ' || json_extract(data,'$.id') || ' ' || coalesce(json_extract(data,'$.summary'),'')),?3)>0)
+          )
+          SELECT data,title,pinned,archived,total,active,count(*) OVER()
+          FROM matches WHERE position=1
+          ORDER BY (status='waiting') DESC,pinned DESC,created DESC,seq DESC LIMIT ?4 OFFSET ?5")?;
+        let mut rows = stmt.query(params![
+            ws,
+            scope,
+            query.trim().to_lowercase(),
+            size.clamp(1, 150) as i64,
+            i64::try_from(offset)?
+        ])?;
+        let mut sessions = Vec::new();
+        let mut count = 0;
+        while let Some(row) = rows.next()? {
+            count = row.get::<_, i64>(6)?;
+            sessions.push(json!({"run":serde_json::from_str::<Run>(&row.get::<_,String>(0)?)?,"title":row.get::<_,String>(1)?,"pinned":row.get::<_,bool>(2)?,"archived":row.get::<_,bool>(3)?,"total":row.get::<_,i64>(4)?,"active":row.get::<_,bool>(5)?}));
+        }
+        Ok(json!({"sessions":sessions,"count":count}))
     }
     pub fn run(&self, id: &str) -> Result<Run> {
         let data: String = self
@@ -223,6 +326,7 @@ impl Store {
         for table in ["comments", "events"] {
             tx.execute(&format!("DELETE FROM {table} WHERE run=?1"), [id])?;
         }
+        tx.execute("DELETE FROM session_labels WHERE (workspace,session) IN (SELECT workspace,session FROM runs WHERE id=?1) AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.id<>?1 AND runs.workspace=session_labels.workspace AND runs.session=session_labels.session)",[id])?;
         tx.execute("DELETE FROM runs WHERE id=?1", [id])?;
         tx.commit()?;
         Ok(())

@@ -1,6 +1,6 @@
 {
   "name": "ade-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Ambiente de desenvolvimento e agentes",
   "private": true,
   "type": "module",
@@ -20,6 +20,7 @@
     "prepare:tests": "bash scripts/prepare-tests.sh",
     "test:desktop": "bash scripts/test-desktop.sh",
     "test:day": "bash scripts/test-day.sh",
+    "test:sessions": "bash scripts/test-day.sh sessions",
     "check:version": "node scripts/versions.mjs",
     "test:e2e": "bash scripts/test-e2e.sh",
     "test:matrix": "node tests/matrix/run.mjs",

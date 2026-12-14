@@ -113,6 +113,7 @@ export interface EditorExcerpt {
 }
 export interface TaskRequest {
   excerpt?: EditorExcerpt
+  handoff?: 'full' | 'answer' | 'resultAndChecks'
   workspace: string
   root: number
   agent: string

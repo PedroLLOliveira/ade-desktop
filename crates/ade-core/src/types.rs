@@ -368,6 +368,20 @@ pub enum Mode {
     Direct,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Handoff {
+    #[default]
+    Full,
+    Answer,
+    ResultAndChecks,
+}
+impl Handoff {
+    fn is_full(&self) -> bool {
+        *self == Self::Full
+    }
+}
+
 /// The selected text is a frozen piece of the editor, including unsaved changes.
 /// Offsets use UTF-16 to match the WebView. The hash covers the complete buffer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -401,6 +415,8 @@ pub struct Request {
     pub direct_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
+    #[serde(skip_serializing_if = "Handoff::is_full")]
+    pub handoff: Handoff,
 }
 
 impl Default for Request {
@@ -423,6 +439,7 @@ impl Default for Request {
             inputs: vec![],
             direct_approved: false,
             excerpt: None,
+            handoff: Handoff::Full,
         }
     }
 }

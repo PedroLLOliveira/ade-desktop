@@ -40,6 +40,7 @@ import {
   requestText,
   saveLab,
   selectRun,
+  set,
   short,
   startTask,
   timestamp,
@@ -48,6 +49,7 @@ import {
 } from '../lib/store'
 import type { Details, Run, RunEvent } from '../lib/types'
 import { Composer, ContextPreview } from './Composer'
+import { SessionList, ApprovalQueue } from './Sessions'
 import { ExcerptReview } from './ExcerptReview'
 import { Button, Dialog, Empty, IconButton, PageTitle, Spinner, StatusBadge } from './common'
 const Markdown = lazy(() => import('react-markdown'))
@@ -438,7 +440,9 @@ function EventHistory({ id, events }: { id: string; events: RunEvent[] }) {
 function Thread({ run, compact }: { run: Run; compact: boolean }) {
   const details = useDetails(run.id)
   const [info, inspect] = useState(false)
-  const [text, change] = useState('')
+  const text = useApp((s) => s.replies[run.id] || '')
+  const change = (value: string) => set((s) => ({ replies: { ...s.replies, [run.id]: value } }))
+  const [sending, busy] = useState(false)
   const [history, showHistory] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -454,20 +458,27 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
     return () => cancelAnimationFrame(frame)
   }, [details?.events.at(-1)?.seq, live, history])
   async function send() {
-    if (!text.trim()) return
-    if (live) await call('redirect', { id: run.id, text })
-    else if (details?.input)
-      await startTask({
-        ...details.input.request,
-        excerpt: undefined,
-        prompt: text,
-        previous: run.id,
-        inputs: [],
-        sources: [],
-        resume: false,
-        directApproved: false,
-      })
-    change('')
+    if (!text.trim() || sending || (!live && !details?.input)) return
+    busy(true)
+    try {
+      if (live) await call('redirect', { id: run.id, text })
+      else if (details?.input) {
+        const next = await startTask({
+          ...details.input.request,
+          excerpt: undefined,
+          prompt: text,
+          previous: run.id,
+          inputs: [],
+          sources: [],
+          resume: false,
+          directApproved: false,
+        })
+        if (!next) return
+      }
+      if (get().replies[run.id] === text) change('')
+    } finally {
+      busy(false)
+    }
   }
   return (
     <div className="thread">
@@ -495,6 +506,11 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
       >
         {details ? (
           <>
+            {run.parent && (
+              <button className="event-link" onClick={() => selectRun(run.parent!)}>
+                Ver execução de origem
+              </button>
+            )}
             {previous && <Transcript run={run} />}
             <Conversation details={details} run={run} />
             <button className="show-more" onClick={() => showHistory(!history)}>
@@ -579,7 +595,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
               <IconButton
                 className="send-icon"
                 title="Enviar mensagem"
-                disabled={!text.trim()}
+                disabled={sending || !text.trim() || (!live && !details?.input)}
                 icon={Send}
                 onClick={() => void send().catch(fail)}
               />
@@ -601,52 +617,6 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
           <Metadata run={run} details={details} />
         </Dialog>
       )}
-    </div>
-  )
-}
-function RunList({ runs }: { runs: Run[] }) {
-  const selected = useApp((s) => s.layout.selection)
-  const [filter, search] = useState('')
-  const visible = runs.filter((r) =>
-    (r.prompt + ' ' + r.runtime + ' ' + r.agent + ' ' + r.id).toLowerCase().includes(filter.toLowerCase()),
-  )
-  const ids = new Set(visible.map((r) => r.id))
-  const parent = (r: Run) => r.parent || (r.previous && r.session !== r.id ? r.previous : null)
-  function row(run: Run, depth = 0): React.ReactNode {
-    return (
-      <div key={run.id} style={{ paddingLeft: depth ? 10 : 0 }} className={depth ? 'child-run' : ''}>
-        <button
-          className={'run-row ' + (run.id === selected ? 'selected' : '')}
-          onClick={() => selectRun(run.id)}
-        >
-          <div className="row">
-            <StatusBadge run={run} compact />
-            <b>{run.prompt}</b>
-          </div>
-          <small>
-            {run.runtime} · {run.environment} · #{run.attempt}
-          </small>
-          <small>{timestamp(run.created)}</small>
-        </button>
-        {depth < 50 &&
-          visible
-            .filter((r) => parent(r) === run.id)
-            .reverse()
-            .map((r) => row(r, depth + 1))}
-      </div>
-    )
-  }
-  return (
-    <div className="run-list">
-      <input placeholder="Filtrar execuções…" value={filter} onChange={(e) => search(e.target.value)} />
-      <div className="scroll grow">
-        {visible.filter((r) => !ids.has(parent(r) || '')).map((r) => row(r))}
-        {!runs.length && (
-          <Empty icon={ClipboardList} title="Sem histórico">
-            Suas tentativas ficarão aqui.
-          </Empty>
-        )}
-      </div>
     </div>
   )
 }
@@ -686,7 +656,7 @@ export function Assistant() {
             if ((e.target as Element).closest('.run-row')) toggle(false)
           }}
         >
-          <RunList runs={runs} />
+          <SessionList />
         </div>
       ) : !run || open ? (
         <div className="scroll grow flex-column">
@@ -703,26 +673,15 @@ export default function Runs() {
   const selected = useApp((s) => s.layout.selection)
   const open = useApp((s) => s.taskOpen)
   const current = runs.find((r) => r.id === selected)
-  const more = async () => {
-    const page = await call<Run[]>('runs', {
-      workspace: get().workspace!.id,
-      offset: runs.length,
-      limit: 100,
-    })
-    if (!page.length) message('Fim do histórico.')
-    else page.forEach(updateRun)
-  }
   return (
     <section className="page">
       <PageTitle
         icon={ClipboardList}
         title="Execuções"
-        subtitle={runs.length + ' tentativas'}
+        subtitle="Conversas e aprovações"
         actions={
           <>
-            <Button icon={History} onClick={() => void more().catch(fail)}>
-              Carregar anteriores
-            </Button>
+            <ApprovalQueue />
             <Button icon={Plus} className="primary" onClick={() => newTask()}>
               Nova tarefa
             </Button>
@@ -730,7 +689,7 @@ export default function Runs() {
         }
       />
       <div className="page-columns">
-        <RunList runs={runs} />
+        <SessionList />
         <div className="run-view">
           {open ? (
             <div className="scroll grow">

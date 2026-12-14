@@ -67,6 +67,7 @@ import { languageName } from '../lib/languages'
 import { definition, lsp } from '../lib/protocol'
 import type { Page, SearchResult, Side } from '../lib/types'
 import { Dialog, IconButton, Select } from './common'
+import { ApprovalQueue } from './Sessions'
 
 interface Command {
   label: string
@@ -473,6 +474,7 @@ export function StatusBar() {
             {ws.trusted ? 'Confiável' : 'Modo restrito'}
           </button>
           <div className="grow" />
+          <ApprovalQueue />
           {!!count && (
             <button onClick={() => navigate('runs')}>
               <i className="pulse" />

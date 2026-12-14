@@ -82,9 +82,10 @@ function useEvents() {
     }
     const listeners = [
       on<Run>('run', (run) => {
+        if (run.workspace !== get().workspace?.id) return
         if (run.status === 'waiting' && get().runs.find((r) => r.id === run.id)?.status !== 'waiting') {
           message(run.agent + ' aguarda sua autorização.')
-          if (!get().layout.selection && get().workspace?.id === run.workspace) selectRun(run.id)
+          if (!get().layout.selection && !get().taskOpen && !get().task.prompt.trim()) selectRun(run.id)
         }
         updateRun(run)
       }),

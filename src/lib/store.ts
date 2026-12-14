@@ -129,6 +129,7 @@ type State = {
   jump?: { id: string; line: number; column: number }
   cursor: { line: number; column: number }
   runs: Run[]
+  replies: Record<string, string>
   git?: Git
   refresh: number
   task: TaskRequest
@@ -152,6 +153,7 @@ export const useApp = create<State>(() => ({
   focused: 'active',
   cursor: { line: 1, column: 1 },
   runs: [],
+  replies: {},
   refresh: 0,
   task: emptyTask,
   taskOpen: false,
@@ -386,6 +388,16 @@ export async function activate(id: string, sample = false) {
     }
     await closeTerminals()
     const runs = await call<Run[]>('runs', { workspace: id, limit: 150 })
+    if (runs.length === 150) {
+      const active = await call<Run[]>('runs', { workspace: id, active: true, limit: 500 })
+      for (const run of active) if (!runs.some((row) => row.id === run.id)) runs.push(run)
+      if (options.selection && !runs.some((r) => r.id === options.selection)) {
+        const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
+        if (previous?.workspace === id) runs.push(previous)
+        else options.selection = ''
+      }
+    }
+    if (!runs.some((r) => r.id === options.selection)) options.selection = ''
     set({
       workspace: data.workspace,
       layout: options,
@@ -400,6 +412,7 @@ export async function activate(id: string, sample = false) {
       draftConflict: undefined,
       focused: 'active',
       runs,
+      replies: {},
       output: '',
       diagnostics: [],
       git: undefined,
@@ -445,6 +458,7 @@ export async function closeWorkspace() {
     layout: defaultLayout,
     tabs: [],
     runs: [],
+    replies: {},
     page: 'editor',
     task: emptyTask,
     taskOpen: false,
@@ -659,6 +673,7 @@ export async function startTask(task = get().task) {
   )
     return
   const run = await call<Run>('start', { ...task, directApproved: task.mode === 'direct' })
+  if (run.workspace !== get().workspace?.id) return run
   const { agent, profile, runtime, provider, model } = task
   layout({ defaults: { agent, profile, runtime, provider, model } })
   updateRun(run)
@@ -668,6 +683,7 @@ export async function startTask(task = get().task) {
     sources: [],
     inputs: [],
     previous: '',
+    handoff: 'full',
     resume: false,
     directApproved: false,
     excerpt: undefined,
@@ -681,8 +697,10 @@ export async function continueTask(run: Run, resume = false) {
     ...input?.request,
     workspace: run.workspace,
     excerpt: undefined,
+    sources: [],
     prompt: '',
     previous: run.id,
+    handoff: resume ? 'full' : input?.request.handoff,
     resume,
     inputs: [],
     directApproved: false,

@@ -1,4 +1,22 @@
-# Relatório de validação da ADE 0.2.0
+# Relatório de validação da ADE
+
+## ADE 0.4.0
+
+A validação em Ubuntu 24.04 amd64 usou a CLI e a janela extraídas do pacote Debian. A tipagem, os 11 testes Vitest, os 17 testes Rust, o Clippy e os nove roteiros na janela Tauri passaram. A suíte incluiu as oito combinações da matriz Claude Code e OpenCode, além de Codex com servidor local, Docker, Dev Containers e OpenSSH. As respostas de IA usadas nessa suíte foram controladas localmente.
+
+O [teste de conversas](../tests/sessions.py) verificou busca com acentos, rascunho em memória, renomeação, fixação, arquivamento e restauração, três opções de transferência e duas permissões em paralelo. O [teste de atualização](../tests/upgrade.py) abriu 152 tentativas gravadas pela CLI 0.2.0 e verificou pesquisa, paginação, configuração, histórico e continuação na 0.4.0.
+
+| Medida no Linux | Projeto de exemplo | Exemplo com 6.000 arquivos adicionais |
+| --- | ---: | ---: |
+| Abertura com cache aquecido, p95 de 30 aberturas | 1.433 ms | 1.495 ms |
+| Memória do aplicativo e da WebView após 60 s, PSS | 161,65 MiB | 162,42 MiB |
+| Tecla até duas renderizações, p95 com quatro sessões | 45 ms | 36 ms |
+
+As medidas foram feitas em janela virtual X11 na mesma máquina. O teste de revisão processou 6.000 eventos e 1.000 trechos em 12.000 linhas, com 37 linhas do diff na árvore visual e abertura da revisão em 139 ms. Use [o roteiro de desempenho](../tests/performance.py) para repetir as amostras.
+
+O instalador Windows x64 passou no teste de integridade do 7-Zip. A CLI extraída do instalador passou no teste de portabilidade pelo Wine. A janela e a instalação em Windows nativo ainda precisam de validação. WSL foi testado com um substituto de `wsl.exe`. Esta versão não inclui pacote macOS. Os instaladores não têm assinatura de distribuição.
+
+## Histórico da ADE 0.2.0
 
 O foco da entrega é Linux x86_64. O teste de aceitação executou a CLI e a janela extraídas do pacote Debian em diretórios de dados temporários. As integrações de IA usaram respostas locais controladas. Os testes não medem a qualidade de um modelo comercial e não exigem acesso às contas pessoais do usuário.
 
@@ -21,8 +39,6 @@ A mesma tarefa solicita a leitura de um identificador imprevisível de `contrato
 Os tempos são observações individuais desta execução. O caso de controle exigiu `offline` em um processo local e terminou bloqueado antes de iniciar o runtime. Uma verificação separada usou Codex CLI 0.177.4 com servidor Responses local, conferiu o ID nativo, a resposta estruturada, 120 tokens informados pelo simulador e o custo desconhecido.
 
 ## Desempenho no Linux
-
-<!-- measurements -->
 
 O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo de 12.000 linhas. A janela manteve 37 linhas de diff na árvore visual. A abertura da revisão levou 184 ms na amostra registrada. [Dados do teste de carga](evidencias/stress.json).
 
