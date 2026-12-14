@@ -1,0 +1,151 @@
+name: Publicar ADE Desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versão já registrada nos manifestos, sem o prefixo v'
+        required: true
+        type: string
+      channel:
+        description: 'Tipo da publicação no GitHub'
+        required: true
+        type: choice
+        options:
+          - prerelease
+          - release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ade-desktop
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Confirmar versão e commit
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.number }}
+    steps:
+      - name: Confirmar a branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Selecione a branch main para publicar."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Validar versão e tipo de publicação
+        id: version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          npm run check:version
+          actual="$(node -p 'require("./package.json").version')"
+          if [[ "$VERSION" != "$actual" ]]; then
+            echo "::error::A versão informada deve corresponder à versão dos manifestos."
+            exit 1
+          fi
+          number='(0|[1-9][0-9]*)'
+          base="$number\.$number\.$number"
+          if [[ "$CHANNEL" == release && "$VERSION" =~ ^$base$ ]]; then
+            :
+          elif [[ "$CHANNEL" == prerelease && "$VERSION" =~ ^$base-(alpha|beta|rc)\.$number$ ]]; then
+            :
+          else
+            echo "::error::Use X.Y.Z para release e X.Y.Z-alpha.N, X.Y.Z-beta.N ou X.Y.Z-rc.N para pré-release."
+            exit 1
+          fi
+          echo "number=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Conferir se a tag está disponível
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          refs="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object.sha")"
+          if [[ -n "$refs" && "$refs" != "$GITHUB_SHA" ]]; then
+            echo "::error::A tag já está associada a outro commit."
+            exit 1
+          fi
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq "v$VERSION" <<< "$tags"; then
+            echo "::error::Já existe uma publicação ou rascunho com essa tag."
+            exit 1
+          fi
+
+  build:
+    name: Gerar e testar instaladores
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      upload_installers: true
+
+  publish:
+    name: Publicar tag e release
+    needs: [prepare, build]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7.0.0
+        with:
+          pattern: ADE-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
+          path: release
+          merge-multiple: true
+
+      - name: Conferir arquivos e calcular SHA-256
+        shell: bash
+        run: |
+          cd release
+          shopt -s nullglob
+          deb=(*.deb)
+          nsis=(*-setup.exe)
+          dmg=(*.dmg)
+          sdk=(ade-exemplo-adaptadores-*.tgz)
+          if (( ${#deb[@]} != 1 || ${#nsis[@]} != 1 || ${#dmg[@]} != 1 || ${#sdk[@]} != 1 )); then
+            echo "::error::A publicação precisa de um DEB, um NSIS, um DMG e do pacote de exemplos do SDK."
+            exit 1
+          fi
+          sha256sum -- "${deb[@]}" "${nsis[@]}" "${dmg[@]}" "${sdk[@]}" > SHA256SUMS
+
+      - name: Criar a tag do commit e publicar
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          tag="v$VERSION"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Já existe uma publicação ou rascunho com essa tag."
+            exit 1
+          fi
+          ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
+          if [[ -z "$ref" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+            echo "::error::A tag já está associada a outro commit."
+            exit 1
+          fi
+          flags=()
+          if [[ "$CHANNEL" == prerelease ]]; then
+            flags+=(--prerelease --latest=false)
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "ADE Desktop $VERSION" --generate-notes "${flags[@]}" release/*

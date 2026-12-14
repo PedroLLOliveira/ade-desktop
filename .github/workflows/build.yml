@@ -3,8 +3,18 @@ name: Build ADE Desktop
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      upload_installers:
+        description: Validar os instaladores e guardar os artefatos
+        default: true
+        type: boolean
+  workflow_call:
+    inputs:
+      upload_installers:
+        description: Guardar os instaladores para publicação
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -84,8 +94,16 @@ jobs:
         id: rust
         run: npm run test:rust
 
+      - name: Compile desktop and CLI for checks
+        id: compile
+        if: '!inputs.upload_installers'
+        run: |
+          npm run build
+          cargo build --locked --release --workspace --features ade-desktop/custom-protocol
+
       - name: Build installer
         id: installer
+        if: inputs.upload_installers
         run: npm run ${{ matrix.command }}
 
       - name: Validate desktop and CLI on the native runner
@@ -124,6 +142,7 @@ jobs:
           | Manifestos, tipagem e Vitest | ${{ steps.version.outcome || 'skipped' }} |
           | Formatação e Clippy (Linux) | ${{ steps.formatting.outcome || 'skipped' }} |
           | Workspace Rust | ${{ steps.rust.outcome || 'skipped' }} |
+          | Compilação para checks | ${{ steps.compile.outcome || 'skipped' }} |
           | Geração do instalador | ${{ steps.installer.outcome || 'skipped' }} |
           | CLI e aplicação nativas | ${{ steps.distribution.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
@@ -141,9 +160,23 @@ jobs:
           retention-days: 14
 
       - name: Upload installer
+        if: inputs.upload_installers
         uses: actions/upload-artifact@v6.0.0
         with:
           name: ADE-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}
           path: ${{ matrix.installer }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Package SDK examples
+        if: inputs.upload_installers && runner.os == 'Linux'
+        run: npm run package:sdk
+
+      - name: Upload SDK examples
+        if: inputs.upload_installers && runner.os == 'Linux'
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ADE-${{ steps.version.outputs.number }}-sdk-${{ github.sha }}
+          path: artifacts/ade-exemplo-adaptadores-*.tgz
           if-no-files-found: error
           retention-days: 14
