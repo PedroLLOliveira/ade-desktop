@@ -3,6 +3,7 @@
 import json
 import os
 import shlex
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -152,6 +153,42 @@ def remote_attachments(c, path, target):
     assert (c.project / "teste.txt").read_text() == "local"
 
 
+def revoke(c, path, target):
+    standalone_env = {**os.environ, "ADE_HOME": str(c.data / "state")}
+
+    def trust(trusted):
+        return json.loads(
+            subprocess.check_output(
+                [str(CLI), "trust", "-"],
+                input=json.dumps({"workspace": c.ws, "trusted": trusted}),
+                env=standalone_env,
+                text=True,
+            )
+        )
+
+    denied = {"op": "write", "path": "stale.txt", "content": "never", **target}
+    assert trust(False)["trusted"] is False
+    reject(lambda: c.call("remote", **denied), "Autorize")
+    assert (path / "added.txt").read_text() == "feito"
+
+    assert trust(True)["trusted"] is True
+    reject(lambda: c.call("remote", **denied), "destino mudou")
+    assert not (path / "stale.txt").exists()
+    base = {key: value for key, value in target.items() if key != "remoteKey"}
+    hello = c.call("remote", op="hello", **base)
+    assert hello["key"] != target["remoteKey"]
+    c.call(
+        "remote",
+        op="write",
+        path="fresh.txt",
+        content="fresh",
+        remoteKey=hello["key"],
+        **base,
+    )
+    assert (path / "fresh.txt").read_text() == "fresh"
+    return {**base, "remoteKey": hello["key"]}
+
+
 def exercise(c, path):
     cfg = configure(c, example(path))
     for kind, id in [("environment", "other"), ("provider", "words")]:
@@ -210,6 +247,7 @@ def exercise(c, path):
             c.wait(lambda v: v.get("event") == "pty", timeout=6)["data"]["bytes"]
         ).decode(errors="ignore")
     c.call("ptyClose", id="test-term")
+    target = revoke(c, path, target)
     cfg["environments"][-1]["path"] = str(c.project)
     c.call("saveConfig", workspace=c.ws, config=cfg)
     reject(

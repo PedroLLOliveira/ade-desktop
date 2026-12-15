@@ -143,7 +143,12 @@ impl Tools {
 impl Job {
     async fn delegate(&self, agent: &str, prompt: &str) -> Result<Value> {
         ensure!(
-            self.depth < 3 && self.input.agent.delegates.iter().any(|id| id == agent),
+            self.depth < self.max_delegation_depth,
+            "Limite de profundidade de delegação alcançado ({})",
+            self.max_delegation_depth
+        );
+        ensure!(
+            self.input.agent.delegates.iter().any(|id| id == agent),
             "Delegação não permitida"
         );
         ensure!(
@@ -206,6 +211,7 @@ impl Job {
             Origin {
                 parent: Some(self.id.clone()),
                 depth: self.depth + 1,
+                max_delegation_depth: Some(self.max_delegation_depth),
                 ..Origin::default()
             },
         )?;

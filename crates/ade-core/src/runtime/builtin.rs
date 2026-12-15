@@ -167,10 +167,17 @@ impl Job {
         };
         let mut tools = Tools::load(self).await?;
         let (prompt, first_transfer) = self.reviewed_prompt().await?;
-        let mut messages = vec![json!({"role":"user","content":prompt})];
+        let content = match self.web_image()? {
+            Some(url) => {
+                json!([{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":url}}])
+            }
+            None => json!(prompt),
+        };
+        let mut messages = vec![json!({"role":"user","content":content})];
         let prices = provider.input_price.zip(provider.output_price);
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
+        let mut retries = 0;
         for turn in 1..=agent.turns {
             if let Some(redirects) = lock(&self.core.0.redirects).remove(&self.id) {
                 for text in redirects {
@@ -202,13 +209,52 @@ impl Job {
             if let Some(token) = &key {
                 request = request.bearer_auth(token);
             }
-            if turn > 1 && self.transfer.is_some() {
-                self.reviewed_prompt().await?;
+            if self.input.agent.max_cost.is_some() {
+                self.update(|run| run.usage_unconfirmed = true)?;
             }
-            let response = request.send().await?;
-            if turn == 1 {
-                self.record_transfer(first_transfer.clone())?;
-            }
+            let mut first_response = turn == 1;
+            let response = loop {
+                if !first_response
+                    && (self.transfer.is_some() || self.input.request.web_evidence.is_some())
+                {
+                    self.reviewed_prompt().await?;
+                }
+                let response = request
+                    .try_clone()
+                    .context("Requisição de modelo não reproduzível")?
+                    .send()
+                    .await?;
+                if first_response {
+                    self.record_transfer(first_transfer.clone())?;
+                    first_response = false;
+                }
+                if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || retries >= self.rate_limit_retries
+                {
+                    break response;
+                }
+                let retry_after = match response.headers().get(reqwest::header::RETRY_AFTER) {
+                    Some(value) => match value
+                        .to_str()
+                        .ok()
+                        .and_then(|value| value.parse::<u64>().ok())
+                    {
+                        Some(seconds) => seconds,
+                        None => break response,
+                    },
+                    None => 0,
+                };
+                let delay = retry_after.max(1 << retries);
+                retries += 1;
+                self.event(
+                    "retry",
+                    json!({"turn":turn,"httpStatus":429,"retry":retries,"delaySeconds":delay}),
+                )?;
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    delay.min(self.input.agent.timeout),
+                ))
+                .await;
+            };
             let response = self.completion(response).await?;
             match response.usage {
                 Some((input, output)) => {

@@ -3,6 +3,7 @@ export interface Workspace {
   name: string
   roots: string[]
   trusted: boolean
+  trustEpoch: number
   updated: number
 }
 export interface Bootstrap {
@@ -118,7 +119,24 @@ export interface EditorExcerpt {
   line: number
   hash: string
 }
+export type WebItem = 'screenshot' | 'element' | 'console'
+export interface WebSelection {
+  run: string
+  capture: string
+  items: WebItem[]
+}
+export interface WebCapture {
+  url: string
+  status: number
+  browser: string
+  captured: number
+  image: string | null
+  element: string | null
+  logs: string[] | null
+}
 export interface TaskRequest {
+  webEvidence?: WebSelection
+  webApproval?: string
   excerpt?: EditorExcerpt
   handoff?: 'full' | 'answer' | 'resultAndChecks'
   workspace: string
@@ -139,6 +157,8 @@ export interface TaskRequest {
   directApproved: boolean
 }
 export interface Composed {
+  webReview?: string
+  webImageHash?: string
   reviewedTransfer?: boolean
   request: TaskRequest
   agent: Agent
@@ -197,6 +217,8 @@ export interface Run {
   step: string | null
   summary: string
   fingerprint: string | null
+  deliveryManaged?: boolean
+  deliveryVersion?: string
 }
 export interface RunEvent {
   seq: number
@@ -256,6 +278,13 @@ export interface Review {
   bufferOnly: boolean
 }
 export interface CheckResult {
+  delivery?: {
+    attempt: string
+    base: string | null
+    version: string | null
+    state: 'passed' | 'failed' | 'cancelled'
+    evidence: string[]
+  }
   uncertain?: boolean
   web?: {
     url: string
@@ -265,6 +294,7 @@ export interface CheckResult {
     base: string | null
     folder: string
     outcome: 'passed' | 'failed'
+    capture?: string
   }
   code: number
   command: string
@@ -359,9 +389,11 @@ export interface Step {
   condition: 'success' | 'failure' | 'always'
   approval: boolean
   attempts: number
+  timeout?: number
   requiredTools?: string[]
   acceptance?: string[]
   transfer?: Partial<Record<string, TransferKind[]>>
+  verification?: { source: string; command: string }
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {
@@ -369,6 +401,8 @@ export interface Workflow extends Named {
   steps: Step[]
   timeout: number
   maxCost: number | null
+  maxConcurrentSteps?: number
+  maxDelegationDepth?: number
 }
 export interface Restored {
   workspace: Workspace

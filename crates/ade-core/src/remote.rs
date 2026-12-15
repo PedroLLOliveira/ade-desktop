@@ -11,8 +11,20 @@ const METHODS: &[&str] = &[
     "hello", "list", "read", "write", "mkdir", "search", "watch", "state",
 ];
 
-pub(super) fn destination_key(workspace: &str, root: &Path, env: &Environment) -> Result<String> {
-    Ok(sha(&serde_json::to_vec(&(workspace, root, env))?))
+pub(super) fn destination_key(
+    workspace: &Workspace,
+    root: &Path,
+    env: &Environment,
+) -> Result<String> {
+    if workspace.trust_epoch == 0 {
+        return Ok(sha(&serde_json::to_vec(&(&workspace.id, root, env))?));
+    }
+    Ok(sha(&serde_json::to_vec(&(
+        &workspace.id,
+        workspace.trust_epoch,
+        root,
+        env,
+    ))?))
 }
 
 pub fn helper(request: &Value) -> Result<Value> {
@@ -46,6 +58,7 @@ pub fn helper(request: &Value) -> Result<Value> {
                 name: "remote".into(),
                 roots: vec![root],
                 trusted: true,
+                trust_epoch: 0,
                 updated: 0,
             };
             files::search(
@@ -125,7 +138,9 @@ impl Environment {
 
 impl Core {
     pub(super) async fn adapter_info(&self, params: &Value) -> Result<Value> {
-        let ws = self.0.db.workspace(string(params, "workspace"))?;
+        let workspace = string(params, "workspace");
+        let _lease = self.trust_lease(workspace).await?;
+        let ws = self.0.db.workspace(workspace)?;
         ws.require_trust()?;
         let cfg = self.0.db.config(&ws.id)?;
         let id = string(params, "id");
@@ -253,13 +268,15 @@ impl Core {
     }
 
     pub(super) async fn remote(&self, params: &Value) -> Result<Value> {
-        let workspace = self.0.db.workspace(string(params, "workspace"))?;
+        let id = string(params, "workspace");
+        let _lease = self.trust_lease(id).await?;
+        let workspace = self.0.db.workspace(id)?;
         workspace.require_trust()?;
         let cfg = self.0.db.config(&workspace.id)?;
         let env = cfg.env(string(params, "environment"))?;
         let root = workspace.root(number(params, "root"))?;
         let method = string(params, "op");
-        let key = destination_key(&workspace.id, &root, &env)?;
+        let key = destination_key(&workspace, &root, &env)?;
         if method == "hello" {
             let mut info = env.helper(&root, "hello", json!({})).await?;
             info["key"] = json!(key);

@@ -46,6 +46,7 @@
       "attempts": 1,
       "acceptance": ["Vincular as verificações ao patch e resumir o que conferir antes de aplicar."],
       "transfer": { "pedreiro": ["patch", "checks"] },
+      "verification": { "source": "pedreiro", "command": "node --test" },
       "task": {
         "runtime": "canteiro-servente",
         "root": 0,

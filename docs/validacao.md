@@ -10,6 +10,35 @@ Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Se
 
 Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
 
+A [matriz de confiança](confianca.md) descreve a revogação na janela e na CLI.
+
+## Mudança real no workspace da ADE
+
+O piloto da [#21](https://github.com/PedroLLOliveira/ade-desktop/issues/21) usou uma cópia Git descartável da própria ADE na base `7768949277de8344e0bbd41fdde428465f0ff333`. A mudança cobre um caso da [#19](https://github.com/PedroLLOliveira/ade-desktop/issues/19). Ao abrir **Exportar JSON** em **Fluxos** pelo teclado, o WebKitGTK focava **Fechar**. O campo do caminho pedia foco quando o diálogo ainda estava fechado.
+
+### Decisão e execução
+
+1. Abra a cópia da ADE em um workspace confiável. Rode duas investigações independentes em leitura. A primeira confere os dois campos de `InputPrompt` e a abertura de `Dialog` em `src/ui/common.tsx`. A segunda confere como `tests/canteiro_window.py` abre a exportação. Neste piloto, executores locais controlados leram esses arquivos e produziram as respostas.
+2. Crie duas etapas em cópias isoladas. Na transferência v3, revise e envie apenas **Resposta** da investigação de foco para a implementação. Envie apenas **Resposta** da investigação da janela para a etapa de teste. A primeira proposta buscou o atributo HTML `autofocus` depois de abrir o diálogo. A segunda passou a exigir foco no campo, retorno ao botão com Esc e confirmação com Enter.
+3. Combine as tentativas em **Revisão → Integrar**. O teste da janela falhou na espera por foco no campo. Na correção, marque explicitamente os campos de texto e foque o campo marcado depois de `showModal()`. Reexecute a etapa de implementação em **Fluxos**. O núcleo reutilizou as duas investigações e a proposta do teste. A nova combinação passou na janela.
+4. Com a revisão integrada pronta, altere manualmente a linha de `showModal()` no checkout. Feche e reabra a janela antes de aplicar. Em **Revisão**, abra a mesma tentativa, confira o conflito entre a alteração manual e a proposta e resolva com o conteúdo da combinação testada. Aprove o resultado em separado para o componente e para o teste.
+5. Use a operação Git da ADE com revisão do índice antes de confirmar o commit. A árvore aprovada coincidiu com `HEAD^{tree}`, o checkout terminou limpo e os dois arquivos aplicados coincidiram byte a byte com a combinação testada. O commit produzido neste piloto foi `b435af2437b8840976f580ade4431a9677c33e82`, com árvore `86e46f7944233f59f67e46e4d238f5e406503679`.
+
+### Repetir a verificação
+
+O piloto usou Ubuntu 26.04.1, WebKitGTK 2.52.6, Node.js 24.21.0, Rust 1.96.1 e Python 3.14.4. A preparação da cópia Git, das dependências e do build foi feita pelo terminal. Um link simbólico temporário para as dependências apareceu como arquivo novo e ocultou a lista de alterações. Remover o link restaurou a revisão. A verificação das combinações foi registrada pela ação `verify` da CLI. A janela foi usada para revisar o conflito e aplicar os arquivos. O preparo do índice, a prévia e a confirmação do commit passaram pelo núcleo compartilhado.
+
+Com as dependências de desenvolvimento instaladas, execute na raiz do projeto:
+
+```sh
+npm run build
+node scripts/cargo.mjs build --locked --workspace --features ade-desktop/custom-protocol
+ADE_BIN=target/debug/ade ADE_APP=target/debug/ade-desktop \
+  xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/canteiro_window.py
+```
+
+Para reproduzir a falha, use uma cópia da base e aplique nela apenas a alteração de `tests/canteiro_window.py` do commit do piloto. Depois aplique a alteração de `src/ui/common.tsx` e repita. A validação desta mudança usou a janela Linux e executores locais controlados, sem credenciais de provedores. O roteiro completo de leitores de tela, composição de texto e outros sistemas segue na #19.
+
 ## ADE 0.4.0
 
 A validação em Ubuntu 24.04 amd64 usou a CLI e a janela extraídas do pacote Debian. A tipagem, os 11 testes Vitest, os 17 testes Rust, o Clippy e os nove roteiros na janela Tauri passaram. A suíte incluiu as oito combinações da matriz Claude Code e OpenCode, além de Codex com servidor local, Docker, Dev Containers e OpenSSH. As respostas de IA usadas nessa suíte foram controladas localmente.
@@ -49,6 +78,8 @@ A mesma tarefa solicita a leitura de um identificador imprevisível de `contrato
 Os tempos são observações individuais desta execução. O caso de controle exigiu `offline` em um processo local e terminou bloqueado antes de iniciar o runtime. Uma verificação separada usou Codex CLI 0.177.4 com servidor Responses local, conferiu o ID nativo, a resposta estruturada, 120 tokens informados pelo simulador e o custo desconhecido.
 
 ## Desempenho no Linux
+
+A [referência reproduzível no Linux](desempenho-linux.md) registra as amostras, o hardware e a comparação com as metas atuais.
 
 O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo de 12.000 linhas. A janela manteve 37 linhas de diff na árvore visual. A abertura da revisão levou 184 ms na amostra registrada. [Dados do teste de carga](evidencias/stress.json).
 
@@ -136,7 +167,16 @@ ADE_STRESS=1 xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/performanc
 - **Linux.** `npm run package:linux` compila primeiro a CLI e depois a janela, gerando o `.deb` com ambos os executáveis. O script `scripts/start-linux.sh` aceita o binário local sem instalação.
 - **Windows.** Em um host Windows com a cadeia nativa do Tauri, use `npm run package:native`. Para a compilação cruzada em Linux, prepare o alvo Rust `x86_64-pc-windows-gnu`, MinGW-w64 e NSIS e rode `npm run package:windows`. O empacotador do Tauri pode baixar componentes adicionais. [Guia de instaladores Windows do Tauri](https://v2.tauri.app/distribute/windows-installer/).
 - **macOS.** O projeto configura o aplicativo e o DMG via `npm run package:native` em macOS. O ambiente Linux desta entrega não dispõe do SDK Apple nem de uma máquina Mac para compilar, assinar, notarizar ou testar esses pacotes.
-- **Arquivos de entrega.** Depois de gerar as versões Linux e Windows e executar `npm run package:sdk`, rode `python3 scripts/assemble-release.py` na raiz do repositório Git com Python 3.11 ou superior. Esse script usa os arquivos do projeto não ignorados pelo Git para gerar o ZIP. Confira a seleção antes de distribuir uma cópia. Verifique os binários e o ZIP com `(cd artifacts && sha256sum --check SHA256SUMS)`.
+- **Arquivos de entrega.** O workflow fixa `vX.Y.Z` no commit selecionado de `main` antes de iniciar os builds nativos. O ZIP usa os blobs dessa tag, valida os manifestos extraídos e compara bytes e inventário em duas montagens limpas. A publicação passa por um rascunho cujos ativos são baixados e verificados novamente antes de ficarem públicos.
+
+Para validar um download, coloque todos os ativos em uma pasta vazia e confira a tag e o commit registrados em `distribution.json`:
+
+```sh
+git fetch origin tag vX.Y.Z
+python3 scripts/assemble-release.py verify --tag vX.Y.Z --commit COMMIT_COMPLETO --output downloads
+```
+
+O manifesto registra SHA-256 dos instaladores, do SDK, do ZIP e dos lockfiles. Para comparar duas montagens em runners limpos, confira primeiro a tag, o commit, as versões da cadeia e a lista de ativos. O ZIP da fonte deve coincidir byte a byte. Para os instaladores, compare o inventário extraído com as ferramentas nativas (`dpkg-deb --contents`, `7z l` e `hdiutil attach -readonly`) e registre diferenças de carimbo do formatador ou da futura assinatura. Cada montagem deve validar seus próprios hashes após baixar os ativos.
 
 ## Pendências e escopo da comprovação
 

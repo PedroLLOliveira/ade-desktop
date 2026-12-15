@@ -80,6 +80,16 @@ pub fn current_hash(path: &Path) -> Result<Option<String>> {
 
 /// Atomic replacement in the same directory. Missing expected hash means create only.
 pub fn write(root: &Path, rel: &str, content: &str, expected: Option<&str>) -> Result<Value> {
+    write_with_permissions(root, rel, content, expected, None)
+}
+
+pub(crate) fn write_with_permissions(
+    root: &Path,
+    rel: &str,
+    content: &str,
+    expected: Option<&str>,
+    permissions: Option<fs::Permissions>,
+) -> Result<Value> {
     ensure!(
         content.len() as u64 <= MAX_FILE && !rel.is_empty() && !content.contains('\0'),
         "Conteúdo inválido ou maior que 4 MiB"
@@ -88,8 +98,10 @@ pub fn write(root: &Path, rel: &str, content: &str, expected: Option<&str>) -> R
     let parent = path.parent().context("Diretório ausente")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
-    if let Ok(meta) = path.symlink_metadata() {
-        tmp.as_file().set_permissions(meta.permissions())?;
+    if let Some(permissions) =
+        permissions.or_else(|| path.symlink_metadata().ok().map(|meta| meta.permissions()))
+    {
+        tmp.as_file().set_permissions(permissions)?;
     }
     tmp.write_all(content.as_bytes())?;
     tmp.as_file().sync_all()?;

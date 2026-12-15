@@ -78,6 +78,7 @@ type NodeState = {
   approvalId?: string
   approvalHash?: string
   approvalInputs?: string[]
+  reserved?: number
 }
 type Reconciliation = {
   attempt: string
@@ -175,6 +176,12 @@ export default function Flows() {
         ? [node.run]
         : []
     }) || []
+  const integrationIds = writerIds.filter(
+    (id) =>
+      !batch?.spec.steps.some(
+        (step) => step.verification && batch.nodes[step.verification.source]?.run === id,
+      ),
+  )
   const update = (patch: Partial<Step>) =>
     change({ ...spec, steps: spec.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)) })
   const task = (patch: Step['task']) => update({ task: { ...current.task, ...patch } })
@@ -315,8 +322,8 @@ export default function Flows() {
     message('Fluxo exportado em ' + path)
   }
   async function integrateDeliveries() {
-    const attempts = await Promise.all(writerIds.map((id) => call<Run>('run', { id })))
-    setDeliveries(attempts)
+    const attempts = await Promise.all(integrationIds.map((id) => call<Run>('run', { id })))
+    setDeliveries(attempts.filter((run) => !run.deliveryManaged))
   }
   const stepOptions = spec.steps.filter((s) => s !== current)
   return (
@@ -523,6 +530,11 @@ export default function Flows() {
               <small>
                 {batch.spec.maxCost ? 'Teto de US$ ' + batch.spec.maxCost + ' · ' : ''}Gasto informado{' '}
                 {batch.cost > 0 ? 'US$ ' + batch.cost.toFixed(5) : '—'}
+                {batch.spec.maxCost &&
+                  ' · Reservado US$ ' +
+                    Object.values(batch.nodes)
+                      .reduce((sum, node) => sum + (node.reserved ?? 0), 0)
+                      .toFixed(5)}
               </small>
               <Select
                 options={batches
@@ -540,7 +552,7 @@ export default function Flows() {
                 }}
               />
               {batch.error && <div className="error-block">{batch.error}</div>}
-              {!live(batch) && writerIds.length >= 2 && (
+              {!live(batch) && integrationIds.length >= 2 && (
                 <Button icon={GitMerge} onClick={() => void integrateDeliveries().catch(fail)}>
                   Integrar entregas
                 </Button>
@@ -559,6 +571,36 @@ export default function Flows() {
                   type="number"
                   value={spec.timeout}
                   onChange={(e) => change({ ...spec, timeout: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Máximo de etapas simultâneas">
+                <input
+                  type="number"
+                  min={1}
+                  max={64}
+                  placeholder="Limite do workspace"
+                  value={spec.maxConcurrentSteps ?? ''}
+                  onChange={(e) =>
+                    change({
+                      ...spec,
+                      maxConcurrentSteps: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Profundidade de delegação">
+                <input
+                  type="number"
+                  min={0}
+                  max={3}
+                  placeholder="3"
+                  value={spec.maxDelegationDepth ?? ''}
+                  onChange={(e) =>
+                    change({
+                      ...spec,
+                      maxDelegationDepth: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
                 />
               </Field>
               <Field label="Orçamento total em US$">
@@ -583,6 +625,7 @@ export default function Flows() {
                     steps: stepOptions.map((t) => ({
                       ...t,
                       after: t.after.filter((id) => id !== current.id),
+                      verification: t.verification?.source === current.id ? undefined : t.verification,
                       ...(t.transfer
                         ? {
                             transfer: Object.fromEntries(
@@ -706,6 +749,10 @@ export default function Flows() {
                 onChange={(after) =>
                   update({
                     after,
+                    verification:
+                      current.verification && after.includes(current.verification.source)
+                        ? current.verification
+                        : undefined,
                     ...(current.transfer
                       ? {
                           transfer: Object.fromEntries(
@@ -764,6 +811,18 @@ export default function Flows() {
                   onChange={(c) => update({ condition: c as Step['condition'] })}
                 />
               </Field>
+              <Field label="Tempo máximo da etapa em segundos">
+                <input
+                  type="number"
+                  min={1}
+                  max={spec.timeout}
+                  placeholder="Limite do fluxo e do agente"
+                  value={current.timeout ?? ''}
+                  onChange={(e) =>
+                    update({ timeout: e.target.value === '' ? undefined : Number(e.target.value) })
+                  }
+                />
+              </Field>
               <Field label="Tentativas (máx. 8)">
                 <input
                   type="number"
@@ -790,6 +849,48 @@ export default function Flows() {
                   ]}
                   onChange={(requiredTools) => update({ requiredTools })}
                 />
+              </fieldset>
+            )}
+            {spec.version === 3 && (
+              <fieldset>
+                <legend>Verificação obrigatória da entrega</legend>
+                <Field label="Entrega a verificar">
+                  <Select
+                    label="Entrega a verificar"
+                    value={current.verification?.source || ''}
+                    empty="Sem verificação obrigatória"
+                    options={stepOptions.filter(
+                      (step) =>
+                        current.after.includes(step.id) &&
+                        step.task.mode === 'isolated' &&
+                        (step.task.root || 0) === (current.task.root || 0),
+                    )}
+                    onChange={(source) =>
+                      update({
+                        verification: source
+                          ? { source, command: current.verification?.command || '' }
+                          : undefined,
+                      })
+                    }
+                  />
+                </Field>
+                {current.verification && (
+                  <Field
+                    label="Comando de verificação da entrega"
+                    hint="O comando e o agente verificador usam a cópia isolada da entrega após sua autorização."
+                  >
+                    <input
+                      placeholder="node --test"
+                      value={current.verification.command}
+                      onChange={(e) =>
+                        current.verification &&
+                        update({
+                          verification: { ...current.verification, command: e.target.value },
+                        })
+                      }
+                    />
+                  </Field>
+                )}
               </fieldset>
             )}
             <label className="check">
@@ -915,6 +1016,12 @@ export default function Flows() {
                     ' · Aprovação humana antes do envio'}
                 </p>
                 <p>{step.task.prompt}</p>
+                {step.verification && (
+                  <p>
+                    Verificação obrigatória de {step.verification.source} ·{' '}
+                    <code>{step.verification.command}</code>
+                  </p>
+                )}
                 {!!step.acceptance?.length && (
                   <ul>
                     {step.acceptance.filter(Boolean).map((text, index) => (
