@@ -100,22 +100,16 @@ impl Tools {
             }
             "write_file" => {
                 if job.input.request.mode == Mode::Direct {
-                    ensure!(
-                        job.permission("Confirmar escrita no checkout", args.clone())
-                            .await?,
-                        "Escrita recusada"
-                    );
+                    job.require("Confirmar escrita no checkout", args.clone())
+                        .await?;
                 }
                 let text = args["content"].as_str().context("Conteúdo ausente")?;
                 files::write(&job.work, path, text, args["hash"].as_str())
             }
             "run_command" => {
                 let argv: Vec<String> = serde_json::from_value(args["argv"].clone())?;
-                ensure!(
-                    job.permission("Executar comando", json!({"argv":argv}))
-                        .await?,
-                    "Comando recusado"
-                );
+                job.require("Executar comando", json!({"argv":argv}))
+                    .await?;
                 let spec = job.input.environment.build(
                     &job.work,
                     &argv,
@@ -135,14 +129,11 @@ impl Tools {
                     bail!("Ferramenta desconhecida")
                 };
                 let server = &mut self.mcp[*index];
-                ensure!(
-                    job.permission(
-                        "Usar ferramenta MCP",
-                        json!({"server":server.id,"tool":actual,"arguments":args})
-                    )
-                    .await?,
-                    "Ferramenta recusada"
-                );
+                job.require(
+                    "Usar ferramenta MCP",
+                    json!({"server":server.id,"tool":actual,"arguments":args}),
+                )
+                .await?;
                 server.call(actual, args).await
             }
         }
@@ -209,7 +200,7 @@ impl Job {
             child.policy == self.input.policy,
             "A política mudou. Reinicie a execução"
         );
-        ensure!(self.permission("Delegar tarefa",json!({"agent":agent,"prompt":prompt,"runtime":child.agent.runtime,"tools":child.tools,"mode":child.request.mode})).await?,"Delegação recusada");
+        self.require("Delegar tarefa",json!({"agent":agent,"prompt":prompt,"runtime":child.agent.runtime,"tools":child.tools,"mode":child.request.mode})).await?;
         let run = self.core.enqueue(
             child,
             Origin {

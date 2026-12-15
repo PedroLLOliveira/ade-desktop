@@ -63,6 +63,7 @@ export interface Agent extends Named {
   sources: Source[]
   delegates: string[]
   timeout: number
+  interactionTimeout: number
   turns: number
   maxTokens: number
   maxCost: number | null
