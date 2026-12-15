@@ -139,6 +139,14 @@ Os testes Rust injetam falhas nos registros do SQLite. No Linux, `tests/flow_win
 | Aprovação pendente após reinício ou após troca de artefato         | Reapresentar a solicitação persistida. A revisão antiga deixa de autorizar conteúdo alterado.                 |
 | Falta um artefato ou o destino perde a confirmação de cancelamento | Impedir consumo de artefato inválido, preservar irmãos válidos e expor o efeito incerto.                      |
 
+## Limites de execução
+
+`maxConcurrentSteps` limita as etapas despachadas em cada fluxo e a fila continua sujeita às permissões e à concorrência do workspace. `maxDelegationDepth` aceita de 0 a 3 e é transmitido aos filhos. O campo `timeout` de uma etapa usa o menor valor entre os limites da etapa, do agente e do fluxo. Os campos novos são opcionais e podem ser ajustados na janela ou no JSON enviado pela CLI.
+
+Uma etapa com teto financeiro que ainda oferece delegação é bloqueada na composição. A ADE exige que cada etapa tenha seu próprio limite antes de reservar uma parcela do orçamento compartilhado. Uma tentativa despachada com uso ausente ou incompleto mantém a parte da reserva que ainda não foi contabilizada e suspende os próximos despachos do fluxo com orçamento. O histórico mostra separadamente gasto informado e reserva.
+
+No runtime ADE, uma resposta HTTP 429 pode repetir a mesma requisição de modelo, com espera exponencial, no máximo `attempts - 1` vezes por tentativa de execução. A espera considera `Retry-After` em segundos. Outros formatos de cabeçalho deixam o erro visível sem repetir. A espera permanece sujeita ao tempo e cancelamento do agente. Erros de transporte seguem o caminho de reconciliação, e a repetição não escolhe outro provedor nem executa novamente as ferramentas anteriores.
+
 ## Regressões de qualidade e operação
 
 A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)

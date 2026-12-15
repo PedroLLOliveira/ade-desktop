@@ -30,6 +30,9 @@ impl Job {
             if cost.is_some() || r.runtime == "builtin" {
                 r.cost = cost;
             }
+            if r.runtime == "builtin" {
+                r.usage_unconfirmed = false;
+            }
         })?;
         self.event("usage", json!({"tokens":tokens,"cost":cost}))
     }

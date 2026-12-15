@@ -360,6 +360,7 @@ export interface Step {
   condition: 'success' | 'failure' | 'always'
   approval: boolean
   attempts: number
+  timeout?: number
   requiredTools?: string[]
   acceptance?: string[]
   transfer?: Partial<Record<string, TransferKind[]>>
@@ -370,6 +371,8 @@ export interface Workflow extends Named {
   steps: Step[]
   timeout: number
   maxCost: number | null
+  maxConcurrentSteps?: number
+  maxDelegationDepth?: number
 }
 export interface Restored {
   workspace: Workspace

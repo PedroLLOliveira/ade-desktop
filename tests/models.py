@@ -50,6 +50,9 @@ def answer(body):
     query = messages[0]["content"]
     history = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
     names = [t["function"]["name"] for t in body.get("tools", [])]
+    if model == "flow-partial" and not history:
+        assert "list_files" in names
+        return [tool("list_files", path="")]
     if model == "judge":
         assert not names
         return '~~~json\n{"passed":true,"reason":"Coerente"}\n~~~'
@@ -113,11 +116,19 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["stream"] is True
         self.server.requests.append(body["model"])
-        if body["model"] == "rate-limit":
+        if body["model"] == "rate-limit" or (
+            body["model"] == "flow-rate-limit"
+            and self.server.requests.count("flow-rate-limit") == 1
+        ):
             self.send_response(429)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if body["model"] == "flow-slow" or (
+            body["model"] == "flow-partial"
+            and any(m["role"] == "tool" for m in body["messages"])
+        ):
+            time.sleep(2.5)
         result = self.answer(body)
         usage = {"prompt_tokens": 120, "completion_tokens": 20}
         if body["model"] == "luna":
@@ -336,6 +347,117 @@ def exercise(c, server):
     print("OK redirecionamento, cancelamento, custo desconhecido e limite de gasto")
 
 
+def flow_limits(c, server):
+    cfg = c.call("workspace", workspace=c.ws)["config"]
+    cfg["providers"] = [provider(server)]
+    cfg["policy"]["concurrency"] = 2
+    cfg["agents"] = [
+        {
+            "id": "flow-test",
+            "name": "Teste",
+            "runtime": "builtin",
+            "model": "flow-rate-limit",
+            "provider": "test",
+            "maxCost": 0.02,
+            "maxTokens": 100,
+        },
+    ]
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    spec = {
+        "version": 2,
+        "id": "limits",
+        "name": "Limites",
+        "timeout": 12,
+        "maxCost": 0.1,
+        "maxConcurrentSteps": 1,
+        "steps": [
+            {
+                "id": "one",
+                "name": "Primeira",
+                "after": [],
+                "condition": "success",
+                "approval": False,
+                "attempts": 2,
+                "timeout": 8,
+                "task": {"agent": "flow-test", "prompt": "Observe a órbita"},
+            },
+            {
+                "id": "two",
+                "name": "Segunda",
+                "after": [],
+                "condition": "success",
+                "approval": False,
+                "attempts": 1,
+                "task": {"agent": "flow-test", "prompt": "Observe a segunda órbita"},
+            },
+        ],
+    }
+
+    def run_flow():
+        batch = c.call("flowStart", workspace=c.ws, spec=spec)
+        return c.wait(
+            lambda msg: (
+                msg.get("event") == "flow"
+                and msg["data"]["id"] == batch["id"]
+                and msg["data"]["finished"] is not None
+            )
+        )["data"]
+
+    done = run_flow()
+    assert done["status"] == "completed", done
+    (first,) = done["nodes"]["one"]["runs"]
+    (second,) = done["nodes"]["two"]["runs"]
+    events = c.call("events", id=first)
+    (retry,) = [event["data"] for event in events if event["kind"] == "retry"]
+    assert retry["httpStatus"] == 429 and retry["delaySeconds"] >= 1, retry
+    assert c.call("run", id=first)["finished"] <= c.call("run", id=second)["started"]
+    assert server.requests.count("flow-rate-limit") == 3
+    spec.pop("maxConcurrentSteps")
+    spec["maxCost"] = 0.03
+    done = run_flow()
+    assert done["status"] == "completed", done
+    (first,) = done["nodes"]["one"]["runs"]
+    (second,) = done["nodes"]["two"]["runs"]
+    assert c.call("run", id=first)["finished"] <= c.call("run", id=second)["started"]
+    assert all(node["reserved"] == 0 for node in done["nodes"].values())
+
+    cfg["agents"][0]["model"] = "unknown"
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    paused = run_flow()
+    assert paused["status"] == "uncertain", paused
+    assert paused["nodes"]["one"]["reserved"] == 0.02
+    assert paused["nodes"]["two"]["runs"] == []
+    assert server.requests.count("unknown") == 1
+    with Client(c.data) as reopened:
+        restored = reopened.call("flowState", workspace=c.ws, id=paused["id"])
+        assert restored["nodes"]["one"]["reserved"] == 0.02
+        review = reopened.call("flowReconcile", workspace=c.ws, id=paused["id"])
+        assert not review["one"]["canRetry"]
+
+    cfg["agents"][0]["model"] = "flow-slow"
+    spec["steps"][0].update(timeout=1, attempts=1)
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    timed_out = run_flow()
+    assert timed_out["status"] == "uncertain", timed_out
+    (timed_out_run,) = timed_out["nodes"]["one"]["runs"]
+    assert "Tempo limite excedido" in c.call("run", id=timed_out_run)["error"]
+    assert timed_out["nodes"]["one"]["reserved"] == 0.02
+    assert timed_out["nodes"]["two"]["runs"] == []
+    cfg["agents"][0].update(model="flow-partial", tools=["read"])
+    spec["steps"][0]["timeout"] = 2
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    partial = run_flow()
+    assert partial["status"] == "uncertain", partial
+    (partial_run,) = partial["nodes"]["one"]["runs"]
+    spent = c.call("run", id=partial_run)
+    assert spent["usageUnconfirmed"] and spent["cost"] > 0
+    assert abs(partial["nodes"]["one"]["reserved"] + spent["cost"] - 0.02) < 1e-9
+    assert partial["nodes"]["two"]["runs"] == []
+    print(
+        "OK concorrência, orçamento disputado, HTTP 429, retomada de reserva e prazo da etapa"
+    )
+
+
 if __name__ == "__main__":
     with (
         endpoint() as server,
@@ -343,3 +465,10 @@ if __name__ == "__main__":
         Client(data) as client,
     ):
         exercise(client, server)
+
+    with (
+        endpoint() as server,
+        tempfile.TemporaryDirectory(prefix="ade-flow-limits-") as data,
+        Client(data) as client,
+    ):
+        flow_limits(client, server)

@@ -10,6 +10,8 @@ pub(crate) struct Origin {
     pub step: Option<String>,
     pub attempt: Option<u32>,
     pub depth: u8,
+    pub max_delegation_depth: Option<u8>,
+    pub rate_limit_retries: u32,
     pub replay: Option<String>,
     pub supersedes: Option<String>,
     pub inputs: Option<Vec<String>>,
@@ -27,6 +29,8 @@ pub(crate) struct Job {
     pub cancel: CancellationToken,
     pub transfer: Option<transfer::Review>,
     pub depth: u8,
+    pub max_delegation_depth: u8,
+    pub rate_limit_retries: u32,
 }
 
 impl Core {
@@ -125,6 +129,8 @@ impl Core {
             work,
             cancel: cancel.clone(),
             depth: origin.depth,
+            max_delegation_depth: origin.max_delegation_depth.unwrap_or(3),
+            rate_limit_retries: origin.rate_limit_retries,
             transfer: origin.transfer,
         };
         self.save(&run)?;
