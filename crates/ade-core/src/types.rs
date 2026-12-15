@@ -436,6 +436,10 @@ pub struct Request {
     pub direct_trust_epoch: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_evidence: Option<crate::WebSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_approval: Option<String>,
     #[serde(skip_serializing_if = "Handoff::is_full")]
     pub handoff: Handoff,
 }
@@ -461,6 +465,8 @@ impl Default for Request {
             direct_approved: false,
             direct_trust_epoch: None,
             excerpt: None,
+            web_evidence: None,
+            web_approval: None,
             handoff: Handoff::Full,
         }
     }
@@ -499,6 +505,10 @@ pub struct Input {
     pub acceptance: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_transfer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_image_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]

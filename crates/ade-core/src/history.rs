@@ -96,6 +96,11 @@ impl Core {
             "reviewed"
         } else if input.as_ref().and_then(|i| i.reviewed_transfer) == Some(false) {
             "noSelection"
+        } else if input
+            .as_ref()
+            .is_some_and(|i| i.request.web_evidence.is_some())
+        {
+            "webEvidence"
         } else if input.as_ref().is_some_and(|i| i.request.resume) {
             "native"
         } else if run.previous.is_some() || !inputs.is_empty() {
@@ -201,8 +206,8 @@ impl Core {
             "Uma sessão nativa ou bloqueada requer uma nova tarefa"
         );
         ensure!(
-            input.reviewed_transfer != Some(true),
-            "Reexecute a etapa do fluxo para revisar a transferência novamente"
+            input.reviewed_transfer != Some(true) && input.request.web_evidence.is_none(),
+            "Revise a transferência em uma nova tarefa ou reexecute a etapa do fluxo"
         );
         let ws = self.0.db.workspace(&run.workspace)?;
         ws.require_trust()?;

@@ -22,10 +22,12 @@ mod terminal;
 mod transfer;
 mod types;
 mod watch;
+mod web_evidence;
 mod web_preview;
 pub use interaction::Reply;
 pub use remote::helper;
 pub use types::*;
+pub use web_evidence::{WebItem, WebSelection};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};

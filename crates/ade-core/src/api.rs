@@ -75,6 +75,7 @@ impl Core {
                     .await;
             }
             "lsp" | "debugStart" | "dap" | "stopServers" => return self.protocol(action, &v).await,
+            "webPreviewCapture" => return self.capture_web_preview(&v).await,
             "webPreviewVerify" => return self.verify_web_preview(&v).await,
             "verify" => return self.verify(string(&v, "id"), string(&v, "command")).await,
             "cancel" => {
@@ -163,6 +164,7 @@ impl Core {
             | "flowCancel" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
             "webPreviewStart" | "webPreviewStop" | "webPreviewOpen" => self.web_preview(a, v)?,
+            "webEvidence" => self.web_evidence(v)?,
             "bootstrap" => {
                 let tools = [
                     "git",

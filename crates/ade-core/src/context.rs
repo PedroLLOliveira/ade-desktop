@@ -524,6 +524,8 @@ impl Core {
             mcp,
             acceptance: vec![],
             reviewed_transfer: None,
+            web_review: None,
+            web_image_hash: None,
         };
         let needed = match input.environment.kind.as_str() {
             "local" => input.executable(),
@@ -540,6 +542,7 @@ impl Core {
             input.blocked.push(format!("Executável ausente: {exe}"));
         }
         input.blocked.extend(input.missing(false));
+        self.apply_web_evidence(&mut input)?;
         Ok(input)
     }
 }

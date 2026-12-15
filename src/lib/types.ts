@@ -119,7 +119,24 @@ export interface EditorExcerpt {
   line: number
   hash: string
 }
+export type WebItem = 'screenshot' | 'element' | 'console'
+export interface WebSelection {
+  run: string
+  capture: string
+  items: WebItem[]
+}
+export interface WebCapture {
+  url: string
+  status: number
+  browser: string
+  captured: number
+  image: string | null
+  element: string | null
+  logs: string[] | null
+}
 export interface TaskRequest {
+  webEvidence?: WebSelection
+  webApproval?: string
   excerpt?: EditorExcerpt
   handoff?: 'full' | 'answer' | 'resultAndChecks'
   workspace: string
@@ -140,6 +157,8 @@ export interface TaskRequest {
   directApproved: boolean
 }
 export interface Composed {
+  webReview?: string
+  webImageHash?: string
   reviewedTransfer?: boolean
   request: TaskRequest
   agent: Agent
@@ -266,6 +285,7 @@ export interface CheckResult {
     base: string | null
     folder: string
     outcome: 'passed' | 'failed'
+    capture?: string
   }
   code: number
   command: string
