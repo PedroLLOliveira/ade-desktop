@@ -54,8 +54,8 @@ O seletor **Localizar skills** procura arquivos `SKILL.md` nas raízes. Selecion
 
 | Escolha | Integração implementada | O que preparar |
 | --- | --- | --- |
-| Claude Code | CLI em modo não interativo, eventos JSON, ferramentas selecionadas, custo e sessão quando informados | Executável `claude` e autenticação do CLI no ambiente escolhido |
-| Codex | `codex exec --json`, modo de acesso por tarefa, mensagens e uso reportado | Executável `codex` configurado no destino |
+| Claude Code | `claude -p` em `stream-json` com canal de controle: pedidos de permissão e `AskUserQuestion` aparecem na conversa. Ferramentas selecionadas, custo e sessão quando informados | Executável `claude` e autenticação do CLI no ambiente escolhido |
+| Codex | `codex app-server` (JSON-RPC): aprovações de comando, de arquivos e de permissões, perguntas e confirmações de conectores, inclusive autorização por URL, aparecem na conversa. Modo de acesso por tarefa, mensagens e uso reportado | Executável `codex` configurado no destino |
 | OpenCode | Sessões pelo protocolo ACP, eventos, modelos e permissões negociados | Executável `opencode` com suporte a [ACP](https://opencode.ai/docs/cli/acp/) |
 | Runtime ADE | Chat Completions por HTTP, streaming SSE ou resposta JSON, ferramentas, delegação e redirecionamento | URL base, ID do modelo, credencial quando necessária e capacidades do servidor |
 | Adaptador ACP | Processo com JSON-RPC, comunicação de sessões e cancelamento | Adaptador da categoria `acp` com `command` definido |
@@ -67,6 +67,21 @@ No Runtime ADE, informe a URL base sem `/chat/completions`. A ADE acrescenta ess
 Os preços de entrada e saída são informados em dólares por milhão de tokens. Um custo ausente aparece como desconhecido. Se a execução tiver um orçamento, o Runtime ADE exige ambos os preços, verifica a estimativa antes de cada turno e interrompe a execução quando o uso necessário ao cálculo não é informado. Um orçamento é uma proteção operacional e o faturamento efetivo continua sob controle do provedor.
 
 **Ver contexto** lista as capacidades e as restrições que bloqueiam a tarefa. Para ACP, parte delas permanece desconhecida até a [inicialização do protocolo](https://agentclientprotocol.com/protocol/v1/initialization). A ADE confirma os requisitos pendentes antes de enviar o prompt. Há diferenças entre uma sessão filha criada pela ADE e um subagente interno do runtime. A visibilidade dos internos depende dos eventos recebidos, como os [eventos opcionais do ACP](https://agentclientprotocol.com/protocol/v1/subagents).
+
+## Pedidos que dependem de você
+
+Quando o agente precisa de uma decisão, a execução fica em **Aguardando autorização** e a conversa mostra um cartão por tipo de pedido: aprovação (comando, arquivos, permissões), pergunta com opções ou texto, confirmação de conector (formulário) e autorização externa (link e espera). Nada é aprovado automaticamente. A ADE registra cada pedido (`permission`) e seu desfecho (`decision`: permitido, recusado, respondido, expirou ou cancelado) no histórico da execução. O valor de respostas em texto segue ao agente, mas não é gravado no registro.
+
+Um pedido sem resposta expira após **Espera por resposta** (`interactionTimeout`, 300 s por padrão, definido por agente) e conta como recusa. O agente recebe o motivo. Mantenha esse prazo menor que o **Tempo** da execução, que continua contando durante a espera.
+
+| Runtime | Aprovação | Pergunta | Conector e autorização |
+| --- | --- | --- | --- |
+| Codex | Sim | Sim | Sim |
+| Claude Code | Sim | Sim (`AskUserQuestion`, uma escolha por pergunta) | Não há conectores MCP neste modo |
+| OpenCode e ACP | Sim (`allow_once` ou `reject_once`) | Não existe no ACP v1 | Não existe no ACP v1 |
+| Runtime ADE | Sim (comando, escrita, ferramenta MCP, delegação) | Não | Elicitações MCP recebem erro explícito do cliente |
+
+Requisições nativas sem suporte são respondidas com erro e aparecem como **Pedido do agente não atendido**, nunca ficam sem resposta.
 
 ## MCP e delegação
 

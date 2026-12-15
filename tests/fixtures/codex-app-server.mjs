@@ -38,7 +38,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   switch (method) {
     case 'initialize':
-      send({ id, result: { userAgent: 'fake', codexHome: '/tmp', platformFamily: 'unix', platformOs: 'linux' } })
+      send({
+        id,
+        result: { userAgent: 'fake', codexHome: '/tmp', platformFamily: 'unix', platformOs: 'linux' },
+      })
       break
     case 'thread/start':
       send({ id, result: { thread: { id: thread }, approvalPolicy: params.approvalPolicy } })
@@ -74,7 +77,14 @@ for await (const line of createInterface({ input: process.stdin })) {
             itemId: 'q',
             isBlocking: true,
             questions: [
-              { id: 'q1', header: 'Repo', question: 'Qual repositório?', isOther: true, isSecret: false, options: [{ label: 'a', description: 'A' }] },
+              {
+                id: 'q1',
+                header: 'Repo',
+                question: 'Qual repositório?',
+                isOther: true,
+                isSecret: false,
+                options: [{ label: 'a', description: 'A' }],
+              },
             ],
           },
           (reply) => finish(`resposta:${reply.answers?.q1?.answers?.[0] ?? 'nenhuma'}${steer}`),
@@ -83,14 +93,29 @@ for await (const line of createInterface({ input: process.stdin })) {
         ask(
           'r3',
           'mcpServer/elicitation/request',
-          { threadId: thread, turnId: turn, serverName: 'github', mode: 'form', message: 'Criar issue?', requestedSchema: { type: 'object', properties: {} } },
+          {
+            threadId: thread,
+            turnId: turn,
+            serverName: 'github',
+            mode: 'form',
+            message: 'Criar issue?',
+            requestedSchema: { type: 'object', properties: {} },
+          },
           (reply) => finish(`acao:${reply.action} conteudo:${JSON.stringify(reply.content)}${steer}`),
         )
       } else if (scenario === 'autorizar') {
         ask(
           'r4',
           'mcpServer/elicitation/request',
-          { threadId: thread, turnId: turn, serverName: 'github', mode: 'url', elicitationId: 'e', message: 'Entre no GitHub', url: 'https://example.invalid/auth' },
+          {
+            threadId: thread,
+            turnId: turn,
+            serverName: 'github',
+            mode: 'url',
+            elicitationId: 'e',
+            message: 'Entre no GitHub',
+            url: 'https://example.invalid/auth',
+          },
           (reply) => finish(`acao:${reply.action}${steer}`),
         )
       } else if (scenario === 'dinamica') {
