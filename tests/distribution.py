@@ -159,6 +159,11 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
                     app, cli = stack.enter_context(windows_upgrade(previous_installer, installer, data, result))
                 else:
                     app, cli = extract(installer, data)
+                    result["installer"]["files"] = sorted(
+                        path.relative_to(data).as_posix()
+                        for path in data.rglob("*")
+                        if path.is_symlink() or path.is_file()
+                    )
             else:
                 suffix = ".exe" if os.name == "nt" else ""
                 release = ROOT / "target/release"
