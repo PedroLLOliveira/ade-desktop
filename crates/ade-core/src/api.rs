@@ -436,6 +436,10 @@ impl Core {
                     "Selecione uma cópia isolada finalizada"
                 );
                 ensure!(
+                    run.runtime != "integrate" || run.status == "completed",
+                    "Resolva os conflitos e conclua a integração antes de aplicar"
+                );
+                ensure!(
                     db.config(&run.workspace)?.policy.write,
                     "Escrita bloqueada pela política atual"
                 );

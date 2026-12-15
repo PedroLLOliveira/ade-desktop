@@ -30,6 +30,7 @@ import {
   set,
   short,
   timestamp,
+  updateRun,
   useApp,
 } from '../lib/store'
 import type {
@@ -564,7 +565,11 @@ function FilesReview({ run }: { run: Run }) {
               <Button
                 className="primary"
                 icon={Check}
-                disabled={loading || (!chosen.length && !!diff.hunks.length)}
+                disabled={
+                  loading ||
+                  (!chosen.length && !!diff.hunks.length) ||
+                  (run.runtime === 'integrate' && run.status !== 'completed')
+                }
                 onClick={() => void inspect()}
               >
                 Revisar aplicação {chosen.length ? '(' + chosen.length + ')' : ''}
@@ -607,8 +612,16 @@ function FilesReview({ run }: { run: Run }) {
     </div>
   )
 }
-function Combine({ runs, close }: { runs: Run[]; close: () => void }) {
-  const [chosen, choose] = useState<string[]>([])
+export function Combine({
+  runs,
+  close,
+  initial = [],
+}: {
+  runs: Run[]
+  close: () => void
+  initial?: string[]
+}) {
+  const [chosen, choose] = useState(initial)
   const [command, change] = useState('')
   const [busy, working] = useState(false)
   const [result, show] = useState<{ runs: Run[]; check?: CheckResult }>()
@@ -671,18 +684,26 @@ function Combine({ runs, close }: { runs: Run[]; close: () => void }) {
               {result.check.stderr}
             </pre>
           )}
-          {result.runs.map((r) => (
-            <Button
-              key={r.id}
-              icon={ChevronRight}
-              onClick={() => {
-                selectRun(r.id)
-                close()
-              }}
-            >
-              Revisar raiz {r.root} · {short(r.id)}
-            </Button>
-          ))}
+          {result.runs.map((r) =>
+            r.status === 'completed' ? (
+              <Button
+                key={r.id}
+                icon={ChevronRight}
+                onClick={() => {
+                  updateRun(r)
+                  selectRun(r.id)
+                  navigate('review')
+                  close()
+                }}
+              >
+                Revisar raiz {r.root + 1} · {short(r.id)}
+              </Button>
+            ) : (
+              <div key={r.id} className="error-block">
+                Raiz {r.root + 1} · {r.error || 'Integração interrompida'}
+              </div>
+            ),
+          )}
         </>
       )}
     </Dialog>

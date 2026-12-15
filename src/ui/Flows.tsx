@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Braces,
+  Download,
+  FileDiff,
+  Upload,
   Check,
   GitMerge,
   History,
@@ -20,6 +23,8 @@ import {
   fail,
   get,
   message,
+  navigate,
+  layout,
   requestText,
   runtimeOptions,
   saveFlows,
@@ -29,8 +34,10 @@ import {
   trust,
   useApp,
 } from '../lib/store'
-import type { Step, TransferItem, TransferKind, Workflow } from '../lib/types'
+import type { Run, Step, TransferItem, TransferKind, Workflow } from '../lib/types'
 import { TransferItems, transferLabels } from './Transfer'
+import { Combine } from './Review'
+import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select } from './common'
 
 type Executor = {
@@ -43,6 +50,8 @@ type Executor = {
   environmentKind: string
   target: string
   root: number
+  mode: 'read' | 'isolated'
+  timeout: number
   tools: string[]
   required: string[]
   capabilities: Record<string, boolean | null>
@@ -126,16 +135,26 @@ export default function Flows() {
   const ws = useApp((s) => s.workspace!)
   const flows = useApp((s) => s.flows)
   const config = useApp((s) => s.config!)
-  const [spec, change] = useState<Workflow>(() => flows[0] || empty())
+  const runs = useApp((s) => s.runs)
+  const activeFlow = useApp((s) => s.layout.flowSelection)
+  const [spec, change] = useState<Workflow>(
+    () => flows.find((f) => f.id === activeFlow?.spec) || flows[0] || empty(),
+  )
   const [index, pick] = useState(0)
   const [json, show] = useState<string>()
-  const [preview, showPreview] = useState<{ id: string; name: string; executor: Executor }[]>()
+  const [preview, showPreview] = useState<{ step: Step; executor: Executor; layer: number }[]>()
+  const [deliveries, setDeliveries] = useState<Run[]>()
+  const fileInput = useRef<HTMLInputElement>(null)
   const [reconciliation, reviewEffects] = useState<{
     batch: string
     reviews: Record<string, Reconciliation>
   }>()
   const [batches, store] = useState<Batch[]>([])
-  const [selected, choose] = useState('')
+  const [selected, setSelected] = useState(activeFlow?.spec === spec.id ? activeFlow.batch || '' : '')
+  const choose = (batch: string) => {
+    setSelected(batch)
+    layout({ flowSelection: { spec: spec.id, batch } })
+  }
   const [review, setReview] = useState<{
     batch: string
     step: string
@@ -146,13 +165,24 @@ export default function Flows() {
     batches.find((b) => b.id === selected && b.spec.id === spec.id) ||
     batches.find((b) => b.spec.id === spec.id)
   const current = spec.steps[index]
+  const agent = config.agents.find((row) => row.id === current.task.agent)
+  const runtime = current.task.runtime || agent?.runtime || 'claude'
+  const hasModel = !config.adapters.some((row) => row.id === runtime && row.kind === 'cli')
+  const writerIds =
+    batch?.spec.steps.flatMap((step) => {
+      const node = batch.nodes[step.id]
+      return step.task.mode === 'isolated' && node.run && ['completed', 'reused'].includes(node.state)
+        ? [node.run]
+        : []
+    }) || []
   const update = (patch: Partial<Step>) =>
     change({ ...spec, steps: spec.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)) })
   const task = (patch: Step['task']) => update({ task: { ...current.task, ...patch } })
   const load = (item: Workflow) => {
     change(item)
     pick(0)
-    choose('')
+    setSelected('')
+    layout({ flowSelection: { spec: item.id } })
   }
   useEffect(() => {
     let active = true
@@ -175,7 +205,37 @@ export default function Flows() {
   async function save(item = spec, quiet = false) {
     await call('validateFlow', { spec: item })
     await saveFlows([item, ...get().flows.filter((f) => f.id !== item.id)])
-    if (!quiet) message('Fluxo validado e salvo.')
+    if (!quiet) {
+      layout({ flowSelection: { spec: item.id, batch: selected } })
+      message('Fluxo validado e salvo.')
+    }
+  }
+  function cloneCanteiro() {
+    const demo =
+      canteiro.steps.every((s) => config.adapters.some((a) => a.id === s.task.runtime && !a.disabled)) &&
+      config.profiles.some((p) => p.id === 'canteiro-testes')
+    const model = structuredClone(canteiro as Workflow)
+    model.id = 'canteiro-' + crypto.randomUUID().slice(0, 8)
+    if (!demo) {
+      model.name = 'Canteiro de Obras'
+      const prompts = [
+        'Planeje a mudança. Registre a proposta, os critérios de aceite e os testes necessários.',
+        'Implemente o plano em cópia isolada. Registre as mudanças e os resultados das verificações.',
+        'Revise o patch e as verificações. Registre os pontos para a aprovação humana.',
+      ]
+      model.steps.forEach((step, i) => {
+        step.acceptance = []
+        step.task = { ...step.task, runtime: 'claude', profile: '', prompt: prompts[i] }
+      })
+    }
+    load(model)
+  }
+  async function importFile(file: File) {
+    if (file.size > 1024 * 1024) throw Error('Selecione um fluxo JSON de até 1 MiB.')
+    const item = JSON.parse(await file.text()) as Workflow
+    await call('validateFlow', { spec: item })
+    load(item)
+    message('Fluxo importado. Confira a configuração antes de salvar.')
   }
   async function start(step?: string) {
     if (!(await trust())) return
@@ -189,8 +249,22 @@ export default function Flows() {
     store((rows) => [b, ...rows.filter((a) => a.id !== b.id)])
   }
   async function previewFlow() {
-    const executors = await call<Record<string, Executor>>('flowPreview', { workspace: ws.id, spec })
-    showPreview(spec.steps.map(({ id, name }) => ({ id, name, executor: executors[id] })))
+    const payload = { workspace: ws.id, spec }
+    const [order, executors] = await Promise.all([
+      call<string[]>('validateFlow', payload),
+      call<Record<string, Executor>>('flowPreview', payload),
+    ])
+    const layers = new Map<string, number>()
+    showPreview(
+      order
+        .map((id) => {
+          const step = spec.steps.find((item) => item.id === id)!
+          const layer = 1 + Math.max(0, ...step.after.map((source) => layers.get(source) || 0))
+          layers.set(id, layer)
+          return { step, layer, executor: executors[id] }
+        })
+        .sort((a, b) => a.layer - b.layer),
+    )
   }
   function approve(step: string, approval: string, allow: boolean) {
     void call('flowApprove', { workspace: ws.id, id: batch?.id, step, approval, allow }).catch(fail)
@@ -225,6 +299,7 @@ export default function Flows() {
     }
   }
   async function exportFile() {
+    await call('validateFlow', { spec })
     const path = await requestText(
       'Gravar novo arquivo',
       'Caminho relativo à raiz selecionada',
@@ -238,6 +313,10 @@ export default function Flows() {
       content: JSON.stringify(spec, null, 2) + '\n',
     })
     message('Fluxo exportado em ' + path)
+  }
+  async function integrateDeliveries() {
+    const attempts = await Promise.all(writerIds.map((id) => call<Run>('run', { id })))
+    setDeliveries(attempts)
   }
   const stepOptions = spec.steps.filter((s) => s !== current)
   return (
@@ -256,7 +335,7 @@ export default function Flows() {
             <Button icon={Save} onClick={() => void save().catch(fail)}>
               Salvar
             </Button>
-            <Button onClick={() => void previewFlow().catch(fail)}>Ver capacidades</Button>
+            <Button onClick={() => void previewFlow().catch(fail)}>Ver plano</Button>
             {live(batch) ? (
               <Button
                 icon={Square}
@@ -288,6 +367,28 @@ export default function Flows() {
             empty="Fluxos salvos"
             onChange={(id) => load(flows.find((f) => f.id === id) || empty())}
           />
+          <Button icon={Graph} onClick={cloneCanteiro}>
+            Clonar Canteiro de Obras
+          </Button>
+          <div className="row wrap">
+            <Button icon={Upload} onClick={() => fileInput.current?.click()}>
+              Importar JSON
+            </Button>
+            <Button icon={Download} onClick={() => void exportFile().catch(fail)}>
+              Exportar JSON
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0]
+                event.currentTarget.value = ''
+                if (file) void importFile(file).catch(fail)
+              }}
+            />
+          </div>
           <div className="row">
             <h3>Etapas</h3>
             <div className="grow" />
@@ -304,11 +405,13 @@ export default function Flows() {
           </div>
           {spec.steps.map((s, i) => {
             const node = batch?.nodes[s.id]
+            const waitingForPermission =
+              node?.run && runs.some((run) => run.id === node.run && run.status === 'waiting')
             const transfer = batch?.spec.steps.find((step) => step.id === s.id)?.transfer
             const reviewsTransfer = Object.values(transfer || {}).some((items) => items?.length)
             return (
               <div key={s.id} className={'step-node ' + (i === index ? 'selected' : '')}>
-                <button onClick={() => pick(i)}>
+                <button aria-pressed={i === index} onClick={() => pick(i)}>
                   <span>{i + 1}</span>
                   <div>
                     <b>{s.name}</b>
@@ -330,7 +433,7 @@ export default function Flows() {
                       disabled={!node.run}
                       onClick={() => node.run && selectRun(node.run, true)}
                     >
-                      {labels[node.state]}
+                      {waitingForPermission ? 'Aguardando permissão' : labels[node.state]}
                       {node.run && ' · ' + short(node.run)}
                     </button>
                     {node.state === 'approval' &&
@@ -380,6 +483,18 @@ export default function Flows() {
                           </div>
                         </details>
                       ))}
+                    {node.run && writerIds.includes(node.run) && (
+                      <Button
+                        icon={FileDiff}
+                        className="small"
+                        onClick={() => {
+                          selectRun(node.run!)
+                          navigate('review')
+                        }}
+                      >
+                        Revisar entrega
+                      </Button>
+                    )}
                     {!live(batch) && (
                       <IconButton
                         title="Reexecutar etapa"
@@ -425,6 +540,11 @@ export default function Flows() {
                 }}
               />
               {batch.error && <div className="error-block">{batch.error}</div>}
+              {!live(batch) && writerIds.length >= 2 && (
+                <Button icon={GitMerge} onClick={() => void integrateDeliveries().catch(fail)}>
+                  Integrar entregas
+                </Button>
+              )}
             </>
           )}
         </aside>
@@ -486,16 +606,42 @@ export default function Flows() {
                   value={current.task.agent || ''}
                   options={config.agents}
                   empty="Usar runtime"
-                  onChange={(agent) => task({ agent, runtime: agent ? '' : 'claude' })}
+                  onChange={(agent) =>
+                    task({ agent, runtime: agent ? '' : 'claude', model: '', provider: '' })
+                  }
                 />
               </Field>
-              {!current.task.agent && (
-                <Field label="Runtime">
+              <Field label="Runtime">
+                <Select
+                  label="Runtime da etapa"
+                  value={agent ? current.task.runtime || '' : runtime}
+                  options={runtimeOptions(config)}
+                  empty={agent && 'Usar runtime do agente'}
+                  onChange={(runtime) => task({ runtime, model: '', provider: '' })}
+                />
+              </Field>
+              {runtime === 'builtin' && (
+                <Field label="Provedor">
                   <Select
-                    label="Runtime"
-                    value={current.task.runtime || 'claude'}
-                    options={runtimeOptions(config)}
-                    onChange={(runtime) => task({ runtime })}
+                    label="Provedor da etapa"
+                    value={current.task.provider || ''}
+                    options={config.providers}
+                    empty="Usar provedor do agente"
+                    onChange={(provider) => task({ provider, model: '' })}
+                  />
+                </Field>
+              )}
+              {hasModel && (
+                <Field label="Modelo">
+                  <input
+                    aria-label="Modelo da etapa"
+                    value={current.task.model || ''}
+                    placeholder={
+                      agent?.runtime === runtime
+                        ? agent.model || 'Padrão do executor'
+                        : 'Padrão do executor'
+                    }
+                    onChange={(event) => task({ model: event.target.value })}
                   />
                 </Field>
               )}
@@ -628,6 +774,24 @@ export default function Flows() {
                 />
               </Field>
             </div>
+            {spec.version >= 2 && (
+              <fieldset>
+                <legend>Ferramentas obrigatórias</legend>
+                <CheckList
+                  values={current.requiredTools || []}
+                  options={[
+                    { id: 'read', name: 'Leitura' },
+                    { id: 'search', name: 'Pesquisa' },
+                    { id: 'write', name: 'Escrita' },
+                    { id: 'command', name: 'Comandos' },
+                    ...config.adapters
+                      .filter((a) => !a.disabled && a.kind === 'mcp')
+                      .map((a) => ({ id: 'mcp:' + a.id, name: a.name })),
+                  ]}
+                  onChange={(requiredTools) => update({ requiredTools })}
+                />
+              </fieldset>
+            )}
             <label className="check">
               <input
                 type="checkbox"
@@ -714,12 +878,50 @@ export default function Flows() {
           </details>
         </Dialog>
       )}
+      {deliveries && (
+        <Combine
+          runs={deliveries}
+          initial={deliveries.map((r) => r.id)}
+          close={() => setDeliveries(undefined)}
+        />
+      )}
       {preview && (
-        <Dialog title="Capacidades do fluxo" wide onClose={() => showPreview(undefined)}>
+        <Dialog title="Plano do fluxo" wide onClose={() => showPreview(undefined)}>
           <div className="stack">
-            {preview.map(({ id, name, executor }) => (
-              <section className="stack" key={id}>
-                <h3>{name}</h3>
+            <p>Etapas no mesmo grupo podem executar em paralelo quando as dependências terminarem.</p>
+            {preview.some(({ executor }) => executor.mode === 'isolated') && (
+              <p>
+                Confira as entregas em Revisão antes de aplicar. Combine as cópias se houver várias
+                entregas.
+              </p>
+            )}
+            {preview.map(({ step, executor, layer }) => (
+              <section className="stack" key={step.id}>
+                <h3>
+                  Grupo {layer} · {step.name}
+                </h3>
+                <p>
+                  {step.after.length
+                    ? 'Depende de ' +
+                      step.after
+                        .map((id) => preview.find((entry) => entry.step.id === id)?.step.name || id)
+                        .join(', ')
+                    : 'Sem dependências'}
+                  {' · '}
+                  {executor.mode === 'isolated' ? 'Entrega em cópia isolada' : 'Leitura'}
+                  {' · '}
+                  {executor.timeout} s por tentativa
+                  {(step.approval || Object.values(step.transfer || {}).some((items) => items?.length)) &&
+                    ' · Aprovação humana antes do envio'}
+                </p>
+                <p>{step.task.prompt}</p>
+                {!!step.acceptance?.length && (
+                  <ul>
+                    {step.acceptance.filter(Boolean).map((text, index) => (
+                      <li key={index}>{text}</li>
+                    ))}
+                  </ul>
+                )}
                 <p>
                   {[
                     executor.agent,

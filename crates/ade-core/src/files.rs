@@ -245,6 +245,14 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
             include_str!("../../../examples/orbita/.ade/demo.mjs"),
         ),
         (
+            ".ade/canteiro.mjs",
+            include_str!("../../../examples/orbita/.ade/canteiro.mjs"),
+        ),
+        (
+            ".ade/flows/canteiro.json",
+            include_str!("../../../examples/orbita/.ade/flows/canteiro.json"),
+        ),
+        (
             ".ade/skills/revisao/SKILL.md",
             include_str!("../../../examples/orbita/.ade/skills/revisao/SKILL.md"),
         ),
