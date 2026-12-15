@@ -141,6 +141,10 @@ Na sessão `ade serve`, inicie com `webPreviewStart {workspace,id,folder,port?}`
 
 O preview serve builds estáticos locais. A extensão para ambientes remotos depende de um encaminhamento de porta confirmado pela ADE e vinculado ao ambiente e à tentativa. Uma futura captura remota deve manter as mesmas regras de escopo, revisão e retenção.
 
+### Avaliação de projetos pela CLI
+
+Use `ade eval-suite -` para comparar respostas da aplicação com casos do Laboratório. O check recebe critérios obrigatórios e diagnósticos, e registra o commit do projeto e o resultado no relatório em JSON. O modo local avalia as respostas fornecidas pelo projeto. [Formato da suíte, importação, exportação e exemplo de CI](../examples/avaliacao/README.md).
+
 ## Dados e limites
 
 Consulte [backup e restauração](backup.md) para copiar os dados locais ou recuperar um histórico em outro diretório.

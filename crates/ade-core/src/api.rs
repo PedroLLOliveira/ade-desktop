@@ -46,6 +46,7 @@ pub(crate) fn credential_error(error: keyring::Error) -> anyhow::Error {
 impl Core {
     pub async fn dispatch(&self, action: &str, v: Value) -> Result<Value> {
         match action {
+            "suiteExport" | "suiteImport" => return self.lab_suite(action, &v),
             "evaluate" => return self.evaluate(&v).await,
             "resources" => return self.sample_resources().await,
             "pending" => return Ok(json!(lock(&self.0.jobs).len())),
@@ -274,6 +275,9 @@ impl Core {
                     matches!(key, "layout" | "lab" | "flows"),
                     "Chave de estado inválida"
                 );
+                let _lab = (key == "lab")
+                    .then(|| self.locked(&format!("lab-{ws}")))
+                    .transpose()?;
                 db.put(ws, key, &v["data"])?;
                 Value::Null
             }
