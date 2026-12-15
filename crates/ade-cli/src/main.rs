@@ -38,6 +38,18 @@ async fn serve(core: &Core) -> Result<()> {
 async fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let action = args.next().unwrap_or_default();
+    if matches!(action.as_str(), "backup" | "restore") {
+        let path = args.next().context("Informe o diretório do backup")?;
+        anyhow::ensure!(args.next().is_none(), "Informe apenas um diretório");
+        let path = std::path::Path::new(&path);
+        let home = default_home()?;
+        if action == "backup" {
+            ade_core::backup::create(&home, path)?;
+        } else {
+            ade_core::backup::restore(path, &home)?;
+        }
+        return Ok(());
+    }
     if action == "helper" {
         let mut input = Vec::new();
         io::stdin()
@@ -60,6 +72,8 @@ async fn main() -> Result<()> {
             "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowPreview - mostra as capacidades do fluxo\nade flowStart -   executa um fluxo sem interação\nade serve         comandos e eventos JSONL em stdin/stdout\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
             env!("CARGO_PKG_VERSION")
         );
+        println!("ade backup <pasta nova>   cria uma cópia verificada do estado em ADE_HOME");
+        println!("ade restore <backup>      restaura em um ADE_HOME novo");
         return Ok(());
     }
     let stream = action == "serve";

@@ -1,6 +1,6 @@
 use crate::{Config, Run, Workspace, now, uid};
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -11,10 +11,56 @@ use std::{
 
 pub(crate) struct Store(Mutex<Connection>);
 
+pub(crate) const SCHEMA_VERSION: i64 = 1;
+
+pub(crate) fn schema_version(db: &Connection) -> Result<i64> {
+    let version = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    ensure!(
+        (0..=SCHEMA_VERSION).contains(&version),
+        "Formato do banco incompatível (versão {version}, máximo {SCHEMA_VERSION})"
+    );
+    Ok(version)
+}
+
+pub(crate) fn snapshot(db: &Connection, target: &Path) -> Result<()> {
+    let target = target.to_str().context("Caminho do backup inválido")?;
+    db.execute("VACUUM INTO ?1", [target])?;
+    std::fs::File::open(target)?.sync_all()?;
+    Ok(())
+}
+
 impl Store {
     pub fn new(home: &Path) -> Result<Self> {
-        let db = Connection::open(home.join("ade.sqlite3"))?;
+        let _migration = crate::backup::lock_file(home, "migration")?;
+        _migration.lock()?;
+        let mut db = Connection::open(home.join("ade.sqlite3"))?;
         db.busy_timeout(Duration::from_secs(5))?;
+        let version = schema_version(&db)?;
+        if version < SCHEMA_VERSION {
+            let existing: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",
+                [],
+                |row| row.get(0),
+            )?;
+            if existing {
+                let backup = tempfile::NamedTempFile::new_in(home)?;
+                snapshot(&db, backup.path())
+                    .context("Falha ao copiar o banco antes da migração")?;
+                let path = home.join(format!("ade-schema-{version}-{}.sqlite3", uid()));
+                backup.persist_noclobber(path)?;
+                crate::backup::sync_directory(home)?;
+            }
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            match version {
+                0 => tx.execute_batch(include_str!("schema.sql"))?,
+                _ => unreachable!("versão validada"),
+            }
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tx.commit()?;
+        }
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;",
+        )?;
         // SQLite's default lower() only handles ASCII.
         use rusqlite::functions::FunctionFlags;
         db.create_scalar_function(
@@ -23,7 +69,6 @@ impl Store {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             |ctx| Ok(ctx.get::<String>(0)?.to_lowercase()),
         )?;
-        db.execute_batch(include_str!("schema.sql"))?;
         Ok(Self(Mutex::new(db)))
     }
     fn db(&self) -> MutexGuard<'_, Connection> {
