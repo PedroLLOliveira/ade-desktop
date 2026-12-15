@@ -164,6 +164,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/transfer_window.py
           python -u tests/orbita.py
           python -u tests/models.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py
           python -u tests/wsl_transport.py
           SKIP_DAP=1 python -u tests/protocols.py

@@ -271,8 +271,12 @@ def transfer_contract(path):
         def preview(id):
             return c.call("flowTransferPreview", workspace=ws, id=id, step="review")
 
-        def approve(id, token):
-            return c.call("flowApprove", workspace=ws, id=id, step="review", allow=True, token=token)
+        def approve(id, token=None, step="review", approval=None):
+            node = c.call("flowState", workspace=ws, id=id)["nodes"][step]
+            return c.call(
+                "flowApprove", workspace=ws, id=id, step=step, allow=True,
+                approval=approval or node["approvalId"], token=token,
+            )
 
         def refused(action, message):
             try:
@@ -341,14 +345,14 @@ def transfer_contract(path):
         assert any(link["role"] == "receivedBy" and link["id"] == run for link in links)
         assert {link["id"] for link in c.call("runLineage", workspace=ws, id=integration)["links"]} == {a, b}
 
-        (path / "state" / "runs" / a / "patch.diff").unlink()
-        history = c.call("runLineage", workspace=ws, id=run)
-        assert any(row["item"]["kind"] == "patch" and row["availability"] == "removed" for row in history["items"])
         retry = start(id=id, step="b")
         waiting = flow_wait(c.call, ws, retry, "review", "approval")
         assert waiting["nodes"]["a"]["state"] == "reused" and waiting["nodes"]["a"]["run"] == a
         new_b = waiting["nodes"]["b"]["run"]
         assert new_b != b
+        (path / "state" / "runs" / a / "patch.diff").unlink()
+        history = c.call("runLineage", workspace=ws, id=run)
+        assert any(row["item"]["kind"] == "patch" and row["availability"] == "removed" for row in history["items"])
         reviewed = preview(retry)
         removed = next(row for row in reviewed["items"] if row["item"]["kind"] == "patch")
         assert removed["item"]["availability"] == "removed" and removed["content"] is None
@@ -418,13 +422,38 @@ const {createInterface}=require('readline');
         assert any(event["kind"] == "subagent" for event in c.call("events", id=delivered))
         assert all(link["role"] != "child" for link in c.call("runLineage", workspace=ws, id=delivered)["links"])
 
+        # The checkout revision is part of a review even if no patch is selected.
+        spec["steps"][2]["transfer"]["a"].remove("patch")
+        interrupted = start()
+        waiting = flow_wait(c.call, ws, interrupted, "review", "approval")
+        obsolete = preview(interrupted)["token"]
+        obsolete_id = waiting["nodes"]["review"]["approvalId"]
+        c.call("flowCancel", workspace=ws, id=interrupted)
+        flow_wait(c.call, ws, interrupted, "review", "cancelled")
+        c.call("flowResume", workspace=ws, id=interrupted)
+        resumed = flow_wait(c.call, ws, interrupted, "review", "approval")
+        for source in ("a", "b"):
+            assert resumed["nodes"][source]["state"] == "reused"
+            assert resumed["nodes"][source]["run"] == waiting["nodes"][source]["run"]
+        refused(lambda: approve(interrupted, obsolete, approval=obsolete_id), "aprovação mudou")
+        refused(lambda: approve(interrupted, obsolete), "mudou")
+        approved_checkout = preview(interrupted)["token"]
+        checkout_file = c.project / "one.txt"
+        original_text = checkout_file.read_text()
+        checkout_file.write_text("mudança depois da prévia")
+        refused(lambda: approve(interrupted, approved_checkout), "mudou")
+        checkout_file.write_text(original_text)
+        approve(interrupted, preview(interrupted)["token"])
+        flow_wait(c.call, ws, interrupted, "review", "completed")
+        spec["steps"][2]["transfer"]["a"].append("patch")
+
         spec["steps"][1]["approval"] = True
         incompatible = start()
         flow_wait(c.call, ws, incompatible, "a", "completed")
         original = flow_wait(c.call, ws, incompatible, "b", "approval")
         (c.project / "one.txt").write_text("outra base")
         git(c.project, "commit", "-qam", "mudança de base")
-        c.call("flowApprove", workspace=ws, id=incompatible, step="b", allow=True)
+        approve(incompatible, step="b")
         for _ in range(100):
             changed = c.call("flowState", workspace=ws, id=incompatible)["nodes"]["b"]
             if changed["state"] == "approval" and changed["inputHash"] != original["nodes"]["b"]["inputHash"]:
@@ -432,11 +461,11 @@ const {createInterface}=require('readline');
             time.sleep(0.05)
         else:
             raise AssertionError(changed)
-        c.call("flowApprove", workspace=ws, id=incompatible, step="b", allow=True)
+        approve(incompatible, step="b")
         flow_wait(c.call, ws, incompatible, "review", "approval")
         refused(lambda: preview(incompatible), "Bases de código incompatíveis")
         assert c.call("flowState", workspace=ws, id=incompatible)["nodes"]["review"]["runs"] == []
-        c.call("cancel", id=incompatible)
+        c.call("flowCancel", workspace=ws, id=incompatible)
         flow_wait(c.call, ws, incompatible, "review", "cancelled")
         with sqlite3.connect(path / "state" / "ade.sqlite3") as db:
             db.execute("UPDATE runs SET data=json_set(data,'$.finished',1) WHERE id=?", (a,))

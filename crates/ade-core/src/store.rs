@@ -225,7 +225,8 @@ impl Store {
             .db()
             .query_row("SELECT data FROM runs WHERE id=?1", [id], |r| r.get(0))
             .optional()?;
-        Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
+        data.map(|data| serde_json::from_str(&data).map_err(Into::into))
+            .transpose()
     }
     pub fn has_event(&self, id: &str, kind: &str) -> Result<bool> {
         Ok(self.db().query_row(
@@ -304,6 +305,26 @@ impl Store {
             Ok((r.get(0)?, r.get(1)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+    pub fn flow_attempts(&self, ws: &str, id: &str) -> Result<Vec<Run>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT data FROM runs WHERE workspace=?1 AND json_extract(data,'$.flow')=?2 ORDER BY created,rowid")?;
+        q.query_map(params![ws, id], |r| r.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect()
+    }
+    pub fn descendants(&self, id: &str) -> Result<Vec<Run>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "WITH RECURSIVE tree(id) AS (
+                 SELECT id FROM runs WHERE json_extract(data,'$.parent')=?1
+                 UNION
+                 SELECT runs.id FROM runs JOIN tree ON json_extract(runs.data,'$.parent')=tree.id
+             ) SELECT data FROM runs JOIN tree ON tree.id=runs.id ORDER BY created,runs.rowid",
+        )?;
+        q.query_map([id], |r| r.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect()
     }
     pub fn all_active(&self, ws: &str) -> Result<Vec<Run>> {
         let db = self.db();

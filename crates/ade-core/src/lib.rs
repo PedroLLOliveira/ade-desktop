@@ -130,33 +130,37 @@ impl Core {
     }
     fn recover(&self) -> Result<()> {
         for run in self.0.db.all_active("")? {
-            let path = self.dir(&run.id)?;
-            std::fs::create_dir_all(&path)?;
-            let owner = std::fs::File::options()
-                .create(true)
-                .truncate(false)
-                .read(true)
-                .write(true)
-                .open(path.join("owner.lock"))?;
-            if owner.try_lock().is_err() {
-                continue;
-            }
-            let mut run = self.run(&run.id)?;
-            if !run.active() {
-                continue;
-            }
-            run.status = "interrupted".into();
-            run.revision += 1;
-            run.finished = Some(now());
-            run.error=Some("A execução foi interrompida. Confira os processos, a base e as mudanças antes de repetir.".into());
-            self.save(&run)?;
-            self.event(
-                &run.id,
-                "interrupted",
-                json!({"pid":run.pid,"base":run.base}),
-            )?;
+            self.recover_run(&run)?;
         }
         self.recover_flows()
+    }
+    fn recover_run(&self, run: &Run) -> Result<()> {
+        let path = self.dir(&run.id)?;
+        std::fs::create_dir_all(&path)?;
+        let owner = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path.join("owner.lock"))?;
+        if owner.try_lock().is_err() {
+            return Ok(());
+        }
+        let mut run = self.run(&run.id)?;
+        if !run.active() {
+            return Ok(());
+        }
+        run.status = "interrupted".into();
+        run.revision += 1;
+        run.finished = Some(now());
+        run.error=Some("A execução foi interrompida. Confira os processos, a base e as mudanças antes de repetir.".into());
+        self.save(&run)?;
+        self.event(
+            &run.id,
+            "interrupted",
+            json!({"pid":run.pid,"base":run.base}),
+        )?;
+        Ok(())
     }
     fn state_lock(&self, name: &str) -> Result<std::fs::File> {
         valid_id(name)?;

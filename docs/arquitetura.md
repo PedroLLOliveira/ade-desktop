@@ -63,7 +63,7 @@ A CLI envia cada notificação de atividade com o ID da execução, o tipo e o n
 | Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}`, `runLineage {workspace,id}` e `events {id,after,before,limit}` |
 | Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
 | Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
-| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowTransferPreview {workspace,id,step}`, `flowApprove {workspace,id,step,allow,token?}`, `flowList` |
+| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowTransferPreview {workspace,id,step}`, `flowApprove {workspace,id,step,approval,allow,token?}`, `flowReconcile {workspace,id}`, `flowResume {workspace,id,decisions}`, `flowCancel {workspace,id}`, `flowList` |
 | Diagnóstico | `resources`, `reconcile {id}`, `replay {id}`, `pending`, `shutdown` |
 
 Exemplo de entrada de `compose` ou `start` após importar a configuração do Órbita e autorizar o projeto.

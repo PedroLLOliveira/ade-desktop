@@ -235,9 +235,20 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
         </div>
       )}
       {run.error && <div className="error-block">{run.error}</div>}
-      {active && run.status === 'waiting' && permission && (
-        <InteractionCard key={String(permission.data.id)} event={permission} />
-      )}
+      {active &&
+        run.status === 'waiting' &&
+        permission &&
+        (details.permissionLocal ? (
+          <InteractionCard key={String(permission.data.id)} event={permission} />
+        ) : (
+          <div className="approval">
+            <b>{String(permission.data.title)}</b>
+            <p>
+              Responda na instância que iniciou a tentativa
+              {permission.data.ownerPid ? ' (processo ' + String(permission.data.ownerPid) + ')' : ''}.
+            </p>
+          </div>
+        ))}
       {!active && !result && !run.error && (
         <p className="muted">A execução terminou sem uma mensagem de texto.</p>
       )}

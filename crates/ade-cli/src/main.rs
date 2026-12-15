@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
     }
     if matches!(action.as_str(), "--help" | "-h" | "help" | "") {
         println!(
-            "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowPreview - mostra as capacidades do fluxo\nade flowStart -   executa um fluxo sem interação\nade serve         comandos e eventos JSONL, incluindo flowTransferPreview e flowApprove\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
+            "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowPreview - mostra as capacidades do fluxo\nade flowStart -   executa um fluxo sem interação\nade flowResume -  retoma uma execução interrompida\nade serve         comandos e eventos JSONL, incluindo flowTransferPreview e flowApprove\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());
@@ -81,7 +81,7 @@ async fn main() -> Result<()> {
         }
         let payload: Value = serde_json::from_str(&input).context("Use JSON válido")?;
         let mut result = core.dispatch(&action, payload).await?;
-        if action == "flowStart" {
+        if matches!(action.as_str(), "flowStart" | "flowResume") {
             let id = result["id"].as_str().context("ID ausente")?.to_owned();
             let ws = result["workspace"]
                 .as_str()

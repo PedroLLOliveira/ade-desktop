@@ -156,7 +156,10 @@ impl Core {
             | "flowStart"
             | "flowApprove"
             | "flowList"
-            | "flowState" => self.flow(a, v)?,
+            | "flowState"
+            | "flowResume"
+            | "flowReconcile"
+            | "flowCancel" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
             "bootstrap" => {
                 let tools = [
@@ -399,7 +402,8 @@ impl Core {
                 {
                     input.capabilities = serde_json::from_slice(&data)?;
                 }
-                json!({"run":run,"result":self.result(id)?,"input":input,"artifacts":artifacts,
+                let permission_local = lock(&data.approvals).values().any(|(run, _)| run == id);
+                json!({"run":run,"result":self.result(id)?,"input":input,"artifacts":artifacts, "permissionLocal":permission_local,
                   "directory":dir,"events":db.events(id,0,0,size)?})
             }
             "events" => json!(db.events(

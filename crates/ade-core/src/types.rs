@@ -534,6 +534,12 @@ pub struct Run {
     pub flow: Option<String>,
     pub step: Option<String>,
     pub fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatched: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub remote_unconfirmed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifact_hash: Option<String>,
     pub summary: String,
 }
 

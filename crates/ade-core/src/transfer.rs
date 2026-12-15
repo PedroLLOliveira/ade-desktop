@@ -42,6 +42,7 @@ pub(crate) struct SourceSelection {
 pub(crate) struct Review {
     pub batch: String,
     pub step: String,
+    pub approval: String,
     pub sources: Vec<SourceSelection>,
     pub timeout: u64,
     pub token: String,
@@ -169,7 +170,7 @@ impl Core {
         &self,
         input: &Input,
         sources: &[SourceSelection],
-        scope: (&str, &str),
+        scope: (&str, &str, &str),
         prepared: Option<&Path>,
     ) -> Result<Preview> {
         let request = &input.request;
@@ -181,6 +182,11 @@ impl Core {
         );
         ensure!(input.blocked.is_empty(), "{}", input.blocked.join("\n"));
         let root = ws.root(request.root)?;
+        let prepared = prepared.map(snapshot::load).transpose()?;
+        let root_revision = match &prepared {
+            Some(base) => base.revision()?,
+            None => snapshot::fingerprint(&root)?,
+        };
         let destination = self.flow_executor(input)?;
         let executable = (input.environment.kind == "local")
             .then(|| {
@@ -312,8 +318,8 @@ impl Core {
                 i.kind == Kind::Patch && text.as_ref().is_some_and(|s| !s.is_empty())
             })
         {
-            let compatible = match prepared {
-                Some(dir) => same_base(base, &snapshot::load(dir)?),
+            let compatible = match &prepared {
+                Some(target) => same_base(base, target),
                 None => {
                     #[cfg(unix)]
                     for (path, mode) in &base.modes {
@@ -365,6 +371,7 @@ impl Core {
             base_version,
             input,
             &root,
+            root_revision,
             sources,
             &executable,
         ))?);
@@ -419,7 +426,7 @@ impl Job {
             job.core.transfer_preview(
                 &current,
                 &review.sources,
-                (&review.batch, &review.step),
+                (&review.batch, &review.step, &review.approval),
                 Some(&job.dir),
             )
         })
