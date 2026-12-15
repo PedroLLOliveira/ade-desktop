@@ -20,6 +20,16 @@ pub struct Snapshot {
     pub modes: BTreeMap<String, u32>,
 }
 
+impl Snapshot {
+    pub fn revision(&self) -> Result<String> {
+        Ok(sha(&serde_json::to_vec(&(
+            &self.head,
+            &self.files,
+            &self.modes,
+        ))?))
+    }
+}
+
 pub fn load(dir: &Path) -> Result<Snapshot> {
     Ok(serde_json::from_slice(
         &fs::read(dir.join("base.json")).context("Esta execução ainda não tem uma base")?,
@@ -70,27 +80,20 @@ fn link(root: &Path, rel: &str) -> bool {
     false
 }
 pub fn fingerprint(root: &Path) -> Result<String> {
-    use sha2::{Digest, Sha256};
-    let mut digest = Sha256::new();
-    if git::is_root(root)
-        && let Some(head) = git::head(root)
-    {
-        digest.update(head.as_bytes());
-    }
-    for rel in paths(root)? {
-        if link(root, &rel) {
-            continue;
-        }
-        if let Some(bytes) = content(root, &rel)? {
-            digest.update(rel.as_bytes());
-            digest.update([0]);
-            digest.update(Sha256::digest(&bytes));
-        }
-    }
-    Ok(format!("{:x}", digest.finalize()))
+    inventory(root)?.revision()
 }
 pub fn manifest(root: &Path) -> Result<Value> {
-    let mut files = BTreeMap::new();
+    let state = inventory(root)?;
+    Ok(json!({"files":state.files,"head":state.head}))
+}
+fn inventory(root: &Path) -> Result<Snapshot> {
+    let mut state = Snapshot {
+        head: git::is_root(root).then(|| git::head(root)).flatten(),
+        worktree: false,
+        files: BTreeMap::new(),
+        excluded: vec![],
+        modes: BTreeMap::new(),
+    };
     let mut size = 0;
     for rel in paths(root)? {
         if link(root, &rel) {
@@ -99,18 +102,21 @@ pub fn manifest(root: &Path) -> Result<Value> {
         if let Some(bytes) = content(root, &rel)? {
             size += bytes.len();
             ensure!(
-                files.len() < 100000 && size <= 1024 * 1024 * 1024,
-                "Projeto remoto muito grande para comparação"
+                state.files.len() < 100000 && size <= 1024 * 1024 * 1024,
+                "Projeto muito grande para comparação"
             );
-            files.insert(rel, sha(&bytes));
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                state.modes.insert(
+                    rel.clone(),
+                    root.join(&rel).metadata()?.permissions().mode() & 0o777,
+                );
+            }
+            state.files.insert(rel, sha(&bytes));
         }
     }
-    let head = if git::is_root(root) {
-        git::head(root)
-    } else {
-        None
-    };
-    Ok(json!({"files":files,"head":head}))
+    Ok(state)
 }
 pub fn prepare(root: &Path, dir: &Path, mode: &Mode) -> Result<Snapshot> {
     prepare_at(root, dir, &dir.join("work"), mode)

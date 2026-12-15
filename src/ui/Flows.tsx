@@ -54,6 +54,16 @@ type NodeState = {
   error?: string
   fingerprint?: string
   executor?: Executor
+  approvalId?: string
+  approvalHash?: string
+  approvalInputs?: string[]
+}
+type Reconciliation = {
+  attempt: string
+  reason: string
+  evidence: unknown
+  token: string
+  canRetry: boolean
 }
 type Batch = {
   id: string
@@ -64,6 +74,7 @@ type Batch = {
   nodes: Record<string, NodeState>
   error?: string
   cost: number
+  cancelRequested: boolean
 }
 const labels: Record<string, string> = {
   pending: 'Pendente',
@@ -76,6 +87,9 @@ const labels: Record<string, string> = {
   waiting: 'Aguardando',
   cancelled: 'Cancelada',
   interrupted: 'Interrompida',
+  dispatching: 'Preparando execução',
+  uncertain: 'Efeito sem confirmação',
+  invalid: 'Checkpoint inválido',
 }
 const newStep = (n: number): Step => ({
   id: 'etapa-' + n,
@@ -104,6 +118,10 @@ export default function Flows() {
   const [index, pick] = useState(0)
   const [json, show] = useState<string>()
   const [preview, showPreview] = useState<{ id: string; name: string; executor: Executor }[]>()
+  const [reconciliation, reviewEffects] = useState<{
+    batch: string
+    reviews: Record<string, Reconciliation>
+  }>()
   const [batches, store] = useState<Batch[]>([])
   const [selected, choose] = useState('')
   const batch =
@@ -124,13 +142,15 @@ export default function Flows() {
       if (active && b.workspace === ws.id)
         store((rows) => [b, ...rows.filter((a) => a.id !== b.id)].sort((a, b) => b.started - a.started))
     })
-    void call<Batch[]>('flowList', { workspace: ws.id })
-      .then((v) => {
-        if (active) store(v)
-      })
-      .catch(fail)
+    const refresh = async () => {
+      const v = await call<Batch[]>('flowList', { workspace: ws.id })
+      if (active) store(v)
+    }
+    void refresh().catch(fail)
+    const poll = window.setInterval(() => void refresh().catch(fail), 1500)
     return () => {
       active = false
+      window.clearInterval(poll)
       void listen.then((f) => f())
     }
   }, [ws.id])
@@ -154,8 +174,18 @@ export default function Flows() {
     const executors = await call<Record<string, Executor>>('flowPreview', { workspace: ws.id, spec })
     showPreview(spec.steps.map(({ id, name }) => ({ id, name, executor: executors[id] })))
   }
-  function approve(step: string, allow: boolean) {
-    void call('flowApprove', { workspace: ws.id, id: batch?.id, step, allow }).catch(fail)
+  function approve(step: string, approval: string, allow: boolean) {
+    void call('flowApprove', { workspace: ws.id, id: batch?.id, step, approval, allow }).catch(fail)
+  }
+  async function resume(id: string, decisions: Record<string, string> = {}) {
+    const next = await call<Batch>('flowResume', { workspace: ws.id, id, decisions })
+    store((rows) => [next, ...rows.filter((a) => a.id !== next.id)])
+    reviewEffects(undefined)
+  }
+  async function resumeFlow(id: string) {
+    const reviews = await call<Record<string, Reconciliation>>('flowReconcile', { workspace: ws.id, id })
+    if (Object.keys(reviews).length) reviewEffects({ batch: id, reviews })
+    else await resume(id)
   }
   async function exportFile() {
     const path = await requestText(
@@ -194,13 +224,19 @@ export default function Flows() {
               <Button
                 icon={Square}
                 className="danger"
-                onClick={() => void call('cancel', { id: batch?.id }).catch(fail)}
+                disabled={batch?.cancelRequested}
+                onClick={() => void call('flowCancel', { workspace: ws.id, id: batch?.id }).catch(fail)}
               >
-                Cancelar
+                {batch?.cancelRequested ? 'Cancelando' : 'Cancelar'}
               </Button>
             ) : (
               <Button className="primary" icon={Play} onClick={() => void start().catch(fail)}>
                 Executar fluxo
+              </Button>
+            )}
+            {batch && ['interrupted', 'cancelled', 'uncertain'].includes(batch.status) && (
+              <Button icon={RotateCcw} onClick={() => void resumeFlow(batch.id).catch(fail)}>
+                Retomar fluxo
               </Button>
             )}
           </>
@@ -258,13 +294,33 @@ export default function Flows() {
                       {labels[node.state]}
                       {node.run && ' · ' + short(node.run)}
                     </button>
-                    {node.state === 'approval' && (
-                      <div className="row">
-                        <Button icon={Check} className="primary small" onClick={() => approve(s.id, true)}>
-                          Aprovar
-                        </Button>
-                        <IconButton icon={X} title="Recusar" onClick={() => approve(s.id, false)} />
-                      </div>
+                    {node.state === 'approval' && node.approvalId && !batch?.cancelRequested && (
+                      <details>
+                        <summary>Revisar etapa antes de aprovar</summary>
+                        <p>{batch?.spec.steps.find((step) => step.id === s.id)?.task.prompt}</p>
+                        <small title={node.approvalHash}>
+                          Tentativa {short(node.approvalId)} · Contexto {short(node.approvalHash || '')}
+                        </small>
+                        {node.approvalInputs?.map((id) => (
+                          <button key={id} onClick={() => selectRun(id, true)}>
+                            Entrada {short(id)}
+                          </button>
+                        ))}
+                        <div className="row">
+                          <Button
+                            icon={Check}
+                            className="primary small"
+                            onClick={() => approve(s.id, node.approvalId!, true)}
+                          >
+                            Aprovar
+                          </Button>
+                          <IconButton
+                            icon={X}
+                            title="Recusar"
+                            onClick={() => approve(s.id, node.approvalId!, false)}
+                          />
+                        </div>
+                      </details>
                     )}
                     {!live(batch) && (
                       <IconButton
@@ -475,6 +531,46 @@ export default function Flows() {
           </div>
         </div>
       </div>
+      {reconciliation && (
+        <Dialog
+          title="Reconciliar efeitos antes de retomar"
+          wide
+          onClose={() => reviewEffects(undefined)}
+          actions={
+            <Button
+              className="primary"
+              disabled={Object.values(reconciliation.reviews).some((review) => !review.canRetry)}
+              onClick={() =>
+                void resume(
+                  reconciliation.batch,
+                  Object.fromEntries(
+                    Object.entries(reconciliation.reviews).map(([step, review]) => [step, review.token]),
+                  ),
+                ).catch(fail)
+              }
+            >
+              Confirmar nova tentativa
+            </Button>
+          }
+        >
+          <p>
+            A tentativa anterior pode ter produzido efeitos. Confira o destino antes de autorizar outra
+            execução.
+          </p>
+          {Object.entries(reconciliation.reviews).map(([step, review]) => (
+            <section key={step}>
+              <h3>
+                {step} · {short(review.attempt)}
+              </h3>
+              <p>{review.reason}</p>
+              <pre>{JSON.stringify(review.evidence, null, 2)}</pre>
+              {!review.canRetry && (
+                <p>Confira o processo anterior e o uso do orçamento antes de repetir.</p>
+              )}
+            </section>
+          ))}
+        </Dialog>
+      )}
       {preview && (
         <Dialog title="Capacidades do fluxo" wide onClose={() => showPreview(undefined)}>
           <div className="stack">

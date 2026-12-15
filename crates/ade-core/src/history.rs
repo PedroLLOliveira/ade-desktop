@@ -1,19 +1,23 @@
 use crate::{jobs::Origin, *};
 use anyhow::ensure;
 
+fn pid_exists(#[allow(unused_variables)] pid: Option<u32>) -> Option<bool> {
+    #[cfg(unix)]
+    return pid.map(|pid| {
+        pid > 1
+            && pid < i32::MAX as u32
+            && (unsafe { libc::kill(pid as i32, 0) } == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    });
+    #[cfg(not(unix))]
+    return None;
+}
+
 impl Core {
     pub(super) fn reconcile(&self, run: &Run) -> Result<Value> {
         let (root, dir, work) = self.roots(run)?;
         self.0.db.workspace(&run.workspace)?.require_trust()?;
-        #[cfg(unix)]
-        let live = run.pid.map(|pid| {
-            pid > 1
-                && pid < i32::MAX as u32
-                && (unsafe { libc::kill(pid as i32, 0) } == 0
-                    || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
-        });
-        #[cfg(not(unix))]
-        let live = None::<bool>;
+        let live = pid_exists(run.pid);
         let head = |p: &Path| git::is_root(p).then(|| git::head(p)).flatten();
         let remote = dir.join("remote-base.json").exists();
         let remote_end = std::fs::read(dir.join("remote-end.json"))
@@ -28,10 +32,13 @@ impl Core {
         } else {
             None
         };
-        let operations=self.0.db.events(&run.id,0,0,500)?.into_iter().filter(|v|matches!(api::string(v,"kind"),"process"|"check"|"applied"|"decision"|"tool"|"turn")).map(|v|json!({"seq":v["seq"],"ts":v["ts"],"kind":v["kind"],"operation":v["data"]["operation"],"path":v["data"]["path"]})).collect::<Vec<_>>();
+        let operations=self.0.db.events(&run.id,0,0,500)?.into_iter().filter(|v|matches!(api::string(v,"kind"),"process"|"check"|"checkStarted"|"applied"|"decision"|"tool"|"turn"|"remoteError")).map(|v|json!({"seq":v["seq"],"ts":v["ts"],"kind":v["kind"],"operation":v["data"]["operation"],"path":v["data"]["path"]})).collect::<Vec<_>>();
+        let children = self.0.db.descendants(&run.id)?.into_iter().map(|child| {
+            json!({"id":child.id,"status":child.status,"active":child.active(),"pid":child.pid,"pidExists":pid_exists(child.pid)})
+        }).collect::<Vec<_>>();
         Ok(
             json!({"id":run.id,"pid":run.pid,"pidExists":live,"base":run.base,"remote":remote,
-            "head":if remote{None}else{head(&root)},"workHead":if remote{remote_end.as_ref().map(|s|s["head"].clone())}else{Some(json!(head(&work)))},"changes":changes,"operations":operations}),
+            "head":if remote{None}else{head(&root)},"workHead":if remote{remote_end.as_ref().map(|s|s["head"].clone())}else{Some(json!(head(&work)))},"changes":changes,"operations":operations,"children":children}),
         )
     }
     pub(super) fn before_retry(&self, run: &Run) -> Result<Value> {
@@ -57,6 +64,15 @@ impl Core {
         ensure!(
             !run.active() && run.mode != Mode::Direct && run.runtime != "integrate",
             "Escolha uma execução isolada ou de leitura já encerrada"
+        );
+        ensure!(
+            run.flow.is_none()
+                || !run.dispatched.unwrap_or(run.started.is_some())
+                || !run.remote_unconfirmed
+                    && (run.status == "completed"
+                        || run.status == "blocked"
+                        || (run.status == "failed" && run.exit_code.is_some())),
+            "O efeito desta tentativa de fluxo precisa ser reconciliado na tela Fluxos"
         );
         let input = self.input(id)?;
         ensure!(
