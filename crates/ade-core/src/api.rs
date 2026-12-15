@@ -150,8 +150,16 @@ impl Core {
         };
         let size = v["limit"].as_u64().unwrap_or(100) as usize;
         Ok(match a {
-            "validateFlow" | "flowPreview" | "flowStart" | "flowApprove" | "flowList"
-            | "flowState" | "flowResume" | "flowReconcile" | "flowCancel" => self.flow(a, v)?,
+            "validateFlow"
+            | "flowPreview"
+            | "flowTransferPreview"
+            | "flowStart"
+            | "flowApprove"
+            | "flowList"
+            | "flowState"
+            | "flowResume"
+            | "flowReconcile"
+            | "flowCancel" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
             "bootstrap" => {
                 let tools = [
@@ -357,6 +365,7 @@ impl Core {
                 number(v, "offset")
             )?),
             "run" => json!(db.run(id)?),
+            "runLineage" => self.lineage(ws, id)?,
             "checks" => {
                 let run = db.run(id)?;
                 db.workspace(&run.workspace)?.require_trust()?;

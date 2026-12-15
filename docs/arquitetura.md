@@ -60,10 +60,10 @@ A CLI envia cada notificação de atividade com o ID da execução, o tipo e o n
 | Configurar | `validateConfig` e `saveConfig` recebem `workspace,config`. A versão do esquema é 1 |
 | Preparar e iniciar | `compose` e `start` recebem a mesma tarefa. Confira `blocked`, `capabilities`, `documents` e `tools` antes de executar |
 | Conversas | `sessions {workspace,scope,query,offset,limit}` e `sessionEdit {workspace,id,patch}` |
-| Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
+| Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}`, `runLineage {workspace,id}` e `events {id,after,before,limit}` |
 | Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
 | Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
-| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,approval,allow}`, `flowReconcile {workspace,id}`, `flowResume {workspace,id,decisions}`, `flowCancel {workspace,id}`, `flowList` |
+| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowTransferPreview {workspace,id,step}`, `flowApprove {workspace,id,step,approval,allow,token?}`, `flowReconcile {workspace,id}`, `flowResume {workspace,id,decisions}`, `flowCancel {workspace,id}`, `flowList` |
 | Diagnóstico | `resources`, `reconcile {id}`, `replay {id}`, `pending`, `shutdown` |
 
 Exemplo de entrada de `compose` ou `start` após importar a configuração do Órbita e autorizar o projeto.
@@ -118,7 +118,7 @@ Uma conversa agrupa tentativas com o mesmo `session` no workspace. Uma continua�
 
 ### Fluxos
 
-Use **Fluxos → JSON** para editar uma especificação v1 ou v2. Use **Ver capacidades** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Cada etapa usa `task.handoff` para definir o conteúdo recebido das tentativas das quais depende.
+Use **Fluxos → JSON** para editar uma especificação v1, v2 ou v3. Use **Ver capacidades** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Em fluxos v3, selecione itens por etapa de origem e revise a transferência antes do envio. Fluxos v1 e v2 continuam usando `task.handoff`.
 
 Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
 

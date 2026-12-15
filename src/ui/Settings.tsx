@@ -174,6 +174,7 @@ function General() {
     ['commands', 'Disponibilizar comandos e MCP ao runtime ADE'],
     ['requireSandbox', 'Exigir isolamento em container para os agentes'],
     ['offline', 'Exigir container sem rede para os agentes'],
+    ['denyFlowTransfers', 'Bloquear transferências de contexto em fluxos revisáveis'],
   ] as const
   const revoke = async () => {
     if (get().runs.some((r) => ['running', 'queued', 'waiting', 'delegating'].includes(r.status)))
@@ -277,7 +278,7 @@ function General() {
             <label key={key} className="check">
               <input
                 type="checkbox"
-                checked={policy[key]}
+                checked={!!policy[key]}
                 onChange={(e) => update(key, e.target.checked)}
               />
               {text}

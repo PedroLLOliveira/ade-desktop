@@ -507,6 +507,8 @@ impl Core {
             blocked,
             native_id,
             mcp,
+            acceptance: vec![],
+            reviewed_transfer: None,
         };
         let needed = match input.environment.kind.as_str() {
             "local" => input.executable(),

@@ -83,7 +83,6 @@ impl Job {
         let input = &self.input;
         let mut command = vec![];
         let mut env = std::collections::BTreeMap::new();
-        let mut body = input.composed.clone();
         let runtime = agent.runtime.as_str();
         match runtime {
             "claude" => {
@@ -147,21 +146,23 @@ impl Job {
             _ => {
                 let adapter = input.adapter.as_ref().context("Adaptador inexistente")?;
                 command = adapter.command.clone();
-                if adapter.kind == "provider" {
-                    body=json!({"version":1,"method":"complete","model":agent.model,"prompt":body,"maxTokens":agent.max_tokens}).to_string();
-                }
             }
         }
         let mut p = self.spawn(&command, env)?;
+        let (mut body, transfer) = self.reviewed_prompt().await?;
+        if input.adapter.as_ref().is_some_and(|a| a.kind == "provider") {
+            body = json!({"version":1,"method":"complete","model":agent.model,"prompt":body,"maxTokens":agent.max_tokens}).to_string();
+        }
         if runtime == "claude" {
             // O canal fica aberto: pedidos de permissão chegam como control_request.
             p.json(json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":body}]}}))
                 .await?;
         } else {
+            body.push('\n');
             p.send(body.as_bytes()).await?;
-            p.send(b"\n").await?;
             p.stdin.take();
         }
+        self.record_transfer(transfer)?;
         let mut answer = String::new();
         let mut failed = None;
         let mut received = false;
