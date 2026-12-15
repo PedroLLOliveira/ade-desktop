@@ -152,12 +152,31 @@ struct Node {
     reserved: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     executor: Option<Executor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approval_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    approval_hash: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    approval_inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    root_revision: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    decisions: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    reconciliations: BTreeMap<String, String>,
 }
 impl Node {
     fn done(&self) -> bool {
         matches!(
             self.state.as_str(),
-            "completed" | "failed" | "skipped" | "reused" | "cancelled" | "interrupted"
+            "completed"
+                | "failed"
+                | "skipped"
+                | "reused"
+                | "cancelled"
+                | "interrupted"
+                | "uncertain"
+                | "invalid"
         )
     }
 }
@@ -174,6 +193,12 @@ struct Batch {
     error: Option<String>,
     cost: f64,
     previous: Option<String>,
+    #[serde(default)]
+    redo: String,
+    #[serde(default)]
+    cancel_requested: bool,
+    #[serde(default)]
+    resumed_at: Option<i64>,
 }
 impl Batch {
     fn active(&self) -> bool {
@@ -251,29 +276,168 @@ impl Core {
 
     pub(super) fn recover_flows(&self) -> Result<()> {
         for (ws, id) in self.0.db.flows("", true)? {
-            let owner = self.state_lock(&format!("flow-{id}"))?;
-            if owner.try_lock().is_err() {
-                continue;
+            self.refresh_batch(&ws, &id)?;
+        }
+        Ok(())
+    }
+    fn refresh_batch(&self, ws: &str, id: &str) -> Result<Batch> {
+        let b = self.batch(ws, id)?;
+        if !b.active() {
+            return Ok(b);
+        }
+        let owner = self.state_lock(&format!("flow-{id}"))?;
+        if owner.try_lock().is_err() {
+            return Ok(b);
+        }
+        let _guard = self.locked("flows")?;
+        let mut b = self.batch(ws, id)?;
+        if b.active() {
+            // An older controller could enqueue before recording the attempt on its node.
+            for run in self.0.db.flow_attempts(ws, id)? {
+                if let Some(node) = run.step.as_ref().and_then(|step| b.nodes.get_mut(step))
+                    && !node.runs.contains(&run.id)
+                {
+                    node.run = Some(run.id.clone());
+                    node.runs.push(run.id);
+                    node.state = "dispatching".into();
+                }
             }
-            let _guard = self.locked("flows")?;
-            let mut b = self.batch(&ws, &id)?;
-            if !b.active() {
-                continue;
+            for step in &b.spec.steps {
+                let node = b.nodes.get_mut(&step.id).unwrap();
+                if node.done() {
+                    continue;
+                }
+                if let Some(id) = &node.run
+                    && let Some(mut run) = self.0.db.find_run(id)?
+                {
+                    if run.active() {
+                        self.recover_run(&run)?;
+                        run = self.run(id)?;
+                    }
+                    for child in self
+                        .0
+                        .db
+                        .descendants(id)?
+                        .iter()
+                        .filter(|child| child.active())
+                    {
+                        self.recover_run(child)?;
+                    }
+                    if !run.active() && matches!(node.state.as_str(), "running" | "dispatching") {
+                        self.settle(
+                            node,
+                            &run,
+                            step.attempts,
+                            &mut b.cost,
+                            b.spec.max_cost.is_some(),
+                        );
+                        if node.done() {
+                            continue;
+                        }
+                    }
+                    if run.active() {
+                        node.state = "uncertain".into();
+                        node.error = Some(
+                            "A tentativa anterior ainda está ativa em outra instância.".into(),
+                        );
+                        continue;
+                    }
+                }
+                node.state = "interrupted".into();
+                node.approved = false;
+                node.approval_id = None;
+                node.reserved = 0.;
+                node.error = Some("Interrupção antes do último checkpoint".into());
             }
-            for n in b.nodes.values_mut().filter(|n| !n.done()) {
-                n.state = "interrupted".into();
-                n.reserved = 0.;
-                n.error = Some("Interrupção antes do último checkpoint".into());
+            b.status = if b.cancel_requested {
+                "cancelled"
+            } else {
+                "interrupted"
             }
-            b.status = "interrupted".into();
+            .into();
             b.finished = Some(now());
             b.error = Some(
-                "O processo anterior terminou. Revise as tentativas antes de repetir uma etapa."
-                    .into(),
+                "O processo anterior terminou. Revise as tentativas para retomar o fluxo.".into(),
             );
             self.save_batch(&b)?;
         }
-        Ok(())
+        Ok(b)
+    }
+
+    fn valid_flow_artifacts(&self, run: &Run) -> bool {
+        run.artifact_hash.as_ref().is_some_and(|expected| {
+            self.flow_artifact_hash(&run.id, false)
+                .is_ok_and(|actual| actual == *expected)
+        })
+    }
+
+    fn completed_inputs_match(&self, b: &Batch, step: &Step, node: &Node) -> Result<bool> {
+        let Some(run) = node
+            .run
+            .as_ref()
+            .map(|id| self.0.db.find_run(id))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(false);
+        };
+        if !self.valid_flow_artifacts(&run) {
+            return Ok(false);
+        }
+        let root = self.0.db.workspace(&b.workspace)?.root(run.root)?;
+        if snapshot::fingerprint(&root)? != node.root_revision {
+            return Ok(false);
+        }
+        let saved = self.input(&run.id)?;
+        let current = self.flow_input(step, saved.request.clone(), b.spec.timeout)?;
+        Ok(current.blocked.is_empty()
+            && saved.composed == current.composed
+            && self.flow_executor(&saved)?.fingerprint == self.flow_executor(&current)?.fingerprint)
+    }
+
+    fn settle(&self, node: &mut Node, run: &Run, attempts: u32, cost: &mut f64, budgeted: bool) {
+        node.error = run.error.clone();
+        node.fingerprint = run.fingerprint.clone();
+        node.reserved = 0.;
+        if let Some(amount) = run.cost {
+            node.cost += amount;
+            *cost += amount;
+        }
+        let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
+        node.state = if budgeted && run.cost.is_none() && possible_effect {
+            node.error =
+                Some("Uso desconhecido. Repetição suspensa no fluxo com orçamento.".into());
+            "uncertain"
+        } else if run.status == "completed" {
+            if self.valid_flow_artifacts(run) {
+                "completed"
+            } else {
+                node.error = Some("Artefato ausente ou alterado desde o checkpoint".into());
+                "invalid"
+            }
+        } else if (run.status == "interrupted"
+            || run.status == "cancelled"
+            || (run.status == "failed" && run.exit_code.is_none()))
+            && possible_effect
+        {
+            node.error = Some(format!(
+                "Efeito sem confirmação. {}",
+                run.error.as_deref().unwrap_or_default()
+            ));
+            "uncertain"
+        } else if run.status == "interrupted" {
+            "interrupted"
+        } else if run.status == "cancelled" {
+            "cancelled"
+        } else if run.status == "failed"
+            && (node.runs.len() as u32) < attempts
+            && run.cost.is_some()
+        {
+            "pending"
+        } else {
+            "failed"
+        }
+        .into();
     }
     fn batch(&self, ws: &str, id: &str) -> Result<Batch> {
         valid_id(id)?;
@@ -286,6 +450,96 @@ impl Core {
         self.0.db.put(&b.workspace, &format!("flow:{}", b.id), b)?;
         (self.0.emit)("flow", json!(b));
         Ok(())
+    }
+    fn flow_reconciliation(&self, b: &Batch) -> Result<BTreeMap<String, Value>> {
+        let mut reviews = BTreeMap::new();
+        for (step, node) in &b.nodes {
+            if node.state != "uncertain" {
+                continue;
+            }
+            let run = self.run(node.run.as_deref().context("Tentativa sem identificação")?)?;
+            let evidence = self.reconcile(&run)?;
+            let children_running = evidence["children"].as_array().is_some_and(|children| {
+                children
+                    .iter()
+                    .any(|child| child["active"] == true || child["pidExists"] == true)
+            });
+            let token = sha(&serde_json::to_vec(&(
+                &b.id,
+                step,
+                &run.id,
+                run.revision,
+                &evidence,
+            ))?);
+            reviews.insert(
+                step.clone(),
+                json!({
+                    "attempt": run.id,
+                    "reason": node.error,
+                    "evidence": evidence,
+                    "token": token,
+                    "canRetry": !run.active() && evidence["pidExists"] != true && !children_running
+                        && (b.spec.max_cost.is_none() || run.cost.is_some())
+                }),
+            );
+        }
+        Ok(reviews)
+    }
+
+    fn resume_flow(&self, mut b: Batch, decisions: &Value, owner: std::fs::File) -> Result<Value> {
+        ensure!(
+            matches!(b.status.as_str(), "interrupted" | "cancelled" | "uncertain"),
+            "Este fluxo não pode ser retomado"
+        );
+        let mut reviews = self.flow_reconciliation(&b)?;
+        for (step, review) in &reviews {
+            ensure!(
+                review["canRetry"] == true,
+                "Não é possível repetir a etapa {step}. Confira o processo anterior e o uso do orçamento."
+            );
+            ensure!(
+                decisions[step].is_string() && decisions[step] == review["token"],
+                "Revise os efeitos da etapa {step} e confirme a tentativa antes de retomar."
+            );
+        }
+        for id in order(&b.spec)? {
+            let step = b.spec.steps.iter().find(|step| step.id == id).unwrap();
+            let invalid_dependency = step.after.iter().any(|dep| b.nodes[dep].state == "invalid");
+            let invalid_output = matches!(b.nodes[&id].state.as_str(), "completed" | "reused")
+                && !self
+                    .completed_inputs_match(&b, step, &b.nodes[&id])
+                    .unwrap_or(false);
+            let node = b.nodes.get_mut(&id).unwrap();
+            if let Some(review) = reviews.remove(&id) {
+                node.reconciliations.insert(
+                    review["attempt"].as_str().unwrap().into(),
+                    review["token"].as_str().unwrap().into(),
+                );
+                node.reserved = 0.;
+            }
+            if invalid_dependency || invalid_output {
+                node.state = "invalid".into();
+                node.error =
+                    Some("Artefato ausente ou alterado. Reexecute a etapa de origem.".into());
+            } else if node.state == "completed" {
+                node.state = "reused".into();
+            } else if matches!(
+                node.state.as_str(),
+                "interrupted" | "cancelled" | "uncertain"
+            ) {
+                node.state = "pending".into();
+                node.run = None;
+                node.approval_id = None;
+                node.approved = false;
+                node.error = None;
+            }
+        }
+        b.status = "running".into();
+        b.finished = None;
+        b.error = None;
+        b.cancel_requested = false;
+        b.resumed_at = Some(now());
+        self.launch_flow(b, owner)
     }
     pub(super) fn flow(&self, action: &str, v: &Value) -> Result<Value> {
         let ws = string(v, "workspace");
@@ -302,22 +556,59 @@ impl Core {
                 let ids = self.0.db.flows(ws, false)?;
                 Ok(json!(
                     ids.iter()
-                        .map(|(_, id)| self.batch(ws, id))
+                        .map(|(_, id)| self.refresh_batch(ws, id))
                         .collect::<Result<Vec<_>>>()?
                 ))
             }
-            "flowState" => Ok(json!(self.batch(ws, id)?)),
+            "flowState" => Ok(json!(self.refresh_batch(ws, id)?)),
+            "flowReconcile" => {
+                self.0.db.workspace(ws)?.require_trust()?;
+                Ok(json!(
+                    self.flow_reconciliation(&self.refresh_batch(ws, id)?)?
+                ))
+            }
+            "flowResume" => {
+                self.0.db.workspace(ws)?.require_trust()?;
+                self.refresh_batch(ws, id)?;
+                let owner = self.state_lock(&format!("flow-{id}"))?;
+                owner
+                    .try_lock()
+                    .context("Outra instância controla este fluxo")?;
+                let _guard = self.locked("flows")?;
+                self.resume_flow(self.batch(ws, id)?, &v["decisions"], owner)
+            }
+            "flowCancel" => {
+                let _guard = self.locked("flows")?;
+                let mut b = self.batch(ws, id)?;
+                ensure!(b.active(), "O fluxo já terminou");
+                b.cancel_requested = true;
+                self.save_batch(&b)?;
+                Ok(json!(b))
+            }
             "flowApprove" => {
                 let _guard = lock(&self.0.flow_guard);
                 let _process = self.locked("flows")?;
                 let mut b = self.batch(ws, id)?;
-                ensure!(b.active(), "O fluxo já terminou");
+                ensure!(
+                    b.active() && !b.cancel_requested,
+                    "O fluxo já terminou ou está sendo cancelado"
+                );
                 let node = b
                     .nodes
                     .get_mut(string(v, "step"))
                     .context("Etapa inválida")?;
                 ensure!(node.state == "approval", "A etapa não aguarda aprovação");
-                if flag(v, "allow") {
+                let approval = string(v, "approval");
+                ensure!(
+                    node.approval_id.as_deref() == Some(approval),
+                    "A aprovação mudou. Revise a tentativa atual."
+                );
+                let allow = flag(v, "allow");
+                node.decisions.insert(
+                    approval.into(),
+                    json!({"hash":node.approval_hash,"allow":allow,"at":now()}),
+                );
+                if allow {
                     node.approved = true;
                     node.state = "pending".into();
                 } else {
@@ -338,6 +629,10 @@ impl Core {
                 } else {
                     let last = self.batch(ws, id)?;
                     ensure!(!last.active(), "Aguarde o fluxo anterior");
+                    ensure!(
+                        !last.nodes.values().any(|n| n.state == "uncertain"),
+                        "Reconcilie os efeitos na retomada do fluxo anterior."
+                    );
                     ensure!(
                         last.spec.id == spec.id && spec.steps.iter().any(|s| s.id == redo),
                         "Etapa a repetir inválida"
@@ -381,66 +676,122 @@ impl Core {
                     error: None,
                     cost: 0.0,
                     previous: previous.as_ref().map(|b| b.id.clone()),
+                    redo,
+                    cancel_requested: false,
+                    resumed_at: None,
                 };
                 let owner = self.locked(&format!("flow-{}", batch.id))?;
-                self.save_batch(&batch)?;
-                let core = self.clone();
-                let state = batch.clone();
-                let cancel = CancellationToken::new();
-                lock(&self.0.jobs).insert(batch.id.clone(), cancel.clone());
-                tokio::spawn(async move {
-                    let result = core.flow_loop(&state, previous, redo, cancel.clone()).await;
-                    if let Err(error) = result {
-                        let _guard = lock(&core.0.flow_guard);
-                        let mut b = core
-                            .batch(&state.workspace, &state.id)
-                            .unwrap_or(state.clone());
-                        for node in b.nodes.values_mut().filter(|n| !n.done()) {
-                            if let Some(r) = &node.run {
-                                let _ = core.cancel(r);
-                            }
-                            node.state = "cancelled".into();
-                        }
-                        b.error = Some(format!("{error:#}"));
-                        b.status = if cancel.is_cancelled() {
-                            "cancelled"
-                        } else {
-                            "failed"
-                        }
-                        .into();
-                        b.finished = Some(now());
-                        let _ = core.save_batch(&b);
-                    }
-                    lock(&core.0.jobs).remove(&state.id);
-                    drop(owner);
-                });
-                Ok(json!(batch))
+                self.launch_flow(batch, owner)
             }
             _ => bail!("Comando de fluxo inválido"),
         }
+    }
+    fn launch_flow(&self, batch: Batch, owner: std::fs::File) -> Result<Value> {
+        let previous = batch
+            .previous
+            .as_ref()
+            .map(|id| self.batch(&batch.workspace, id))
+            .transpose()?;
+        self.save_batch(&batch)?;
+        let core = self.clone();
+        let state = batch.clone();
+        let cancel = CancellationToken::new();
+        lock(&self.0.jobs).insert(batch.id.clone(), cancel.clone());
+        tokio::spawn(async move {
+            if let Err(error) = core
+                .flow_loop(&state, previous, &state.redo, cancel.clone())
+                .await
+            {
+                let was_cancelled = cancel.is_cancelled();
+                cancel.cancel();
+                if let Err(stop) = core.stop_flow(&state, was_cancelled, &error).await {
+                    let _ = core.event(
+                        &state.id,
+                        "flowStopError",
+                        json!({"error":format!("{stop:#}")}),
+                    );
+                }
+            }
+            lock(&core.0.jobs).remove(&state.id);
+            drop(owner);
+        });
+        Ok(json!(batch))
+    }
+
+    async fn stop_flow(&self, state: &Batch, cancelled: bool, error: &anyhow::Error) -> Result<()> {
+        let b = self.batch(&state.workspace, &state.id)?;
+        for node in b.nodes.values().filter(|n| !n.done()) {
+            if let Some(id) = &node.run
+                && let Some(run) = self.0.db.find_run(id)?
+            {
+                if run.active() {
+                    self.recover_run(&run)?;
+                    self.wait(id).await?;
+                }
+                for child in self
+                    .0
+                    .db
+                    .descendants(id)?
+                    .iter()
+                    .filter(|child| child.active())
+                {
+                    self.recover_run(child)?;
+                    self.wait(&child.id).await?;
+                }
+            }
+        }
+        let _guard = self.locked("flows")?;
+        let mut b = self.batch(&state.workspace, &state.id)?;
+        for node in b.nodes.values_mut().filter(|n| !n.done()) {
+            if matches!(node.state.as_str(), "running" | "dispatching")
+                && let Some(id) = &node.run
+                && let Some(run) = self.0.db.find_run(id)?
+            {
+                self.settle(node, &run, 0, &mut b.cost, b.spec.max_cost.is_some());
+            } else {
+                node.state = "cancelled".into();
+                node.reserved = 0.;
+            }
+        }
+        b.error = Some(format!("{error:#}"));
+        b.status = if cancelled || b.cancel_requested {
+            "cancelled"
+        } else if b.nodes.values().any(|n| n.state == "uncertain") {
+            "uncertain"
+        } else {
+            "failed"
+        }
+        .into();
+        b.finished = Some(now());
+        self.save_batch(&b)
     }
     async fn flow_loop(
         &self,
         state: &Batch,
         previous: Option<Batch>,
-        redo: String,
+        redo: &str,
         cancel: CancellationToken,
     ) -> Result<()> {
         loop {
+            if self.batch(&state.workspace, &state.id)?.cancel_requested {
+                cancel.cancel();
+            }
             ensure!(!cancel.is_cancelled(), "Fluxo cancelado");
             ensure!(
-                now() - state.started < (state.spec.timeout as i64) * 1000,
+                now() - state.resumed_at.unwrap_or(state.started)
+                    < (state.spec.timeout as i64) * 1000,
                 "Tempo do fluxo esgotado"
             );
             let core = self.clone();
             let last = previous.clone();
-            let target = redo.clone();
+            let target = redo.to_owned();
             let id = state.id.clone();
             let ws = state.workspace.clone();
             let done = tokio::task::spawn_blocking(move || {
                 let _guard = lock(&core.0.flow_guard);
                 let _process = core.locked("flows")?;
                 let mut b = core.batch(&ws, &id)?;
+                ensure!(!b.cancel_requested, "Fluxo cancelado");
                 core.advance(&mut b, last.as_ref(), &target)
             })
             .await??;
@@ -454,7 +805,7 @@ impl Core {
         let mut changed = false;
         for step in &b.spec.steps {
             let node = b.nodes.get_mut(&step.id).unwrap();
-            if node.state != "running" {
+            if !matches!(node.state.as_str(), "running" | "dispatching") {
                 continue;
             }
             let r = self.run(node.run.as_ref().unwrap())?;
@@ -462,32 +813,25 @@ impl Core {
                 continue;
             }
             changed = true;
-            node.reserved = 0.;
-            if let Some(cost) = r.cost {
-                node.cost += cost;
-                b.cost += cost;
-            } else if b.spec.max_cost.is_some() && r.started.is_some() {
-                bail!("Uso desconhecido na etapa {}. Repetição suspensa.", step.id);
-            }
-            node.error = r.error.clone();
-            node.fingerprint = r.fingerprint.clone();
-            node.state = if r.status == "completed" {
-                "completed"
-            } else if r.status == "failed"
-                && (node.runs.len() as u32) < step.attempts
-                && r.cost.is_some()
-            {
-                "pending"
-            } else {
-                "failed"
-            }
-            .into();
+            self.settle(
+                node,
+                &r,
+                step.attempts,
+                &mut b.cost,
+                b.spec.max_cost.is_some(),
+            );
+        }
+        if changed {
+            self.save_batch(b)?;
         }
         let mut reserved: f64 = b.nodes.values().map(|n| n.reserved).sum();
         if let Some(max) = b.spec.max_cost {
             ensure!(b.cost <= max, "Orçamento do fluxo excedido");
         }
+        let budget_unconfirmed =
+            b.spec.max_cost.is_some() && b.nodes.values().any(|n| n.state == "uncertain");
         let mut revisions = BTreeMap::new();
+        let mut artifacts = BTreeMap::new();
         for step in &b.spec.steps {
             if b.nodes[&step.id].state != "pending" {
                 continue;
@@ -496,6 +840,19 @@ impl Core {
             if deps.iter().any(|d| !d.done()) {
                 continue;
             }
+            let interrupted = deps
+                .iter()
+                .any(|d| matches!(d.state.as_str(), "uncertain" | "interrupted"));
+            let invalid = deps.iter().any(|d| {
+                d.state == "invalid"
+                    || matches!(d.state.as_str(), "completed" | "reused")
+                        && !d.run.as_ref().is_some_and(|id| {
+                            *artifacts.entry(id.clone()).or_insert_with(|| {
+                                self.run(id)
+                                    .is_ok_and(|run| self.valid_flow_artifacts(&run))
+                            })
+                        })
+            });
             let should = match step.condition.as_str() {
                 "failure" => deps.iter().any(|d| d.state == "failed"),
                 "success" => deps
@@ -517,6 +874,18 @@ impl Core {
             req.inputs.extend(deps.iter().filter_map(|d| d.run.clone()));
             let node = b.nodes.get_mut(&step.id).unwrap();
             changed = true;
+            if invalid || interrupted {
+                node.state = if invalid { "invalid" } else { "interrupted" }.into();
+                node.error = Some(
+                    if invalid {
+                        "Artefato de uma etapa anterior ausente ou alterado"
+                    } else {
+                        "Uma etapa anterior precisa ser reconciliada"
+                    }
+                    .into(),
+                );
+                continue;
+            }
             if !should {
                 node.state = "skipped".into();
                 continue;
@@ -561,6 +930,7 @@ impl Core {
                 &input.documents,
                 &input.mcp,
             ))?);
+            node.root_revision.clone_from(&revisions[&root]);
             if hash != node.input_hash {
                 node.approved = false;
             }
@@ -570,15 +940,35 @@ impl Core {
                 && node.runs.is_empty()
                 && old.input_hash == node.input_hash
                 && matches!(old.state.as_str(), "completed" | "reused")
-                && old.run.as_ref().is_some_and(|r| self.run(r).is_ok())
+                && old.run.as_ref().is_some_and(|id| {
+                    self.run(id)
+                        .is_ok_and(|run| self.valid_flow_artifacts(&run))
+                })
             {
                 node.state = "reused".into();
                 node.run = old.run.clone();
                 node.fingerprint = old.fingerprint.clone();
                 continue;
             }
-            if step.approval && !node.approved {
-                node.state = "approval".into();
+            if step.approval {
+                let approval_hash = sha(&serde_json::to_vec(&(
+                    &node.input_hash,
+                    &input.composed,
+                    &input.request.inputs,
+                ))?);
+                if approval_hash != node.approval_hash
+                    || node.approval_id.is_none()
+                    || !node.approved
+                {
+                    node.approval_hash = approval_hash;
+                    node.approval_id = Some(uid());
+                    node.approval_inputs = input.request.inputs.clone();
+                    node.approved = false;
+                    node.state = "approval".into();
+                    continue;
+                }
+            }
+            if budget_unconfirmed {
                 continue;
             }
             if let Some(id) = previous
@@ -604,22 +994,41 @@ impl Core {
                 reserved += allocation;
             }
             input.agent.timeout = input.agent.timeout.min(b.spec.timeout);
-            let r = self.enqueue(
+            let attempt = node.approval_id.take().unwrap_or_else(uid);
+            node.approved = false;
+            node.runs.push(attempt.clone());
+            node.run = Some(attempt.clone());
+            node.state = "dispatching".into();
+            let ordinal = node.runs.len() as u32;
+            self.save_batch(b)?;
+            self.enqueue(
                 input,
                 Origin {
+                    id: Some(attempt),
                     flow: Some(b.id.clone()),
                     step: Some(step.id.clone()),
-                    attempt: Some(node.runs.len() as u32 + 1),
+                    attempt: Some(ordinal),
                     ..Origin::default()
                 },
             )?;
-            node.runs.push(r.id.clone());
-            node.run = Some(r.id);
-            node.state = "running".into();
+            b.nodes.get_mut(&step.id).unwrap().state = "running".into();
             self.save_batch(b)?;
         }
-        if b.nodes.values().all(Node::done) {
-            b.status = if b.nodes.values().any(|n| n.state == "failed") {
+        let uncertain = b.nodes.values().any(|n| n.state == "uncertain");
+        let budget_paused = uncertain
+            && b.spec.max_cost.is_some()
+            && !b
+                .nodes
+                .values()
+                .any(|n| matches!(n.state.as_str(), "running" | "dispatching"));
+        if budget_paused || b.nodes.values().all(Node::done) {
+            b.status = if uncertain {
+                "uncertain"
+            } else if b
+                .nodes
+                .values()
+                .any(|n| matches!(n.state.as_str(), "failed" | "invalid" | "interrupted"))
+            {
                 "failed"
             } else {
                 "completed"

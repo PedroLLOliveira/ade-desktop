@@ -237,14 +237,21 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
             {String(permission.data.title)}
           </b>
           <pre>{JSON.stringify(permission.data.request, null, 2)}</pre>
-          <div className="row">
-            <Button className="danger" icon={X} onClick={() => approve(false)}>
-              Recusar
-            </Button>
-            <Button className="primary" icon={Check} onClick={() => approve(true)}>
-              Permitir uma vez
-            </Button>
-          </div>
+          {details.permissionLocal ? (
+            <div className="row">
+              <Button className="danger" icon={X} onClick={() => approve(false)}>
+                Recusar
+              </Button>
+              <Button className="primary" icon={Check} onClick={() => approve(true)}>
+                Permitir uma vez
+              </Button>
+            </div>
+          ) : (
+            <p>
+              Responda na instância que iniciou a tentativa
+              {permission.data.ownerPid ? ' (processo ' + String(permission.data.ownerPid) + ')' : ''}.
+            </p>
+          )}
         </div>
       )}
       {!active && !result && !run.error && (

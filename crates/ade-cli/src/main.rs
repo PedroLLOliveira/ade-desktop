@@ -81,7 +81,7 @@ async fn main() -> Result<()> {
         }
         let payload: Value = serde_json::from_str(&input).context("Use JSON válido")?;
         let mut result = core.dispatch(&action, payload).await?;
-        if action == "flowStart" {
+        if matches!(action.as_str(), "flowStart" | "flowResume") {
             let id = result["id"].as_str().context("ID ausente")?.to_owned();
             let ws = result["workspace"]
                 .as_str()

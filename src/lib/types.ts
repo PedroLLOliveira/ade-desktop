@@ -208,6 +208,7 @@ export interface Details {
   events: RunEvent[]
   directory: string
   artifacts: string[]
+  permissionLocal: boolean
 }
 export interface ChangedFile {
   path: string
