@@ -10,7 +10,7 @@ Baixe o instalador da sua plataforma e o arquivo `SHA256SUMS` da mesma versão. 
 
 Use `sha256sum <arquivo>` no Linux, `shasum -a 256 <arquivo>` no macOS ou `Get-FileHash -Algorithm SHA256 <arquivo>` no PowerShell, substituindo `<arquivo>` pelo caminho real. Compare o resultado com a linha do mesmo pacote em `SHA256SUMS`. Se houver divergência ou o sistema bloquear a abertura do pacote, registre o nome do arquivo, a versão e o aviso antes de tentar novamente.
 
-Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa que só vai instalar e usar a ADE pode começar pelo instalador. Quem for compilar a ADE deve conferir as dependências de desenvolvimento em [Como desenvolver](../README.md). Nos projetos reais, instale também as ferramentas exigidas pelos perfis e adaptadores que você selecionar.
+Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa que só vai instalar e usar a ADE pode começar pelo instalador. Quem for compilar a ADE deve conferir as dependências de desenvolvimento em [Compilar a partir do código-fonte](../README.md#compilar-a-partir-do-código-fonte). Nos projetos reais, instale também as ferramentas exigidas pelos perfis e adaptadores que você selecionar.
 
 ## Primeiro uso
 
