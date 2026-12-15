@@ -49,7 +49,7 @@ $env:ADE_BIN = 'C:\caminho\da\instalação\bin\ade.exe'
 python -u tests/credentials.py
 ```
 
-O teste cria duas chaves sintéticas, um workspace temporário e dois endpoints HTTP de loopback. Verifica a autenticação após reabrir a CLI, a substituição e remoção da chave, a troca de URL usando a mesma referência e a ausência dos valores na configuração, no banco, nos detalhes dos resultados e nos artefatos. O CI usa o cofre Windows com a CLI empacotada e, no Linux, inicia uma sessão isolada do Secret Service. Também valida o cenário Linux com o serviço indisponível.
+O teste cria duas chaves sintéticas, um workspace temporário e dois endpoints HTTP de loopback. Verifica a autenticação após reabrir a CLI, a substituição e remoção da chave, a troca de URL usando a mesma referência e a ausência dos valores na configuração, no banco, nos detalhes dos resultados e nos artefatos. O CI usa os cofres Windows e macOS com a CLI empacotada. O macOS usa uma Keychain temporária e o Linux inicia uma sessão isolada do Secret Service. Também valida o cenário Linux com o serviço indisponível.
 
 Na sessão gráfica de cada plataforma, use chaves descartáveis e um provedor de teste. Em **Configurações → Provedores**, salve a configuração com uma referência inédita e grave a chave. Reinicie a ADE, teste o provedor, troque a chave e depois remova-a. Troque a URL e confira que a ADE solicita a chave daquele destino. Grave o **Arquivo versionável** e revise o relatório de uma tentativa antes de exportar. Confirme que a configuração e o relatório não contêm os valores das chaves sintéticas.
 

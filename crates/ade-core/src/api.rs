@@ -33,6 +33,9 @@ pub(crate) fn credential_error(error: keyring::Error) -> anyhow::Error {
         keyring::Error::BadEncoding(_) | keyring::Error::Ambiguous(_) => {
             "A credencial não pôde ser lida. Use uma nova referência e salve a chave em Configurações → Provedores."
         }
+        keyring::Error::TooLong(_, _) | keyring::Error::Invalid(_, _) => {
+            "O cofre recusou os dados da credencial. Confira a referência e a chave em Configurações → Provedores."
+        }
         _ => {
             "Não foi possível acessar o cofre do sistema. Desbloqueie-o ou verifique o serviço de credenciais e tente novamente."
         }

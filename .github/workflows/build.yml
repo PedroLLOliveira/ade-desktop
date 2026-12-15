@@ -123,12 +123,21 @@ jobs:
         env:
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
-          CHECK_CREDENTIALS: ${{ runner.os == 'Windows' }}
+          CHECK_CREDENTIALS: ${{ runner.os != 'Linux' }}
         run: |
           args=(--report "$REPORT")
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
           if [[ -n "$PREVIOUS_INSTALLER" ]]; then args+=(--previous-installer "$PREVIOUS_INSTALLER"); fi
           if [[ "$CHECK_CREDENTIALS" == true ]]; then args+=(--check-credentials); fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"(.+)"$/\1/')
+            keychain="$RUNNER_TEMP/ade-credentials-$GITHUB_RUN_ATTEMPT.keychain-db"
+            password=$(openssl rand -hex 32)
+            security create-keychain -p "$password" "$keychain"
+            trap 'security default-keychain -d user -s "$original"; security delete-keychain "$keychain"' EXIT
+            security unlock-keychain -p "$password" "$keychain"
+            security default-keychain -d user -s "$keychain"
+          fi
           python -u tests/distribution.py "${args[@]}"
 
       - name: Exercise the Linux credential store
