@@ -167,6 +167,7 @@ jobs:
           python -u tests/models.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/web_preview.py
           python -u tests/wsl_transport.py
           SKIP_DAP=1 python -u tests/protocols.py
 

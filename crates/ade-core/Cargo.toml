@@ -14,9 +14,13 @@ tempfile.workspace = true
 directories = "6"
 diffy = "0.4"
 futures-util = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
 libc = "0.2"
 notify = "8"
+percent-encoding = "2"
 portable-pty = "0.9"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }

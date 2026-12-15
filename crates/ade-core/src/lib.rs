@@ -21,6 +21,7 @@ mod terminal;
 mod transfer;
 mod types;
 mod watch;
+mod web_preview;
 pub use interaction::Reply;
 pub use remote::helper;
 pub use types::*;
@@ -91,6 +92,7 @@ struct Inner {
     flow_guard: Mutex<()>,
     redirects: Mutex<HashMap<String, Vec<String>>>,
     protocols: Mutex<HashMap<String, Arc<protocol::Server>>>,
+    web_previews: Mutex<HashMap<String, web_preview::Preview>>,
 }
 impl Core {
     pub fn new(home: &Path, emit: Emit) -> Result<Self> {
@@ -120,6 +122,7 @@ impl Core {
             scheduling: Mutex::default(),
             redirects: Mutex::default(),
             protocols: Mutex::default(),
+            web_previews: Mutex::default(),
             flow_guard: Mutex::default(),
         }));
         core.recover()?;
@@ -199,6 +202,7 @@ impl Core {
         lock(&self.0.approvals).clear();
         lock(&self.0.watchers).clear();
         self.close_terminals();
+        lock(&self.0.web_previews).clear();
         lock(&self.0.protocols).clear();
     }
     pub async fn close(&self) {

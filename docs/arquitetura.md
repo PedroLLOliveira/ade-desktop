@@ -124,6 +124,17 @@ Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a
 
 ![Reexecução de uma etapa e reaproveitamento de outra](images/graph-reuse.png)
 
+
+### Preview web em revisão
+
+Após uma tentativa em **cópia isolada** no ambiente **Local**, abra **Revisão → Preview web**. Selecione uma pasta da cópia que contenha `index.html`, como `dist`. A ADE serve arquivos estáticos pelo endereço `127.0.0.1` em uma porta livre. Use o botão para abrir o navegador padrão e recarregue a página ali. Se a porta escolhida estiver ocupada, troque-a ou deixe o campo em branco. Para trocar de pasta ou porta, feche o preview e inicie outro.
+
+Depois da navegação, escolha o resultado e registre sua observação. A ADE verifica o HTTP da página inicial e guarda URL, pasta, raiz, tentativa, commit-base, horário e resultado no mesmo histórico das verificações junto ao diff. Se o HTTP falhar, a verificação fica marcada como falha. Fechar o preview ou a ADE libera o endereço local. A limpeza por retenção remove a evidência junto com a tentativa.
+
+Os comandos equivalentes em uma sessão `ade serve` são `webPreviewStart {workspace,id,folder,port?}`, `webPreviewOpen {workspace,id,previewId}`, `webPreviewVerify {workspace,id,previewId,outcome,observation}` e `webPreviewStop {workspace,id,previewId}`. A saída de `webPreviewOpen` informa a URL. A janela também a abre no navegador padrão.
+
+Este recorte serve arquivos estáticos locais. Para projetos que dependem de um servidor dinâmico, use o terminal ou gere um build estático. Ambientes remotos ainda precisam de um destino ou túnel confirmado pela ADE. A coleta de captura, seleção de elemento e console permanece na #52.
+
 ## Dados e limites
 
 A CLI informa o caminho de dados em `bootstrap.home`. No Linux o padrão usual é `~/.local/share/ade-desktop`. `ADE_HOME` escolhe outro diretório. Mantenha-o fora do projeto que será analisado. O banco `ade.sqlite3` guarda metadados e estado. A pasta `runs/<id>/` guarda os artefatos disponíveis, incluindo `input.json`, `base.json`, `result.md` e `checks.json`. O layout conserva caminhos de abas locais. Salve os buffers para preservar o texto ao encerrar.
