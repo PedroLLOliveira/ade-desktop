@@ -10,6 +10,9 @@ pub(crate) struct Origin {
     pub attempt: Option<u32>,
     pub depth: u8,
     pub replay: Option<String>,
+    pub supersedes: Option<String>,
+    pub inputs: Option<Vec<String>>,
+    pub transfer: Option<transfer::Review>,
 }
 #[derive(Clone)]
 pub(crate) struct Job {
@@ -21,6 +24,7 @@ pub(crate) struct Job {
     pub dir: PathBuf,
     pub work: PathBuf,
     pub cancel: CancellationToken,
+    pub transfer: Option<transfer::Review>,
     pub depth: u8,
 }
 
@@ -75,6 +79,8 @@ impl Core {
             flow: origin.flow,
             step: origin.step,
             replayed_from: origin.replay,
+            supersedes: origin.supersedes,
+            inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;
@@ -110,6 +116,7 @@ impl Core {
             work,
             cancel: cancel.clone(),
             depth: origin.depth,
+            transfer: origin.transfer,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {

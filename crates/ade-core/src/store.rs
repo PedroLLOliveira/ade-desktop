@@ -218,11 +218,38 @@ impl Store {
         Ok(json!({"sessions":sessions,"count":count}))
     }
     pub fn run(&self, id: &str) -> Result<Run> {
-        let data: String = self
+        self.find_run(id)?.context("Execução inexistente")
+    }
+    pub fn find_run(&self, id: &str) -> Result<Option<Run>> {
+        let data: Option<String> = self
             .db()
             .query_row("SELECT data FROM runs WHERE id=?1", [id], |r| r.get(0))
-            .context("Execução inexistente")?;
-        Ok(serde_json::from_str(&data)?)
+            .optional()?;
+        Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
+    }
+    pub fn has_event(&self, id: &str, kind: &str) -> Result<bool> {
+        Ok(self.db().query_row(
+            "SELECT EXISTS(SELECT 1 FROM events WHERE run=?1 AND kind=?2)",
+            params![id, kind],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn transfer_decisions(&self, id: &str) -> Result<Vec<Value>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT seq,kind,payload FROM events WHERE run=?1 AND kind IN ('decision','redirect','applied')
+             ORDER BY seq DESC LIMIT 500",
+        )?;
+        let mut rows = q.query([id])?;
+        let mut decisions = vec![];
+        while let Some(row) = rows.next()? {
+            let data: Value = serde_json::from_str(&row.get::<_, String>(2)?)?;
+            decisions.push(
+                json!({"seq":row.get::<_, i64>(0)?,"kind":row.get::<_, String>(1)?,"data":data}),
+            );
+        }
+        decisions.reverse();
+        Ok(decisions)
     }
     pub fn runs(
         &self,
@@ -240,6 +267,27 @@ impl Store {
         )?
         .map(|row| Ok(serde_json::from_str(&row?)?))
         .collect()
+    }
+    pub fn linked_runs(&self, ws: &str, id: &str) -> Result<Vec<Run>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT data FROM runs AS r WHERE workspace=?1 AND id<>?2 AND (
+                json_extract(data,'$.parent')=?2 OR json_extract(data,'$.previous')=?2
+                OR json_extract(data,'$.replayedFrom')=?2 OR json_extract(data,'$.supersedes')=?2
+                OR EXISTS(SELECT 1 FROM json_each(r.data,'$.inputs') WHERE value=?2)
+                OR (json_type(data,'$.inputs') IS NULL AND EXISTS(
+                    SELECT 1 FROM events e WHERE e.run=r.id AND (
+                        (e.kind='integrate' AND json_extract(e.payload,'$.input')=?2)
+                        OR (e.kind='queued' AND EXISTS(
+                            SELECT 1 FROM json_each(e.payload,'$.request.inputs') WHERE value=?2
+                        ))
+                    )
+                ))
+            ) ORDER BY created DESC,rowid DESC",
+        )?;
+        q.query_map(params![ws, id], |r| r.get::<_, String>(0))?
+            .map(|row| Ok(serde_json::from_str(&row?)?))
+            .collect()
     }
     pub fn event(&self, id: &str, kind: &str, payload: &Value) -> Result<i64> {
         let db = self.db();

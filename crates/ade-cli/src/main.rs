@@ -57,7 +57,7 @@ async fn main() -> Result<()> {
     }
     if matches!(action.as_str(), "--help" | "-h" | "help" | "") {
         println!(
-            "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowPreview - mostra as capacidades do fluxo\nade flowStart -   executa um fluxo sem interação\nade serve         comandos e eventos JSONL em stdin/stdout\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
+            "ADE {}\n\nade bootstrap\nade open '{{\"roots\":[\"/projeto\"]}}'\nade <comando> '<JSON>'\nade start -       lê a solicitação de stdin e aguarda o resultado\nade replay -      reproduz uma tentativa isolada\nade flowPreview - mostra as capacidades do fluxo\nade flowStart -   executa um fluxo sem interação\nade serve         comandos e eventos JSONL, incluindo flowTransferPreview e flowApprove\nade helper        auxiliar v1 limitado à pasta atual\n\nUse ADE_HOME para escolher o diretório de estado.",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());

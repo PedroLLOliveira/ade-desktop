@@ -29,7 +29,8 @@ import {
   trust,
   useApp,
 } from '../lib/store'
-import type { Step, Workflow } from '../lib/types'
+import type { Step, TransferItem, TransferKind, Workflow } from '../lib/types'
+import { TransferItems, transferLabels } from './Transfer'
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select } from './common'
 
 type Executor = {
@@ -46,6 +47,17 @@ type Executor = {
   required: string[]
   capabilities: Record<string, boolean | null>
   blocked: string[]
+  sharing?: Partial<Record<string, TransferKind[]>>
+}
+type TransferPreview = {
+  token: string
+  destination: Executor
+  rootPath: string
+  executable?: string
+  image?: string
+  path?: string
+  items: { item: TransferItem }[]
+  prompt: string
 }
 type NodeState = {
   state: string
@@ -88,7 +100,7 @@ const newStep = (n: number): Step => ({
 })
 const empty = (): Workflow => ({
   id: 'fluxo-' + crypto.randomUUID().slice(0, 6),
-  version: 2,
+  version: 3,
   name: 'Novo fluxo',
   timeout: 900,
   maxCost: null,
@@ -106,6 +118,7 @@ export default function Flows() {
   const [preview, showPreview] = useState<{ id: string; name: string; executor: Executor }[]>()
   const [batches, store] = useState<Batch[]>([])
   const [selected, choose] = useState('')
+  const [review, setReview] = useState<{ batch: string; step: string; preview: TransferPreview }>()
   const batch =
     batches.find((b) => b.id === selected && b.spec.id === spec.id) ||
     batches.find((b) => b.spec.id === spec.id)
@@ -156,6 +169,24 @@ export default function Flows() {
   }
   function approve(step: string, allow: boolean) {
     void call('flowApprove', { workspace: ws.id, id: batch?.id, step, allow }).catch(fail)
+  }
+  async function reviewTransfer(id: string, step: string) {
+    const preview = await call<TransferPreview>('flowTransferPreview', { workspace: ws.id, id, step })
+    setReview({ batch: id, step, preview })
+  }
+  async function sendTransfer() {
+    if (!review) return
+    try {
+      await call('flowApprove', {
+        workspace: ws.id,
+        id: review.batch,
+        step: review.step,
+        token: review.preview.token,
+        allow: true,
+      })
+    } finally {
+      setReview(undefined)
+    }
   }
   async function exportFile() {
     const path = await requestText(
@@ -231,6 +262,8 @@ export default function Flows() {
           </div>
           {spec.steps.map((s, i) => {
             const node = batch?.nodes[s.id]
+            const transfer = batch?.spec.steps.find((step) => step.id === s.id)?.transfer
+            const reviewsTransfer = Object.values(transfer || {}).some((items) => items?.length)
             return (
               <div key={s.id} className={'step-node ' + (i === index ? 'selected' : '')}>
                 <button onClick={() => pick(i)}>
@@ -260,9 +293,22 @@ export default function Flows() {
                     </button>
                     {node.state === 'approval' && (
                       <div className="row">
-                        <Button icon={Check} className="primary small" onClick={() => approve(s.id, true)}>
-                          Aprovar
-                        </Button>
+                        {reviewsTransfer ? (
+                          <Button
+                            className="primary small"
+                            onClick={() => batch && void reviewTransfer(batch.id, s.id).catch(fail)}
+                          >
+                            Revisar transferência
+                          </Button>
+                        ) : (
+                          <Button
+                            icon={Check}
+                            className="primary small"
+                            onClick={() => approve(s.id, true)}
+                          >
+                            Aprovar
+                          </Button>
+                        )}
                         <IconButton icon={X} title="Recusar" onClick={() => approve(s.id, false)} />
                       </div>
                     )}
@@ -349,6 +395,13 @@ export default function Flows() {
                     steps: stepOptions.map((t) => ({
                       ...t,
                       after: t.after.filter((id) => id !== current.id),
+                      ...(t.transfer
+                        ? {
+                            transfer: Object.fromEntries(
+                              Object.entries(t.transfer).filter(([id]) => id !== current.id),
+                            ),
+                          }
+                        : {}),
                     })),
                   })
                   pick(0)
@@ -422,23 +475,66 @@ export default function Flows() {
                 onChange={(e) => task({ prompt: e.target.value })}
               />
             </Field>
+            {spec.version === 3 && (
+              <Field label="Critérios de aceite (um por linha)">
+                <textarea
+                  rows={3}
+                  value={current.acceptance?.join('\n') || ''}
+                  onChange={(e) => update({ acceptance: e.target.value.split('\n') })}
+                />
+              </Field>
+            )}
             <section>
-              <h3>Receber resultados de</h3>
+              <h3>Etapas de origem</h3>
               <CheckList
                 values={current.after}
                 options={stepOptions}
-                onChange={(after) => update({ after })}
+                onChange={(after) =>
+                  update({
+                    after,
+                    ...(current.transfer
+                      ? {
+                          transfer: Object.fromEntries(
+                            Object.entries(current.transfer).filter(([id]) => after.includes(id)),
+                          ),
+                        }
+                      : {}),
+                  })
+                }
               />
               <small>Etapas sem dependências podem iniciar em paralelo.</small>
-              {current.after.length > 0 && (
-                <Field label="Dados recebidos das etapas anteriores">
-                  <Select
-                    label="Dados recebidos"
-                    options={handoffOptions}
-                    value={current.task.handoff || 'full'}
-                    onChange={(value) => task({ handoff: value as Step['task']['handoff'] })}
-                  />
-                </Field>
+              {spec.version === 3 ? (
+                <>
+                  <p>
+                    Por padrão, nenhuma saída das etapas de origem é enviada. Cada envio selecionado exige
+                    revisão.
+                  </p>
+                  {stepOptions
+                    .filter((s) => current.after.includes(s.id))
+                    .map((s) => (
+                      <fieldset key={s.id}>
+                        <legend>{s.name}</legend>
+                        <CheckList
+                          values={current.transfer?.[s.id] || []}
+                          options={Object.entries(transferLabels).map(([id, name]) => ({ id, name }))}
+                          onChange={(items) =>
+                            update({ transfer: { ...current.transfer, [s.id]: items as TransferKind[] } })
+                          }
+                        />
+                      </fieldset>
+                    ))}
+                </>
+              ) : (
+                current.after.length > 0 && (
+                  <Field label="Dados recebidos das etapas anteriores">
+                    <Select
+                      label="Dados recebidos"
+                      options={handoffOptions}
+                      value={current.task.handoff || 'full'}
+                      onChange={(value) => task({ handoff: value as Step['task']['handoff'] })}
+                    />
+                  </Field>
+                )
               )}
             </section>
             <div className="form-grid">
@@ -475,6 +571,41 @@ export default function Flows() {
           </div>
         </div>
       </div>
+      {review && (
+        <Dialog
+          title="Revisar transferência"
+          wide
+          onClose={() => setReview(undefined)}
+          actions={
+            <Button className="primary" onClick={() => void sendTransfer().catch(fail)}>
+              Aprovar e enviar
+            </Button>
+          }
+        >
+          <p>
+            {[
+              review.preview.destination.agent,
+              review.preview.destination.runtime,
+              review.preview.destination.model || 'Modelo padrão do executor',
+              review.preview.destination.provider || 'Provedor gerenciado pelo executor',
+              review.preview.destination.endpoint,
+              review.preview.destination.environment,
+              review.preview.destination.target,
+              review.preview.image,
+              review.preview.path,
+              review.preview.rootPath,
+              review.preview.executable,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <TransferItems rows={review.preview.items} />
+          <details className="transfer-preview" open>
+            <summary>Conteúdo a enviar</summary>
+            <pre className="context-preview">{review.preview.prompt}</pre>
+          </details>
+        </Dialog>
+      )}
       {preview && (
         <Dialog title="Capacidades do fluxo" wide onClose={() => showPreview(undefined)}>
           <div className="stack">
@@ -495,6 +626,17 @@ export default function Flows() {
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
+                {executor.sharing && (
+                  <p>
+                    {Object.entries(executor.sharing)
+                      .filter(([, items]) => items?.length)
+                      .map(
+                        ([source, items]) =>
+                          source + ' · ' + items?.map((item) => transferLabels[item]).join(', '),
+                      )
+                      .join(' / ') || 'Nenhuma saída compartilhada'}
+                  </p>
+                )}
                 {executor.blocked.map((reason) => (
                   <div className="error-block" key={reason}>
                     {reason}

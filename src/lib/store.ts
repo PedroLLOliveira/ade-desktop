@@ -404,11 +404,10 @@ export async function activate(id: string, sample = false) {
     if (runs.length === 150) {
       const active = await call<Run[]>('runs', { workspace: id, active: true, limit: 500 })
       for (const run of active) if (!runs.some((row) => row.id === run.id)) runs.push(run)
-      if (options.selection && !runs.some((r) => r.id === options.selection)) {
-        const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
-        if (previous?.workspace === id) runs.push(previous)
-        else options.selection = ''
-      }
+    }
+    if (options.selection && !runs.some((r) => r.id === options.selection)) {
+      const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
+      if (previous?.workspace === id) runs.push(previous)
     }
     if (!runs.some((r) => r.id === options.selection)) options.selection = ''
     set({

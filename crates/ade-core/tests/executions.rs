@@ -459,7 +459,7 @@ async fn flow_contract_validates_versions_and_executor_capabilities() -> Result<
     let validate = |spec: &Value| s.core.dispatch("validateFlow", json!({"spec":spec}));
     assert_eq!(validate(&spec).await?, json!(["cli", "ade", "acp"]));
     spec["version"] = json!(9);
-    assert!(format!("{:#}", validate(&spec).await.unwrap_err()).contains("v1 ou v2"));
+    assert!(format!("{:#}", validate(&spec).await.unwrap_err()).contains("v1, v2 ou v3"));
     spec["version"] = json!(2);
     spec["steps"][0]["task"]["unknownField"] = json!(true);
     assert!(format!("{:#}", validate(&spec).await.unwrap_err()).contains("unknownField"));
