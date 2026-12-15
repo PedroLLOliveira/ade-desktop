@@ -1,6 +1,6 @@
 {
   "name": "ade-desktop",
-  "version": "0.5.0-rc.1",
+  "version": "0.5.0",
   "description": "Ambiente de desenvolvimento e agentes",
   "private": true,
   "type": "module",

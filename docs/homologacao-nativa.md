@@ -65,3 +65,19 @@ Em um perfil descartável, repita a tentativa com o cofre bloqueado ou o serviç
 | Cofre de credenciais | Resultado por sistema para gravar, reabrir, trocar, apagar, mudar de URL, recuperar acesso e conferir dados sem chaves |
 
 Para cada caso, registre **passou**, **falhou** ou **pendente**, a revisão testada e um relato curto para reproduzir falhas. Anexe apenas evidências com projetos sintéticos e remova nomes de usuário, caminhos pessoais e credenciais.
+
+## CLIs autenticadas · #9
+
+Use a CLI da ADE incluída no instalador e uma conta de teste com cota autorizada no executor escolhido. Confira os limites da conta antes de rodar. Selecione um executor por vez e aponte `ADE_BIN` para a CLI da ADE. Execute apenas em um perfil de teste, com a configuração autenticada do próprio executor. O roteiro usa três tentativas da ADE com conteúdo sintético em um workspace temporário. O executor e o provedor podem fazer suas próprias requisições por tentativa.
+
+```sh
+ADE_BIN=/caminho/para/ade python3 -u tests/authenticated_clis.py --runtime codex --authorize-attempts 3 --report .local/validation/codex.json
+```
+
+No PowerShell, defina `$env:ADE_BIN` para o `ade.exe` instalado antes do comando Python. Repita para `claude` e `opencode`. Use `--model` se o teste exigir um modelo específico. Para Claude, `--claude-max-cost` configura o limite por tentativa (US$ 0,10 por padrão). Confirme a cota na conta usada para Codex e OpenCode.
+
+O relatório registra as versões, o estado de autenticação informado pelo operador, os tipos de evento, o status de cancelamento, a continuação e o uso reportado. Valores `null` indicam custo ou tokens desconhecidos. Se houver retomada nativa anunciada, o roteiro confere a continuidade da sessão. Nos outros casos, verifica a prévia de transferência apenas da resposta e testa o resultado na nova tentativa. O JSON registra indicadores da resposta e exclui seu texto, dados de eventos, identificadores de sessão e diagnósticos brutos.
+
+Para testar uma conta que já esteja com acesso expirado, use `--account-state expired --authorize-attempts 1`. Confira localmente se a mensagem informa um problema de autenticação, registre essa classificação no handoff e mantenha o diagnóstico bruto no perfil de teste. Se quiser verificar limite ou cota esgotada, use uma conta de teste já nessa condição. Registre se a falha foi reconhecível e se custo e tokens foram informados. Publique somente os resultados sanitizados.
+
+A alternativa offline usa `python3 tests/codex_local.py` com um servidor Responses local e `npm run prepare:tests` seguido de `npm run test:matrix -- --local` para Claude e OpenCode com respostas controladas.
