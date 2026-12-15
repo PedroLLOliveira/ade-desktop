@@ -295,6 +295,7 @@ export interface Layout {
   wrap: boolean
   explorer: string[]
   selection: string
+  flowSelection?: { spec: string; batch?: string }
   defaults: Partial<TaskRequest>
 }
 export interface TestCase extends Named {

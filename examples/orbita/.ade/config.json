@@ -6,6 +6,24 @@
       "kind": "cli",
       "name": "Demonstração local",
       "command": ["node", ".ade/demo.mjs"]
+    },
+    {
+      "id": "canteiro-engenheiro",
+      "kind": "cli",
+      "name": "Órbita · Planejamento",
+      "command": ["node", ".ade/canteiro.mjs", "engenheiro"]
+    },
+    {
+      "id": "canteiro-pedreiro",
+      "kind": "cli",
+      "name": "Órbita · Implementação",
+      "command": ["node", ".ade/canteiro.mjs", "pedreiro"]
+    },
+    {
+      "id": "canteiro-servente",
+      "kind": "cli",
+      "name": "Órbita · Revisão",
+      "command": ["node", ".ade/canteiro.mjs", "servente"]
     }
   ],
   "agents": [
@@ -27,6 +45,11 @@
         { "root": 0, "path": "docs/contrato.md" },
         { "root": 0, "path": ".ade/skills/revisao/SKILL.md" }
       ],
+      "checks": ["node --test"]
+    },
+    {
+      "id": "canteiro-testes",
+      "name": "Órbita · Verificar entrega",
       "checks": ["node --test"]
     }
   ]
