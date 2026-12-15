@@ -177,6 +177,27 @@ impl Core {
         file.lock()?;
         Ok(file)
     }
+    fn trust_lock(&self, workspace: &str) -> Result<std::fs::File> {
+        valid_id(workspace)?;
+        self.state_lock(&format!("trust-{workspace}"))
+    }
+    async fn trust_lease(&self, workspace: &str) -> Result<std::fs::File> {
+        let gate = self.trust_lock(workspace)?;
+        tokio::task::spawn_blocking(move || {
+            gate.lock_shared()?;
+            Ok(gate)
+        })
+        .await?
+    }
+    fn require_epoch(&self, workspace: &str, epoch: u64) -> Result<()> {
+        let current = self.0.db.workspace(workspace)?;
+        current.require_trust()?;
+        anyhow::ensure!(
+            current.trust_epoch == epoch,
+            "A confiança do workspace mudou. Revise a ação novamente."
+        );
+        Ok(())
+    }
     fn dir(&self, id: &str) -> Result<PathBuf> {
         valid_id(id)?;
         Ok(self.0.home.join("runs").join(id))

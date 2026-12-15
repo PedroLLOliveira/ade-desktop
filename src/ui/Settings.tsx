@@ -178,10 +178,12 @@ function General() {
   const revoke = async () => {
     if (get().runs.some((r) => ['running', 'queued', 'waiting', 'delegating'].includes(r.status)))
       throw Error('Cancele as execuções ativas antes de revogar o acesso.')
-    await call('stopServers')
-    for (const t of get().terminals) await call('ptyClose', { id: t.id })
-    const workspace = await call<Workspace>('trust', { workspace: ws.id, trusted: false })
-    set({ workspace, git: undefined, terminals: [], diagnostics: [] })
+    const workspace = await call<Workspace>('trust', {
+      workspace: ws.id,
+      trusted: false,
+      trustEpoch: ws.trustEpoch,
+    })
+    if (get().workspace?.id === ws.id) set({ workspace, git: undefined, terminals: [], diagnostics: [] })
   }
   const purge = async () => {
     const ids = await call<string[]>('purge', { workspace: ws.id })

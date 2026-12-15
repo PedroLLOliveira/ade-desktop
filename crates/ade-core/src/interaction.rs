@@ -107,6 +107,10 @@ impl Core {
                     .is_some_and(|token| !token.is_cancelled()),
                 "A tentativa está sendo encerrada"
             );
+            if reply.allowed() {
+                let attempt = self.run(run)?;
+                self.require_epoch(&attempt.workspace, self.input(run)?.trust_epoch)?;
+            }
             approvals.remove(id).unwrap()
         };
         let mut data = json!({"id":id,"allow":reply.allowed(),"state":reply.state()});
@@ -160,6 +164,10 @@ impl Job {
                 "decision",
                 json!({"id":id,"allow":false,"state":reply.state(),"reason":reply.refusal()}),
             )?;
+        }
+        if reply.allowed() {
+            self.core
+                .require_epoch(&self.input.request.workspace, self.input.trust_epoch)?;
         }
         self.update(|r| r.status = "running".into())?;
         Ok(reply)
