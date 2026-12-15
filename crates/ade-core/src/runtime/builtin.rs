@@ -145,7 +145,7 @@ impl Job {
                 tokio::task::spawn_blocking(move || -> Result<String> {
                     crate::api::secret_key(&p.credential, &p.url)?
                         .get_password()
-                        .context("Chave ausente no cofre do sistema")
+                        .map_err(crate::api::credential_error)
                 })
                 .await??,
             )

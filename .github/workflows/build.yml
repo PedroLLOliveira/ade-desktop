@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev libdbus-1-dev libsecret-1-dev libayatana-appindicator3-dev xvfb xauth webkit2gtk-driver gdb gcc
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev libdbus-1-dev libsecret-1-dev libayatana-appindicator3-dev xvfb xauth webkit2gtk-driver gdb gcc gnome-keyring
 
       - name: Set up Rust
         run: |
@@ -123,11 +123,28 @@ jobs:
         env:
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
+          CHECK_CREDENTIALS: ${{ runner.os == 'Windows' }}
         run: |
           args=(--report "$REPORT")
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
           if [[ -n "$PREVIOUS_INSTALLER" ]]; then args+=(--previous-installer "$PREVIOUS_INSTALLER"); fi
+          if [[ "$CHECK_CREDENTIALS" == true ]]; then args+=(--check-credentials); fi
           python -u tests/distribution.py "${args[@]}"
+
+      - name: Exercise the Linux credential store
+        id: credentials
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          state=$(mktemp -d "$RUNNER_TEMP/ade-keyring.XXXXXXXX")
+          XDG_DATA_HOME="$state/data" XDG_RUNTIME_DIR="$state" dbus-run-session -- bash -eu -c '
+            gnome-keyring-daemon --foreground --components=secrets --unlock <<< "ade-ci-fixture" &
+            keyring=$!
+            trap "kill $keyring 2>/dev/null || true; wait $keyring 2>/dev/null || true" EXIT
+            gdbus wait --timeout 10 --session org.freedesktop.secrets
+            python -u tests/credentials.py
+          '
+          DBUS_SESSION_BUS_ADDRESS="unix:path=$state/absent" python -u tests/credentials.py --unavailable
 
       - name: Run Linux integrations with local fixtures
         id: integrations
@@ -168,6 +185,7 @@ jobs:
           | Compilação para checks | ${{ steps.compile.outcome || 'skipped' }} |
           | Geração do instalador | ${{ steps.installer.outcome || 'skipped' }} |
           | CLI e aplicação nativas | ${{ steps.distribution.outcome || 'skipped' }} |
+          | Cofre nativo e indisponibilidade (Linux) | ${{ steps.credentials.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
           | Depuração GDB/DAP (Linux) | ${{ steps.dap.outcome || 'skipped' }} |
           | Provedores autenticados, SSH real e Docker | Execução opcional fora da CI |

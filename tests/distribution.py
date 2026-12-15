@@ -135,7 +135,7 @@ def launch_desktop(app, data, env):
                 process.wait()
 
 
-def validate(installer_pattern, report, previous_installer=None):
+def validate(installer_pattern, report, previous_installer=None, check_credentials=False):
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     result = {
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
@@ -177,6 +177,13 @@ def validate(installer_pattern, report, previous_installer=None):
             checks["cli"] = "failure"
             subprocess.run([sys.executable, "-u", "tests/portability.py"], cwd=ROOT, env=env, check=True)
             checks["cli"] = "success"
+            if check_credentials:
+                checks["credentials"] = "failure"
+                subprocess.run(
+                    [sys.executable, "-u", "tests/credentials.py"],
+                    cwd=ROOT, env=env, check=True,
+                )
+                checks["credentials"] = "success"
             checks["desktop"] = "failure"
             if sys.platform == "linux":
                 subprocess.run(["bash", "scripts/test-desktop.sh"], cwd=ROOT, env=env, check=True)
@@ -194,7 +201,8 @@ if __name__ == "__main__":
     parser.add_argument("--installer", help="Glob relativo ao repositório para um único instalador")
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--previous-installer", type=Path, help="NSIS de referência para um runner Windows descartável")
+    parser.add_argument("--check-credentials", action="store_true", help="Exercita o cofre nativo da sessão")
     args = parser.parse_args()
     if args.previous_installer and (os.name != "nt" or not args.installer):
         parser.error("--previous-installer exige Windows e --installer")
-    validate(args.installer, args.report, args.previous_installer)
+    validate(args.installer, args.report, args.previous_installer, args.check_credentials)

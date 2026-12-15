@@ -36,6 +36,25 @@ O roteiro usa uma pasta Linux temporária com espaços e acentos. Exercita o aux
 
 Na janela, adicione um ambiente **WSL** com a distribuição, o caminho absoluto de outro projeto Linux descartável com espaços e acentos e o caminho do auxiliar. Selecione-o na barra inferior e conecte-se em **Arquivos do ambiente**. Faça uma edição, altere a mesma versão por fora da ADE e confirme que o próximo salvamento apresenta o conflito. Execute um comando no terminal remoto e cancele uma tarefa longa sobre o checkout dedicado. Pare a distribuição com `wsl.exe --terminate ADE-Teste`, use **Reconectar ambiente**, confira os dados no mesmo destino e compare com a pasta local.
 
+## Cofre de credenciais · #8
+
+Execute com a CLI incluída no aplicativo empacotado. Em Linux e macOS, substitua o caminho de exemplo pelo executável instalado (`/usr/bin/ade` para o DEB e `ADE.app/Contents/Resources/bin/ade` para o DMG). No Windows, aponte para `bin\ade.exe` em PowerShell.
+
+```sh
+ADE_BIN=/caminho/para/ade python3 -u tests/credentials.py
+```
+
+```powershell
+$env:ADE_BIN = 'C:\caminho\da\instalação\bin\ade.exe'
+python -u tests/credentials.py
+```
+
+O teste cria duas chaves sintéticas, um workspace temporário e dois endpoints HTTP de loopback. Verifica a autenticação após reabrir a CLI, a substituição e remoção da chave, a troca de URL usando a mesma referência e a ausência dos valores na configuração, no banco, nos detalhes dos resultados e nos artefatos. O CI usa o cofre Windows com a CLI empacotada e, no Linux, inicia uma sessão isolada do Secret Service. Também valida o cenário Linux com o serviço indisponível.
+
+Na sessão gráfica de cada plataforma, use chaves descartáveis e um provedor de teste. Em **Configurações → Provedores**, salve a configuração com uma referência inédita e grave a chave. Reinicie a ADE, teste o provedor, troque a chave e depois remova-a. Troque a URL e confira que a ADE solicita a chave daquele destino. Grave o **Arquivo versionável** e revise o relatório de uma tentativa antes de exportar. Confirme que a configuração e o relatório não contêm os valores das chaves sintéticas.
+
+Em um perfil descartável, repita a tentativa com o cofre bloqueado ou o serviço indisponível e confira a orientação de recuperação ao salvar e usar a credencial. O script aceita `--unavailable` quando o cofre está inacessível. Se o sistema abrir um diálogo de desbloqueio, recuse-o para testar a falha, depois desbloqueie o cofre e repita a operação. Registre somente o sistema, o estado do cofre e o resultado, sem os marcadores.
+
 ## Evidência para o handoff
 
 | Plataforma | Evidência a registrar |
@@ -43,5 +62,6 @@ Na janela, adicione um ambiente **WSL** com a distribuição, o caminho absoluto
 | Windows x64 | Build do Windows, WebView2, escala, instalação limpa, upgrade, desinstalação, projeto preservado e fluxo da janela |
 | macOS | Versão e arquitetura, DMG, abertura pelo Finder, CLI, atalhos e composição, Git, permissão de pasta e histórico reaberto |
 | Windows ↔ WSL | Versão e nome sintético da distribuição, resultado do roteiro, cancelamento, reconexão e projeto local preservado |
+| Cofre de credenciais | Resultado por sistema para gravar, reabrir, trocar, apagar, mudar de URL, recuperar acesso e conferir dados sem chaves |
 
 Para cada caso, registre **passou**, **falhou** ou **pendente**, a revisão testada e um relato curto para reproduzir falhas. Anexe apenas evidências com projetos sintéticos e remova nomes de usuário, caminhos pessoais e credenciais.
