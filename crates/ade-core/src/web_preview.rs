@@ -91,10 +91,10 @@ async fn respond(
         .headers()
         .get(header::HOST)
         .is_some_and(|value| value == host.as_str())
-        && !request
+        && request
             .headers()
             .get("sec-fetch-site")
-            .is_some_and(|value| value == "cross-site");
+            .is_none_or(|value| value != "cross-site");
     let (status, mime, bytes) = if !trusted_host {
         (StatusCode::FORBIDDEN, "text/plain", Bytes::new())
     } else if method != Method::GET && method != Method::HEAD {
