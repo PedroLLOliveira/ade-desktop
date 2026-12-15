@@ -1,7 +1,10 @@
 """Scenario from the plan, using two temporary Git projects and deterministic executors."""
 
+import json
+import sqlite3
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from driver import Client
@@ -196,6 +199,285 @@ console.log('Contrato aprovado')
         )
 
 
+def transfer_fixture(call, ws, root):
+    (root / "one.txt").write_text("base A\n")
+    (root / "two.txt").write_text("base B\n")
+    (root / "rules.md").write_text("Documento revisável\n")
+    git(root, "init", "-q")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "base")
+    cfg = call("workspace", workspace=ws)["config"]
+    cfg["adapters"] = [
+        adapter("first", "fs.writeFileSync('one.txt','entrega A');console.log('Resposta A')"),
+        adapter("second", "fs.writeFileSync('two.txt','entrega B');console.log('Resposta B')"),
+        adapter("receiver", "console.log(prompt.trimEnd().split('\\n').at(-1))"),
+    ]
+    call("saveConfig", workspace=ws, config=cfg)
+
+    def step(id, runtime, mode="isolated", **extra):
+        return {
+            "id": id,
+            "name": id,
+            "task": {"prompt": f"Objetivo {id}", "runtime": runtime, "mode": mode},
+            "after": [],
+            "condition": "success",
+            "approval": False,
+            "attempts": 1,
+            **extra,
+        }
+
+    spec = {
+        "id": "reviewed-transfer",
+        "name": "Investigações",
+        "version": 3,
+        "timeout": 90,
+        "steps": [
+            step("a", "first", acceptance=["Aceite A"]),
+            step("b", "second"),
+            step(
+                "review",
+                "receiver",
+                mode="read",
+                after=["a", "b"],
+                transfer={
+                    "a": ["objective", "acceptance", "documents", "patch"],
+                    "b": ["answer", "checks", "base"],
+                },
+            ),
+        ],
+    }
+    spec["steps"][0]["task"]["sources"] = [{"root": 0, "path": "rules.md"}]
+    return cfg, spec
+
+
+def flow_wait(call, ws, id, step, state):
+    for _ in range(480):
+        batch = call("flowState", workspace=ws, id=id)
+        if batch["nodes"][step]["state"] == state:
+            return batch
+        assert not batch["finished"], batch
+        time.sleep(0.05)
+    raise AssertionError(batch)
+
+
+def transfer_contract(path):
+    with Client(path) as c:
+        ws = c.ws
+        cfg, spec = transfer_fixture(c.call, ws, c.project)
+
+        def start(**extra):
+            return c.call("flowStart", workspace=ws, spec=spec, **extra)["id"]
+
+        def preview(id):
+            return c.call("flowTransferPreview", workspace=ws, id=id, step="review")
+
+        def approve(id, token=None, step="review", approval=None):
+            node = c.call("flowState", workspace=ws, id=id)["nodes"][step]
+            return c.call(
+                "flowApprove", workspace=ws, id=id, step=step, allow=True,
+                approval=approval or node["approvalId"], token=token,
+            )
+
+        def refused(action, message):
+            try:
+                action()
+            except RuntimeError as error:
+                assert message in str(error), error
+            else:
+                raise AssertionError("Esperava recusa: " + message)
+
+        id = start()
+        waiting = flow_wait(c.call, ws, id, "review", "approval")
+        a, b = (waiting["nodes"][s]["run"] for s in ("a", "b"))
+        refused(lambda: approve(id, ""), "Revise a transferência")
+        old = preview(id)
+        check = c.call(
+            "verify",
+            id=b,
+            command=(
+                'node -e "console.log(\'OPENAI_API_KEY=fixture-sensitive-value\');'
+                'console.log(\'Authorization: Bearer fixture-bearer-value\')"'
+            ),
+        )
+        assert check["code"] == 0, check
+        refused(lambda: approve(id, old["token"]), "mudou")
+        before_destination_change = preview(id)
+        cfg["adapters"][-1]["command"][-1] += ";"
+        c.call("saveConfig", workspace=ws, config=cfg)
+        refused(lambda: approve(id, before_destination_change["token"]), "mudou")
+        before_policy = preview(id)
+        cfg["policy"]["denyFlowTransfers"] = True
+        c.call("saveConfig", workspace=ws, config=cfg)
+        refused(lambda: approve(id, before_policy["token"]), "recusada pela política")
+        assert c.call("flowState", workspace=ws, id=id)["nodes"]["review"]["runs"] == []
+        cfg["policy"]["denyFlowTransfers"] = False
+        c.call("saveConfig", workspace=ws, config=cfg)
+        reviewed = preview(id)
+        assert reviewed["destination"]["runtime"] == "receiver"
+        assert "fixture-sensitive-value" not in reviewed["prompt"]
+        assert "fixture-bearer-value" not in reviewed["prompt"]
+        assert "[REMOVIDO]" in reviewed["prompt"]
+        approve(id, reviewed["token"])
+        run = flow_wait(c.call, ws, id, "review", "completed")["nodes"]["review"]["run"]
+        received = json.loads(c.call("details", id=run)["result"])
+        assert received == [row for row in reviewed["items"] if row["content"] is not None]
+        assert "Resposta A" not in str(received) and "entrega B" not in str(received)
+        assert "Documento revisável" in str(received) and "Resposta B" in str(received)
+        lineage = c.call("runLineage", workspace=ws, id=run)
+        assert lineage["mode"] == "reviewed"
+        assert {row["item"]["run"] for row in lineage["items"]} == {a, b}
+        assert all(row["item"]["version"] for row in lineage["items"])
+        assert any(row["item"]["reference"] == "rules.md" for row in lineage["items"])
+
+        selection = spec["steps"][2].pop("transfer")
+        defaults = c.call("flowPreview", workspace=ws, spec=spec)
+        assert defaults["review"]["sharing"] == {}
+        unshared = start(id=id, step="review")
+        without = flow_wait(c.call, ws, unshared, "review", "completed")["nodes"]["review"]["run"]
+        received_without_transfer = c.call("details", id=without)["result"]
+        assert received_without_transfer.strip() == "Objetivo review", repr(received_without_transfer)
+        assert c.call("runLineage", workspace=ws, id=without)["mode"] == "noSelection"
+        spec["steps"][2]["transfer"] = selection
+
+        integration = c.call("combine", workspace=ws, ids=[a, b])["runs"][0]["id"]
+        links = c.call("runLineage", workspace=ws, id=a)["links"]
+        assert any(link["role"] == "integratedReview" and link["id"] == integration for link in links)
+        assert any(link["role"] == "receivedBy" and link["id"] == run for link in links)
+        assert {link["id"] for link in c.call("runLineage", workspace=ws, id=integration)["links"]} == {a, b}
+
+        retry = start(id=id, step="b")
+        waiting = flow_wait(c.call, ws, retry, "review", "approval")
+        assert waiting["nodes"]["a"]["state"] == "reused" and waiting["nodes"]["a"]["run"] == a
+        new_b = waiting["nodes"]["b"]["run"]
+        assert new_b != b
+        (path / "state" / "runs" / a / "patch.diff").unlink()
+        history = c.call("runLineage", workspace=ws, id=run)
+        assert any(row["item"]["kind"] == "patch" and row["availability"] == "removed" for row in history["items"])
+        reviewed = preview(retry)
+        removed = next(row for row in reviewed["items"] if row["item"]["kind"] == "patch")
+        assert removed["item"]["availability"] == "removed" and removed["content"] is None
+        approve(retry, reviewed["token"])
+        new_run = flow_wait(c.call, ws, retry, "review", "completed")["nodes"]["review"]["run"]
+        links = c.call("runLineage", workspace=ws, id=new_run)["links"]
+        assert {(link["id"], link["role"]) for link in links} >= {(a, "input"), (new_b, "input"), (run, "retryOf")}
+
+        continued = c.call(
+            "start", workspace=ws, runtime="receiver", prompt="Continuação", previous=b, handoff="answer"
+        )["id"]
+        assert c.terminal(continued)["status"] == "completed"
+        assert c.call("runLineage", workspace=ws, id=continued)["links"][0]["role"] == "continuedFrom"
+        assert any(
+            link["id"] == continued and link["role"] == "continuedIn"
+            for link in c.call("runLineage", workspace=ws, id=b)["links"]
+        )
+
+        # Hold the ACP handshake open until the configuration changes after approval.
+        ready, proceed = path / "ready", path / "proceed"
+        fixture = """
+const fs=require('fs');
+const {createInterface}=require('readline');
+(async()=>{for await(const line of createInterface({input:process.stdin})){
+  const {method,id,params}=JSON.parse(line);
+  const send=(body)=>console.log(JSON.stringify({jsonrpc:'2.0',...body}));
+  if(method==='initialize'){
+    fs.writeFileSync(process.argv[1],'ready');
+    while(!fs.existsSync(process.argv[2])) await new Promise(r=>setTimeout(r,20));
+    send({id,result:{protocolVersion:1,agentCapabilities:{}}});
+  }
+  if(method==='session/new')send({id,result:{sessionId:'controlled'}});
+  if(method==='session/prompt'){
+    send({method:'session/update',params:{sessionId:'controlled',update:{
+      sessionUpdate:'subagent_update',sessionId:'announced',title:'Subagente do fixture'
+    }}});
+    send({method:'session/update',params:{sessionId:'controlled',update:{
+      sessionUpdate:'agent_message_chunk',content:{type:'text',text:params.prompt[0].text}
+    }}});
+    send({id,result:{stopReason:'end_turn'}});
+  }
+}})();
+"""
+        cfg["adapters"][-1] = {
+            "id": "receiver", "name": "receiver", "kind": "acp",
+            "command": ["node", "-e", fixture, str(ready), str(proceed)],
+        }
+        c.call("saveConfig", workspace=ws, config=cfg)
+        late = start()
+        flow_wait(c.call, ws, late, "review", "approval")
+        approve(late, preview(late)["token"])
+        for _ in range(200):
+            if ready.exists():
+                break
+            time.sleep(0.02)
+        assert ready.exists()
+        cfg["adapters"][-1]["command"].append("changed")
+        c.call("saveConfig", workspace=ws, config=cfg)
+        proceed.touch()
+        stopped = flow_wait(c.call, ws, late, "review", "approval")["nodes"]["review"]
+        assert "Revisão da transferência necessária" in stopped["error"]
+        assert "transfer" not in c.call("run", id=stopped["run"])
+        assert c.call("details", id=stopped["run"])["result"] == ""
+        approve(late, preview(late)["token"])
+        delivered = flow_wait(c.call, ws, late, "review", "completed")["nodes"]["review"]["run"]
+        assert c.call("run", id=delivered)["transfer"]["version"] == 1
+        assert any(event["kind"] == "subagent" for event in c.call("events", id=delivered))
+        assert all(link["role"] != "child" for link in c.call("runLineage", workspace=ws, id=delivered)["links"])
+
+        # The checkout revision is part of a review even if no patch is selected.
+        spec["steps"][2]["transfer"]["a"].remove("patch")
+        interrupted = start()
+        waiting = flow_wait(c.call, ws, interrupted, "review", "approval")
+        obsolete = preview(interrupted)["token"]
+        obsolete_id = waiting["nodes"]["review"]["approvalId"]
+        c.call("flowCancel", workspace=ws, id=interrupted)
+        flow_wait(c.call, ws, interrupted, "review", "cancelled")
+        c.call("flowResume", workspace=ws, id=interrupted)
+        resumed = flow_wait(c.call, ws, interrupted, "review", "approval")
+        for source in ("a", "b"):
+            assert resumed["nodes"][source]["state"] == "reused"
+            assert resumed["nodes"][source]["run"] == waiting["nodes"][source]["run"]
+        refused(lambda: approve(interrupted, obsolete, approval=obsolete_id), "aprovação mudou")
+        refused(lambda: approve(interrupted, obsolete), "mudou")
+        approved_checkout = preview(interrupted)["token"]
+        checkout_file = c.project / "one.txt"
+        original_text = checkout_file.read_text()
+        checkout_file.write_text("mudança depois da prévia")
+        refused(lambda: approve(interrupted, approved_checkout), "mudou")
+        checkout_file.write_text(original_text)
+        approve(interrupted, preview(interrupted)["token"])
+        flow_wait(c.call, ws, interrupted, "review", "completed")
+        spec["steps"][2]["transfer"]["a"].append("patch")
+
+        spec["steps"][1]["approval"] = True
+        incompatible = start()
+        flow_wait(c.call, ws, incompatible, "a", "completed")
+        original = flow_wait(c.call, ws, incompatible, "b", "approval")
+        (c.project / "one.txt").write_text("outra base")
+        git(c.project, "commit", "-qam", "mudança de base")
+        approve(incompatible, step="b")
+        for _ in range(100):
+            changed = c.call("flowState", workspace=ws, id=incompatible)["nodes"]["b"]
+            if changed["state"] == "approval" and changed["inputHash"] != original["nodes"]["b"]["inputHash"]:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(changed)
+        approve(incompatible, step="b")
+        flow_wait(c.call, ws, incompatible, "review", "approval")
+        refused(lambda: preview(incompatible), "Bases de código incompatíveis")
+        assert c.call("flowState", workspace=ws, id=incompatible)["nodes"]["review"]["runs"] == []
+        c.call("flowCancel", workspace=ws, id=incompatible)
+        flow_wait(c.call, ws, incompatible, "review", "cancelled")
+        with sqlite3.connect(path / "state" / "ade.sqlite3") as db:
+            db.execute("UPDATE runs SET data=json_set(data,'$.finished',1) WHERE id=?", (a,))
+        assert a in c.call("purge", workspace=ws, confirm=True)
+        lineage = c.call("runLineage", workspace=ws, id=run)
+        assert any(link["id"] == a and link["run"] is None for link in lineage["links"])
+        assert all(row["availability"] == "removed" for row in lineage["items"] if row["item"]["run"] == a)
+        print("OK CLI: seleção por origem, bloqueios, transferência, integração e reaproveitamento")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ade-contract-") as tmp:
         exercise(Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="ade-transfer-") as tmp:
+        transfer_contract(Path(tmp))

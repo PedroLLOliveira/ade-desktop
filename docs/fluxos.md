@@ -54,6 +54,34 @@ O cancelamento indica que a ADE consegue solicitar a parada. A confirmação de 
 
 `requiredTools` usa os IDs de ferramentas gerenciadas pela ADE, como `read`, `search`, `write` e `command`. A disponibilidade considera o modo da tarefa, o executor e a política do workspace. Para `mcp:<id>`, a prévia confirma a integração habilitada. A conexão e a descoberta das ferramentas ocorrem na execução, antes da inferência. A disponibilidade de uma ferramenta continua sujeita a permissões durante o uso.
 
+## Transferências revisáveis na v3
+
+Fluxos novos na janela usam a v3. O campo `after` mantém as dependências e, por padrão, nenhuma saída passa de uma etapa para outra. Para compartilhar, configure `transfer` na etapa **de destino**, usando os IDs em `after` como chaves. Em uma etapa que depende de `plano` e `investigacao`, por exemplo:
+
+```json
+{
+  "after": ["plano", "investigacao"],
+  "transfer": {
+    "plano": ["objective", "acceptance", "decisions", "documents"],
+    "investigacao": ["base", "answer", "patch", "checks"]
+  }
+}
+```
+
+`acceptance` é uma lista de critérios da etapa de origem. `documents` materializa as cópias anexadas naquela tentativa, com caminho e versão. `checks` inclui as saídas das verificações registradas. Os itens são encaminhados como dados e sujeitos às autorizações normais do executor. O núcleo compara as bases registradas das origens e verifica a base de destino ao transferir um patch. As origens e referências selecionadas devem pertencer à mesma raiz do workspace. A opção **Bloquear transferências de contexto em fluxos revisáveis**, em **Configurações → Política dos agentes**, recusa o envio.
+
+Em **Fluxos**, aguarde **Revisar transferência**. A prévia exibe o destino efetivo, os dados que seguem no prompt, redações, truncamentos e itens indisponíveis. A redação automática cobre padrões comuns de informações sensíveis. Revise o texto antes de aprovar. A ADE exige outra revisão se a configuração, a revisão do checkout ou a seleção materializada mudar. A retomada invalida aprovações pendentes e verifica os artefatos antes de reaproveitar um checkpoint. Para provedores gerenciados pelo próprio executor, a ADE mostra o runtime e a configuração que controla, e a conta e o endpoint internos dependem desse executor.
+
+Pela CLI, use `ade serve` e mantenha o processo aberto durante a revisão. Envie um objeto JSONL por comando, com `id`, `method` e `params`.
+
+1. Chame `flowStart` com `workspace` e `spec`.
+2. Quando `flowState` ou um evento `flow` mostrar a etapa em `approval`, chame `flowTransferPreview` com `workspace`, o `id` do fluxo e `step`.
+3. Confira a prévia e envie `flowApprove` com os mesmos parâmetros, `approval` (o `approvalId` da etapa), `allow: true` e o `token` da prévia. Para recusar, envie `approval` e `allow: false`.
+4. Consulte `runLineage` com `workspace` e o `id` da tentativa. O registro de transferência guarda IDs, referências e hashes do conteúdo enviado. Em **Execuções**, **Origem e transferências** reúne esses dados e os vínculos para outras tentativas, inclusive conversas arquivadas. Se a retenção remover a origem, o registro identifica os itens indisponíveis enquanto a tentativa receptora estiver preservada.
+
+Fluxos v1 e v2 continuam usando `task.handoff`. Para migrar para v3, substitua `task.inputs`, `task.previous`, `task.resume` e eventuais modos explícitos de `task.handoff` pela seleção em `transfer`. Para revisar o envio novamente, reexecute a etapa em **Fluxos**.
+
+## Desenho dos checkpoints para a #40
 ## Checkpoints e recuperação
 
 A ADE mantém o motor compartilhado em Rust. Os checkpoints do LangGraph e suas pausas para intervenção humana servem de referência para o desenho. A implementação usa o grafo e o estado local da ADE. [Persistência no LangGraph](https://docs.langchain.com/oss/python/langgraph/persistence), [Interrupções no LangGraph](https://docs.langchain.com/oss/python/langgraph/interrupts)

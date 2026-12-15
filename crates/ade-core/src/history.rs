@@ -14,6 +14,125 @@ fn pid_exists(#[allow(unused_variables)] pid: Option<u32>) -> Option<bool> {
 }
 
 impl Core {
+    pub(super) fn lineage(&self, ws: &str, id: &str) -> Result<Value> {
+        let db = &self.0.db;
+        let run = db.run(id)?;
+        ensure!(run.workspace == ws, "Tentativa fora do workspace");
+        let input = self.input(id).ok();
+        let mut links = vec![];
+        let forward = [
+            ("origin", run.parent.as_deref()),
+            ("previous", run.previous.as_deref()),
+            (
+                "retryOf",
+                run.supersedes.as_deref().or(run.replayed_from.as_deref()),
+            ),
+        ];
+        let inputs = run
+            .inputs
+            .as_deref()
+            .or_else(|| input.as_ref().map(|i| i.request.inputs.as_slice()))
+            .unwrap_or_default();
+        for (role, source) in forward
+            .into_iter()
+            .filter_map(|(role, id)| Some((role, id?)))
+            .chain(inputs.iter().map(|id| {
+                (
+                    if run.runtime == "integrate" {
+                        "integrationInput"
+                    } else {
+                        "input"
+                    },
+                    id.as_str(),
+                )
+            }))
+        {
+            let source_run = db.find_run(source)?.filter(|r| r.workspace == ws);
+            let role = if role == "previous"
+                && source_run
+                    .as_ref()
+                    .is_some_and(|p| p.runtime != run.runtime)
+            {
+                "continuedFrom"
+            } else {
+                role
+            };
+            links.push(json!({"role":role,"id":source,"run":source_run}));
+        }
+        for child in db.linked_runs(ws, id)? {
+            let role = if child.parent.as_deref() == Some(id) {
+                "child"
+            } else if child.supersedes.as_deref() == Some(id)
+                || child.replayed_from.as_deref() == Some(id)
+            {
+                "retriedAs"
+            } else if child.previous.as_deref() == Some(id) {
+                if child.runtime != run.runtime {
+                    "continuedIn"
+                } else {
+                    "next"
+                }
+            } else if child.runtime == "integrate" {
+                "integratedReview"
+            } else {
+                "receivedBy"
+            };
+            links.push(json!({"role":role,"id":child.id,"run":child}));
+        }
+        let items =
+            run.transfer
+                .as_ref()
+                .map(|record| {
+                    record.items.iter().map(|item| {
+                Ok(json!({"item":item,"availability":self.transfer_availability(item)?}))
+            }).collect::<Result<Vec<_>>>()
+                })
+                .transpose()?;
+        let mode = if run.runtime == "integrate" {
+            "integration"
+        } else if input.as_ref().and_then(|i| i.reviewed_transfer) == Some(true)
+            || run.transfer.is_some()
+        {
+            "reviewed"
+        } else if input.as_ref().and_then(|i| i.reviewed_transfer) == Some(false) {
+            "noSelection"
+        } else if input.as_ref().is_some_and(|i| i.request.resume) {
+            "native"
+        } else if run.previous.is_some() || !inputs.is_empty() {
+            match input.as_ref().map(|i| &i.request.handoff) {
+                Some(Handoff::Full) => "full",
+                Some(Handoff::Answer) => "answer",
+                Some(Handoff::ResultAndChecks) => "resultAndChecks",
+                None => "unavailable",
+            }
+        } else {
+            "none"
+        };
+        let mut documents = input
+            .iter()
+            .flat_map(|i| &i.documents)
+            .map(|doc| json!({"path":doc.source.path,"version":doc.hash,"revision":doc.revision}))
+            .collect::<Vec<_>>();
+        if mode == "full" {
+            for source in inputs
+                .iter()
+                .map(String::as_str)
+                .chain(run.previous.as_deref())
+            {
+                if let Ok(prior) = self.input(source)
+                    && prior.request.workspace == ws
+                {
+                    documents.extend(prior.documents.iter().map(|doc| {
+                        json!({"path":doc.source.path,"version":doc.hash,"revision":doc.revision,"run":source})
+                    }));
+                }
+            }
+        }
+        Ok(
+            json!({"links":links,"mode":mode,"record":run.transfer,"items":items,"documents":documents}),
+        )
+    }
+
     pub(super) fn reconcile(&self, run: &Run) -> Result<Value> {
         let (root, dir, work) = self.roots(run)?;
         self.0.db.workspace(&run.workspace)?.require_trust()?;
@@ -78,6 +197,10 @@ impl Core {
         ensure!(
             input.native_id.is_none() && input.blocked.is_empty(),
             "Uma sessão nativa ou bloqueada requer uma nova tarefa"
+        );
+        ensure!(
+            input.reviewed_transfer != Some(true),
+            "Reexecute a etapa do fluxo para revisar a transferência novamente"
         );
         let ws = self.0.db.workspace(&run.workspace)?;
         ws.require_trust()?;

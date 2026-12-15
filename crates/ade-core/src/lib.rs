@@ -18,6 +18,7 @@ mod runtime;
 mod snapshot;
 mod store;
 mod terminal;
+mod transfer;
 mod types;
 mod watch;
 mod web_preview;
