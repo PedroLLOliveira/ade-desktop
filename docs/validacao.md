@@ -50,6 +50,8 @@ Os tempos são observações individuais desta execução. O caso de controle ex
 
 ## Desempenho no Linux
 
+A [referência reproduzível no Linux](desempenho-linux.md) registra as amostras, o hardware e a comparação com as metas atuais.
+
 O teste de sessão longa gerou 6.000 eventos e alterou 1.000 trechos num arquivo de 12.000 linhas. A janela manteve 37 linhas de diff na árvore visual. A abertura da revisão levou 184 ms na amostra registrada. [Dados do teste de carga](evidencias/stress.json).
 
 ### Observação de arquivos em duas raízes
