@@ -61,7 +61,7 @@ impl Core {
                     status:"running".into(),runtime:"integrate".into(),agent:input.agent.name.clone(),environment:"local".into(),
                     prompt:request.prompt,created:now(),started:Some(now()),attempt:1,base:git::head(&root),..Run::default()};
                 core.save(&run)?;
-                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0};
+                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,max_delegation_depth:3,rate_limit_retries:0};
                 let outcome=(||->Result<String>{
                     snapshot::prepare_at(&root,&dir,&work,&Mode::Isolated)?;
                     for src in &sources {

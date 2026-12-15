@@ -170,6 +170,7 @@ impl Job {
         let prices = provider.input_price.zip(provider.output_price);
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
+        let mut retries = 0;
         for turn in 1..=agent.turns {
             if let Some(redirects) = lock(&self.core.0.redirects).remove(&self.id) {
                 for text in redirects {
@@ -201,7 +202,40 @@ impl Job {
             if let Some(token) = &key {
                 request = request.bearer_auth(token);
             }
-            let response = self.completion(request.send().await?).await?;
+            let response = loop {
+                let response = request
+                    .try_clone()
+                    .context("Requisição de modelo não reproduzível")?
+                    .send()
+                    .await?;
+                if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS
+                    || retries >= self.rate_limit_retries
+                {
+                    break response;
+                }
+                let retry_after = match response.headers().get(reqwest::header::RETRY_AFTER) {
+                    Some(value) => match value
+                        .to_str()
+                        .ok()
+                        .and_then(|value| value.parse::<u64>().ok())
+                    {
+                        Some(seconds) => seconds,
+                        None => break response,
+                    },
+                    None => 0,
+                };
+                let delay = retry_after.max(1 << retries);
+                retries += 1;
+                self.event(
+                    "retry",
+                    json!({"turn":turn,"httpStatus":429,"retry":retries,"delaySeconds":delay}),
+                )?;
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    delay.min(self.input.agent.timeout),
+                ))
+                .await;
+            };
+            let response = self.completion(response).await?;
             match response.usage {
                 Some((input, output)) => {
                     tokens = tokens.map(|t| t.saturating_add(input).saturating_add(output));

@@ -10,6 +10,8 @@ pub(crate) struct Origin {
     pub step: Option<String>,
     pub attempt: Option<u32>,
     pub depth: u8,
+    pub max_delegation_depth: Option<u8>,
+    pub rate_limit_retries: u32,
     pub replay: Option<String>,
 }
 #[derive(Clone)]
@@ -23,6 +25,8 @@ pub(crate) struct Job {
     pub work: PathBuf,
     pub cancel: CancellationToken,
     pub depth: u8,
+    pub max_delegation_depth: u8,
+    pub rate_limit_retries: u32,
 }
 
 impl Core {
@@ -113,6 +117,8 @@ impl Core {
             work,
             cancel: cancel.clone(),
             depth: origin.depth,
+            max_delegation_depth: origin.max_delegation_depth.unwrap_or(3),
+            rate_limit_retries: origin.rate_limit_retries,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {

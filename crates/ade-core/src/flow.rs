@@ -19,6 +19,8 @@ struct Step {
     condition: String,
     approval: bool,
     attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_tools: Vec<String>,
     task: Request,
@@ -31,6 +33,10 @@ struct Spec {
     version: u8,
     timeout: u64,
     max_cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_concurrent_steps: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_delegation_depth: Option<u8>,
     steps: Vec<Step>,
 }
 
@@ -57,6 +63,15 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         spec.max_cost.is_none_or(|c| c.is_finite() && c > 0.),
         "Orçamento inválido"
     );
+    ensure!(
+        spec.max_concurrent_steps
+            .is_none_or(|n| (1..=64).contains(&n)),
+        "Limite de etapas simultâneas entre 1 e 64"
+    );
+    ensure!(
+        spec.max_delegation_depth.is_none_or(|n| n <= 3),
+        "Limite de profundidade da delegação entre 0 e 3"
+    );
     let mut ids = HashSet::new();
     for s in &spec.steps {
         valid_id(&s.id)?;
@@ -73,6 +88,12 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         ensure!(
             (1..=8).contains(&s.attempts),
             "Limite de tentativas entre 1 e 8"
+        );
+        ensure!(
+            s.timeout
+                .is_none_or(|seconds| (1..=spec.timeout).contains(&seconds)),
+            "O tempo limite da etapa {} deve caber no tempo do fluxo",
+            s.id
         );
         ensure!(
             s.attempts == 1 || spec.max_cost.is_some(),
@@ -208,7 +229,10 @@ impl Batch {
 impl Core {
     fn flow_input(&self, step: &Step, req: Request, timeout: u64) -> Result<Input> {
         let mut input = self.compose(req)?;
-        input.agent.timeout = input.agent.timeout.min(timeout);
+        input.agent.timeout = input.agent.timeout.min(step.timeout.unwrap_or(timeout));
+        if input.agent.max_cost.is_some() && input.has("delegate") {
+            input.blocked.push("Este executor não consegue repartir o teto de custo entre agentes filhos. Remova a delegação ou use uma etapa separada.".into());
+        }
         for tool in &step.required_tools {
             if !input.has(tool) {
                 input
@@ -439,12 +463,14 @@ impl Core {
     fn settle(&self, node: &mut Node, run: &Run, attempts: u32, cost: &mut f64, budgeted: bool) {
         node.error = run.error.clone();
         node.fingerprint = run.fingerprint.clone();
-        node.reserved = 0.;
+        let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
+        if !budgeted || !possible_effect || run.cost.is_some() {
+            node.reserved = 0.;
+        }
         if let Some(amount) = run.cost {
             node.cost += amount;
             *cost += amount;
         }
-        let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
         node.state = if run.remote_unconfirmed && possible_effect {
             node.error = Some(format!(
                 "O ambiente remoto não confirmou o estado final. {}",
@@ -879,6 +905,11 @@ impl Core {
         }
         let budget_unconfirmed =
             b.spec.max_cost.is_some() && b.nodes.values().any(|n| n.state == "uncertain");
+        let mut dispatched = b
+            .nodes
+            .values()
+            .filter(|node| matches!(node.state.as_str(), "dispatching" | "running"))
+            .count();
         let mut revisions = BTreeMap::new();
         let mut artifacts = BTreeMap::new();
         for step in &b.spec.steps {
@@ -943,7 +974,7 @@ impl Core {
                 self.before_retry(&self.run(failed)?)?;
                 req.inputs.push(failed.clone());
             }
-            let mut input = if let Some(frozen) = &node.executor {
+            let input = if let Some(frozen) = &node.executor {
                 let input = self
                     .flow_input(step, req, b.spec.timeout)
                     .with_context(|| format!("Etapa {}", step.id))?;
@@ -960,7 +991,7 @@ impl Core {
                 );
                 input
             } else {
-                self.compose(req)?
+                self.flow_input(step, req, b.spec.timeout)?
             };
             let root = input.request.root;
             if let std::collections::btree_map::Entry::Vacant(e) = revisions.entry(root) {
@@ -1017,7 +1048,11 @@ impl Core {
                     continue;
                 }
             }
-            if budget_unconfirmed {
+            if budget_unconfirmed
+                || b.spec
+                    .max_concurrent_steps
+                    .is_some_and(|limit| dispatched >= limit)
+            {
                 continue;
             }
             if let Some(id) = previous
@@ -1042,7 +1077,6 @@ impl Core {
                 node.reserved = allocation;
                 reserved += allocation;
             }
-            input.agent.timeout = input.agent.timeout.min(b.spec.timeout);
             let attempt = node.approval_id.take().unwrap_or_else(uid);
             node.approved = false;
             node.runs.push(attempt.clone());
@@ -1057,10 +1091,13 @@ impl Core {
                     flow: Some(b.id.clone()),
                     step: Some(step.id.clone()),
                     attempt: Some(ordinal),
+                    max_delegation_depth: b.spec.max_delegation_depth,
+                    rate_limit_retries: step.attempts - 1,
                     ..Origin::default()
                 },
             )?;
             b.nodes.get_mut(&step.id).unwrap().state = "running".into();
+            dispatched += 1;
             self.save_batch(b)?;
         }
         let uncertain = b.nodes.values().any(|n| n.state == "uncertain");

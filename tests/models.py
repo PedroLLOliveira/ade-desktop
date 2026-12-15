@@ -111,7 +111,10 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["stream"] is True
         self.server.requests.append(body["model"])
-        if body["model"] == "rate-limit":
+        if body["model"] == "rate-limit" or (
+            body["model"] == "flow-rate-limit"
+            and self.server.requests.count("flow-rate-limit") == 1
+        ):
             self.send_response(429)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -334,6 +337,84 @@ def exercise(c, server):
     print("OK redirecionamento, cancelamento, custo desconhecido e limite de gasto")
 
 
+def flow_limits(c, server):
+    cfg = c.call("workspace", workspace=c.ws)["config"]
+    cfg["providers"] = [provider(server)]
+    cfg["agents"] = [
+        {
+            "id": "flow-test",
+            "name": "Teste",
+            "runtime": "builtin",
+            "model": "flow-rate-limit",
+            "provider": "test",
+            "maxCost": 0.02,
+            "maxTokens": 100,
+        },
+    ]
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    spec = {
+        "version": 2,
+        "id": "limits",
+        "name": "Limites",
+        "timeout": 12,
+        "maxCost": 0.1,
+        "maxConcurrentSteps": 1,
+        "steps": [
+            {
+                "id": "one",
+                "name": "Primeira",
+                "after": [],
+                "condition": "success",
+                "approval": False,
+                "attempts": 2,
+                "timeout": 8,
+                "task": {"agent": "flow-test", "prompt": "Observe a órbita"},
+            },
+            {
+                "id": "two",
+                "name": "Segunda",
+                "after": [],
+                "condition": "success",
+                "approval": False,
+                "attempts": 1,
+                "task": {"agent": "flow-test", "prompt": "Observe a segunda órbita"},
+            },
+        ],
+    }
+    batch = c.call("flowStart", workspace=c.ws, spec=spec)
+    done = c.wait(
+        lambda msg: (
+            msg.get("event") == "flow"
+            and msg["data"]["id"] == batch["id"]
+            and msg["data"]["finished"] is not None
+        )
+    )["data"]
+    assert done["status"] == "completed", done
+    (first,) = done["nodes"]["one"]["runs"]
+    (second,) = done["nodes"]["two"]["runs"]
+    events = c.call("events", id=first)
+    (retry,) = [event["data"] for event in events if event["kind"] == "retry"]
+    assert retry["httpStatus"] == 429 and retry["delaySeconds"] >= 1, retry
+    assert c.call("run", id=first)["finished"] <= c.call("run", id=second)["started"]
+    assert server.requests.count("flow-rate-limit") == 3
+    cfg["agents"][0]["model"] = "unknown"
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    batch = c.call("flowStart", workspace=c.ws, spec=spec)
+    paused = c.wait(
+        lambda msg: (
+            msg.get("event") == "flow"
+            and msg["data"]["id"] == batch["id"]
+            and msg["data"]["finished"] is not None
+        )
+    )["data"]
+    assert paused["status"] == "uncertain", paused
+    assert paused["nodes"]["one"]["reserved"] == 0.02
+    assert paused["nodes"]["two"]["runs"] == []
+    print(
+        "OK limite de etapas simultâneas, repetição de HTTP 429 e reserva com uso desconhecido"
+    )
+
+
 if __name__ == "__main__":
     with (
         endpoint() as server,
@@ -341,3 +422,10 @@ if __name__ == "__main__":
         Client(data) as client,
     ):
         exercise(client, server)
+
+    with (
+        endpoint() as server,
+        tempfile.TemporaryDirectory(prefix="ade-flow-limits-") as data,
+        Client(data) as client,
+    ):
+        flow_limits(client, server)
