@@ -92,7 +92,7 @@ A contagem do inotify reflete diretórios registrados. Os eventos da tabela são
 
 ## Reproduzir as verificações
 
-A [matriz de regressão](../.github/workflows/build.yml) verifica manifestos, tipagem, Vitest e o workspace Rust no Ubuntu x64, Windows x64 e macOS ARM64. No Linux, ela também confere formatação e Clippy, executa os roteiros da janela real sob Xvfb e testa contratos da CLI, SDK, modelos locais, WSL simulado, LSP e GDB/DAP. No Windows e no macOS, o roteiro nativo exercita a CLI e confirma que a aplicação inicializa com um banco isolado.
+A [matriz de regressão](../.github/workflows/build.yml) verifica manifestos, tipagem, Vitest e o workspace Rust no Ubuntu x64, Windows x64 e macOS ARM64. No Linux, ela também confere formatação e Clippy, executa os roteiros da janela real sob Xvfb e testa contratos da CLI, SDK, modelos locais, WSL simulado, LSP e GDB/DAP. Nos PRs, Windows x64 e macOS ARM64 geram os instaladores e verificam a CLI e a inicialização com um banco isolado. O job Windows também cobre instalação silenciosa, atualização a partir da v0.4.2 e desinstalação com um projeto descartável. O [roteiro de homologação nativa](homologacao-nativa.md) cobre as etapas interativas e a execução com WSL real.
 
 Em builds com instaladores, os roteiros nativos usam os executáveis extraídos do DEB, NSIS e DMG. Confira o resumo de cada job e o artefato `validation-*` antes de publicar. O relatório JSON registra versão, arquitetura, SHA-256 do instalador e dos executáveis e resultados por revisão. O nome do artefato inclui a tentativa para manter rastreáveis as reexecuções e ajudar a investigar falhas intermitentes.
 

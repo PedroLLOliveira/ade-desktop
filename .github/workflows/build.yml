@@ -96,15 +96,26 @@ jobs:
 
       - name: Compile desktop and CLI for checks
         id: compile
-        if: '!inputs.upload_installers'
+        if: ${{ !inputs.upload_installers && (github.event_name != 'pull_request' || runner.os == 'Linux') }}
         run: |
           npm run build
           cargo build --locked --release --workspace --features ade-desktop/custom-protocol
 
       - name: Build installer
         id: installer
-        if: inputs.upload_installers
+        if: inputs.upload_installers || (github.event_name == 'pull_request' && runner.os != 'Linux')
         run: npm run ${{ matrix.command }}
+
+      - name: Download the reference Windows installer
+        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.2_x64-setup.exe
+          Invoke-WebRequest -Uri 'https://github.com/PedroLLOliveira/ade-desktop/releases/download/v0.4.2/ADE_0.4.2_x64-setup.exe' -OutFile $reference
+          if ((Get-FileHash $reference -Algorithm SHA256).Hash -ne '9b80ce976ef8a049228c5338ad56dfe25f2507692f477c9c2e1400967792d432') {
+            throw 'O SHA-256 do instalador de referência não confere.'
+          }
+          "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV
 
       - name: Validate desktop and CLI on the native runner
         id: distribution
@@ -115,6 +126,7 @@ jobs:
         run: |
           args=(--report "$REPORT")
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
+          if [[ -n "$PREVIOUS_INSTALLER" ]]; then args+=(--previous-installer "$PREVIOUS_INSTALLER"); fi
           python -u tests/distribution.py "${args[@]}"
 
       - name: Run Linux integrations with local fixtures
@@ -172,7 +184,7 @@ jobs:
           retention-days: 14
 
       - name: Upload installer
-        if: inputs.upload_installers
+        if: steps.installer.outcome == 'success'
         uses: actions/upload-artifact@v6.0.0
         with:
           name: ADE-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}
