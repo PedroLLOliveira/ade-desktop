@@ -31,6 +31,7 @@ impl Core {
     }
     pub(crate) fn enqueue(&self, input: Input, origin: Origin) -> Result<Run> {
         let req = &input.request;
+        let _retention = self.retention_lock(&req.workspace)?;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)

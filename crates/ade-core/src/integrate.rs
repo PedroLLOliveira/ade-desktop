@@ -39,6 +39,7 @@ impl Core {
         fs::create_dir_all(&base)?;
         let target = base.clone();
         let batch=tokio::task::spawn_blocking(move||->Result<Vec<Run>>{
+            let _retention=core.retention_lock(&ws.id)?;
             let _guard=lock(&core.0.filesystem);
             let mut batch=vec![];
             for (idx,sources) in groups{

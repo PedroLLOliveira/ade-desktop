@@ -177,6 +177,10 @@ impl Core {
         file.lock()?;
         Ok(file)
     }
+    fn retention_lock(&self, workspace: &str) -> Result<std::fs::File> {
+        valid_id(workspace)?;
+        self.locked(&format!("retention-{workspace}"))
+    }
     fn dir(&self, id: &str) -> Result<PathBuf> {
         valid_id(id)?;
         Ok(self.0.home.join("runs").join(id))

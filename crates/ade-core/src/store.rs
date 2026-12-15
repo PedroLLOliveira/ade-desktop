@@ -288,12 +288,32 @@ impl Store {
             .map(|row| Ok(serde_json::from_str(&row?)?))
             .collect()
     }
-    pub fn expired(&self, ws: &str, before: i64) -> Result<Vec<Run>> {
+    pub fn expired(&self, ws: &str, before: i64) -> Result<Vec<(Run, bool, bool)>> {
         let db = self.db();
-        let mut q=db.prepare("SELECT data FROM runs WHERE workspace=?1 AND json_extract(data,'$.finished') < ?2 ORDER BY created")?;
-        q.query_map(params![ws, before], |r| r.get::<_, String>(0))?
-            .map(|row| Ok(serde_json::from_str(&row?)?))
-            .collect()
+        let mut q = db.prepare(
+            "WITH flow_refs AS MATERIALIZED (
+                SELECT DISTINCT value.atom AS id FROM state, json_tree(state.data) AS value
+                WHERE state.workspace=?1 AND state.key GLOB 'flow:*' AND value.type='text'
+             )
+             SELECT r.data, coalesce(l.pinned,0), f.id IS NOT NULL
+             FROM runs r
+             LEFT JOIN session_labels l ON l.workspace=r.workspace AND l.session=r.session
+             LEFT JOIN flow_refs f ON f.id=r.id
+             WHERE r.workspace=?1 AND json_extract(r.data,'$.finished') < ?2
+             ORDER BY r.created,r.id",
+        )?;
+        q.query_map(params![ws, before], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })?
+        .map(|row| {
+            let (data, pinned, referenced) = row?;
+            Ok((serde_json::from_str(&data)?, pinned, referenced))
+        })
+        .collect()
     }
     pub fn events(&self, id: &str, after: i64, before: i64, limit: usize) -> Result<Vec<Value>> {
         let db = self.db();

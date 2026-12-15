@@ -1,6 +1,7 @@
 """Exercise report and Lab review with disposable data from two workspaces."""
 
 import json
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -127,7 +128,28 @@ def exercise(driver, data):
     )
     assert not (cli("workspace", workspace=other).get("lab") or {}).get("cases")
     assert second["answer"] in cli("details", id=other_run["id"])["result"]
-    print("OK prévias revisáveis, descarte e isolamento entre workspaces", flush=True)
+    with sqlite3.connect(data / "state" / "ade.sqlite3") as db:
+        db.execute("UPDATE runs SET data=json_set(data,'$.finished',0)", ())
+
+    driver.click('nav [title="Configurações"]')
+    driver.button("Limpar expiradas")
+    dialog = driver.wait("document.querySelector('dialog')?.innerText")
+    assert "Revisar limpeza do workspace" in dialog and run["id"] in dialog
+    assert other_run["id"] not in dialog
+    driver.button("Cancelar")
+    assert cli("run", id=run["id"])["id"] == run["id"]
+    driver.button("Limpar expiradas")
+    driver.button("Excluir dados")
+    driver.wait("document.body.innerText.includes('1 tentativas removidas')")
+    assert cli("runs", workspace=workspace) == []
+    assert (data / "first" / "context.txt").read_text() == first["document"]
+    assert cli("run", id=other_run["id"])["id"] == other_run["id"]
+    assert cli("workspace", workspace=workspace)["lab"]["cases"]
+
+    print(
+        "OK prévias revisáveis, Laboratório e limpeza isolada entre workspaces",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
