@@ -77,9 +77,11 @@ Um pedido sem resposta expira após **Espera por resposta** (`interactionTimeout
 | Runtime | Aprovação | Pergunta | Conector e autorização |
 | --- | --- | --- | --- |
 | Codex | Sim | Sim | Sim |
-| Claude Code | Sim | Sim (`AskUserQuestion`, uma escolha por pergunta) | Não há conectores MCP neste modo |
+| Claude Code | Sim | Sim (`AskUserQuestion`, inclusive múltipla escolha) | Não há conectores MCP neste modo |
 | OpenCode e ACP | Sim (`allow_once` ou `reject_once`) | Não existe no ACP v1 | Não existe no ACP v1 |
 | Runtime ADE | Sim (comando, escrita, ferramenta MCP, delegação) | Não | Elicitações MCP recebem erro explícito do cliente |
+
+**Permitir nesta sessão** aparece quando o provedor sabe lembrar a decisão: no Codex, quando o pedido lista `acceptForSession` (ou ao pedir permissões adicionais); no Claude, quando ele sugere uma regra de permissão, aplicada só à sessão e nunca gravada nas configurações. Decisões permanentes (como uma regra de execução do Codex) não são oferecidas.
 
 Requisições nativas sem suporte são respondidas com erro e aparecem como **Pedido do agente não atendido**, nunca ficam sem resposta.
 

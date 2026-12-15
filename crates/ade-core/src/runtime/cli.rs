@@ -12,14 +12,16 @@ fn claude_questions(input: &Value) -> Value {
     json!(
         list.iter()
             .enumerate()
-            .map(
-                |(i, q)| json!({"id":format!("q{i}"),"header":q["header"],"question":q["question"],
-                "options":q["options"],"isOther":true,"isSecret":false})
-            )
+            .map(|(i, q)| json!({
+                "id": format!("q{i}"), "header": q["header"], "question": q["question"],
+                "options": q["options"], "isOther": true, "isSecret": false,
+                "multiSelect": q["multiSelect"]
+            }))
             .collect::<Vec<_>>()
     )
 }
 /// Resposta no formato nativo: `answers` indexado pelo texto da pergunta.
+/// Múltipla escolha segue ao Claude como rótulos separados por vírgula.
 fn claude_answer(input: &Value, answer: &Value) -> Value {
     let mut answers = serde_json::Map::new();
     for (i, q) in input["questions"]
@@ -28,7 +30,18 @@ fn claude_answer(input: &Value, answer: &Value) -> Value {
         .flatten()
         .enumerate()
     {
-        if let Some(text) = answer[format!("q{i}")].as_str() {
+        let text = match &answer[format!("q{i}")] {
+            Value::String(text) => Some(text.clone()),
+            Value::Array(items) => Some(
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            _ => None,
+        };
+        if let Some(text) = text {
             answers.insert(string(q, "question").into(), json!(text));
         }
     }
@@ -36,13 +49,28 @@ fn claude_answer(input: &Value, answer: &Value) -> Value {
     updated["answers"] = Value::Object(answers);
     updated
 }
+/// Regra que o Claude sugere para lembrar a decisão, limitada à sessão.
+fn claude_session_rule(request: &Value) -> Option<Value> {
+    let mut rule = request["permission_suggestions"]
+        .as_array()?
+        .iter()
+        .find(|s| s["type"] == "addRules" && s["behavior"] == "allow")?
+        .clone();
+    rule["destination"] = json!("session");
+    Some(rule)
+}
 /// Resposta de controle do Claude. Sem decisão do usuário nada é permitido.
-fn claude_reply(input: &Value, ask: bool, reply: &Reply) -> Value {
+fn claude_reply(request: &Value, ask: bool, reply: &Reply) -> Value {
+    let input = &request["input"];
     match reply {
         Reply::Answer(answer) if ask => {
             json!({"behavior":"allow","updatedInput":claude_answer(input,answer)})
         }
         Reply::Allow if !ask => json!({"behavior":"allow","updatedInput":input}),
+        Reply::AllowSession if !ask => {
+            let rules: Vec<Value> = claude_session_rule(request).into_iter().collect();
+            json!({"behavior":"allow","updatedInput":input,"updatedPermissions":rules})
+        }
         other => {
             json!({"behavior":"deny","message":format!("{}. Nada foi executado.",other.refusal())})
         }
@@ -164,9 +192,9 @@ impl Job {
                             let reply=self.interact(if ask {
                                 Interaction::new(Kind::Question,"O agente fez uma pergunta",json!({"questions":claude_questions(&request["input"])}))
                             } else {
-                                Interaction::new(Kind::Approval,&format!("Usar ferramenta {tool}"),json!({"tool":tool,"input":request["input"],"reason":request["description"]}))
+                                Interaction::new(Kind::Approval,&format!("Usar ferramenta {tool}"),json!({"tool":tool,"input":request["input"],"reason":request["description"]})).session(claude_session_rule(request).is_some())
                             }).await?;
-                            let body=claude_reply(&request["input"],ask,&reply);
+                            let body=claude_reply(request,ask,&reply);
                             p.json(json!({"type":"control_response","response":{"subtype":"success","request_id":row["request_id"],"response":body}})).await?;
                         } else {
                             self.event("interactionError",json!({"method":request["subtype"],"error":"Requisição de controle do Claude sem suporte na ADE"}))?;
@@ -253,15 +281,22 @@ impl Job {
 mod tests {
     use super::*;
 
+    fn bash() -> Value {
+        json!({"input":{"command":"ls"},"permission_suggestions":[
+            {"type":"addDirectories","directories":["/x"],"destination":"session"},
+            {"type":"addRules","behavior":"allow","destination":"localSettings",
+             "rules":[{"toolName":"Bash","ruleContent":"ls *"}]}]})
+    }
+
     #[test]
     fn claude_only_allows_what_the_user_allowed() {
-        let input = json!({"command":"ls"});
+        let request = bash();
         assert_eq!(
-            claude_reply(&input, false, &Reply::Allow),
-            json!({"behavior":"allow","updatedInput":input})
+            claude_reply(&request, false, &Reply::Allow),
+            json!({"behavior":"allow","updatedInput":request["input"]})
         );
         for reply in [Reply::Deny, Reply::Expired, Reply::Cancelled] {
-            let out = claude_reply(&input, false, &reply);
+            let out = claude_reply(&request, false, &reply);
             assert_eq!(out["behavior"], "deny", "{reply:?}");
             assert!(
                 out["message"]
@@ -272,22 +307,50 @@ mod tests {
         }
         // Responder uma ferramenta comum com texto não vale como permissão.
         assert_eq!(
-            claude_reply(&input, false, &Reply::Answer(json!({})))["behavior"],
+            claude_reply(&request, false, &Reply::Answer(json!({})))["behavior"],
             "deny"
         );
         assert_eq!(
-            claude_reply(&input, true, &Reply::Allow)["behavior"],
+            claude_reply(&request, true, &Reply::Allow)["behavior"],
             "deny"
         );
     }
 
     #[test]
+    fn session_permission_never_writes_to_disk() {
+        let request = bash();
+        let out = claude_reply(&request, false, &Reply::AllowSession);
+        assert_eq!(out["behavior"], "allow");
+        let rules = out["updatedPermissions"].as_array().unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["destination"], "session");
+        assert_eq!(rules[0]["rules"][0]["ruleContent"], "ls *");
+        // Sem regra sugerida, só esta chamada é permitida.
+        let bare = json!({"input":{"command":"ls"}});
+        assert_eq!(
+            claude_reply(&bare, false, &Reply::AllowSession)["updatedPermissions"],
+            json!([])
+        );
+        assert!(claude_session_rule(&bare).is_none());
+    }
+
+    #[test]
     fn claude_question_round_trip_uses_the_question_text() {
-        let input = json!({"questions":[{"question":"Qual cor?","header":"Cor","options":[{"label":"Azul"}]}]});
-        let shown = claude_questions(&input);
+        let request = json!({"input":{"questions":[
+            {"question":"Qual cor?","header":"Cor","options":[{"label":"Azul"}],"multiSelect":false},
+            {"question":"Quais?","header":"Q","options":[{"label":"A"},{"label":"B"}],"multiSelect":true}]}});
+        let shown = claude_questions(&request["input"]);
         assert_eq!(shown[0]["id"], "q0");
         assert_eq!(shown[0]["isOther"], true);
-        let out = claude_reply(&input, true, &Reply::Answer(json!({"q0":"Azul"})));
-        assert_eq!(out["updatedInput"]["answers"], json!({"Qual cor?":"Azul"}));
+        assert_eq!(shown[1]["multiSelect"], true);
+        let out = claude_reply(
+            &request,
+            true,
+            &Reply::Answer(json!({"q0":"Azul","q1":["A","B"]})),
+        );
+        assert_eq!(
+            out["updatedInput"]["answers"],
+            json!({"Qual cor?":"Azul","Quais?":"A, B"})
+        );
     }
 }

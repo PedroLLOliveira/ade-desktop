@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, ShieldQuestion, X } from 'lucide-react'
 import { call } from '../lib/bridge'
-import { describeApproval, formAnswer, formFields, interactionKind, missingFields } from '../lib/runs'
+import {
+  describeApproval,
+  formAnswer,
+  formFields,
+  interactionKind,
+  missingFields,
+  questionReady,
+  questionValue,
+  togglePick,
+  type QuestionPick,
+} from '../lib/runs'
 import { fail } from '../lib/store'
 import type { RunEvent } from '../lib/types'
 import { Button, Copyable } from './common'
@@ -13,6 +23,7 @@ interface Question {
   question: string
   isOther?: boolean
   isSecret?: boolean
+  multiSelect?: boolean
   options?: { label: string; description?: string }[] | null
 }
 
@@ -62,13 +73,20 @@ export function InteractionCard({ event }: { event: RunEvent }) {
   const kind = interactionKind(event)
   const request = (data.request ?? {}) as Record<string, unknown>
   const id = String(data.id)
-  const send = (body: { allow?: boolean; answer?: unknown }) =>
+  const send = (body: { allow?: boolean; scope?: string; answer?: unknown }) =>
     void call('respond', { id, ...body }).catch(fail)
   const questions = (kind === 'question' ? request.questions : []) as Question[]
   const fields = kind === 'elicitation' ? formFields(request.schema) : []
   const [values, setValues] = useState<Values>({})
   const set = (key: string, value: string | boolean) => setValues((v) => ({ ...v, [key]: value }))
-  const answered = kind === 'question' ? questions.every((q) => String(values[q.id] ?? '').trim()) : true
+  const [picks, setPicks] = useState<Record<string, QuestionPick>>({})
+  const pick = (q: Question): QuestionPick => picks[q.id] ?? { picked: [], other: '' }
+  const setPick = (q: Question, next: Partial<QuestionPick>) =>
+    setPicks((p) => ({ ...p, [q.id]: { ...pick(q), ...next } }))
+  const answered =
+    kind === 'question' ? questions.every((q) => questionReady(!!q.multiSelect, pick(q))) : true
+  const session =
+    Array.isArray(data.options) && data.options.some((o) => (o as { id?: string }).id === 'session')
   const complete = kind === 'elicitation' ? missingFields(fields, values).length === 0 : answered
   const url = String(request.url || '')
   return (
@@ -78,6 +96,9 @@ export function InteractionCard({ event }: { event: RunEvent }) {
         {String(data.title)}
       </b>
       {kind === 'approval' && <ApprovalBody request={request} />}
+      {kind === 'question' && questions.some((q) => q.multiSelect) && (
+        <small className="muted">Você pode marcar mais de uma opção.</small>
+      )}
       {kind === 'question' &&
         questions.map((q) => (
           <div key={q.id} className="interaction-question">
@@ -87,9 +108,15 @@ export function InteractionCard({ event }: { event: RunEvent }) {
               {q.options?.map((o) => (
                 <Button
                   key={o.label}
-                  className={values[q.id] === o.label ? 'primary' : ''}
+                  className={pick(q).picked.includes(o.label) ? 'primary' : ''}
+                  aria-pressed={pick(q).picked.includes(o.label)}
                   title={o.description}
-                  onClick={() => set(q.id, o.label)}
+                  onClick={() =>
+                    setPick(q, {
+                      picked: togglePick(!!q.multiSelect, pick(q).picked, o.label),
+                      other: q.multiSelect ? pick(q).other : '',
+                    })
+                  }
                 >
                   {o.label}
                 </Button>
@@ -101,8 +128,10 @@ export function InteractionCard({ event }: { event: RunEvent }) {
                 autoComplete="off"
                 aria-label={q.question}
                 placeholder={q.options?.length ? 'Outra resposta' : 'Sua resposta'}
-                value={typeof values[q.id] === 'string' ? String(values[q.id]) : ''}
-                onChange={(e) => set(q.id, e.target.value)}
+                value={pick(q).other}
+                onChange={(e) =>
+                  setPick(q, { other: e.target.value, picked: q.multiSelect ? pick(q).picked : [] })
+                }
               />
             )}
           </div>
@@ -160,6 +189,11 @@ export function InteractionCard({ event }: { event: RunEvent }) {
         <Button className="danger" icon={X} onClick={() => send({ allow: false })}>
           {kind === 'authorization' ? 'Desistir' : 'Recusar'}
         </Button>
+        {kind === 'approval' && session && (
+          <Button icon={Check} onClick={() => send({ allow: true, scope: 'session' })}>
+            Permitir nesta sessão
+          </Button>
+        )}
         <Button
           className="primary"
           icon={Check}
@@ -167,7 +201,11 @@ export function InteractionCard({ event }: { event: RunEvent }) {
           onClick={() =>
             send(
               kind === 'question'
-                ? { answer: Object.fromEntries(questions.map((q) => [q.id, String(values[q.id])])) }
+                ? {
+                    answer: Object.fromEntries(
+                      questions.map((q) => [q.id, questionValue(!!q.multiSelect, pick(q))]),
+                    ),
+                  }
                 : kind === 'elicitation' && fields.length
                   ? { answer: formAnswer(fields, values) }
                   : { allow: true },

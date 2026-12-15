@@ -290,3 +290,50 @@ async fn claude_refusal_and_expiry_tell_the_agent_why() -> Result<()> {
     assert_eq!(s.decision(&id).await?["state"], "expired");
     Ok(())
 }
+
+#[tokio::test]
+async fn codex_session_approval_is_offered_and_sent_natively() -> Result<()> {
+    let s = Setup::new(300).await?;
+    let id = s.start("criar issue: comando")?;
+    let ask = s.pending(&id).await?;
+    assert_eq!(ask["options"][0]["id"], "session");
+    s.core
+        .dispatch(
+            "respond",
+            json!({"id":ask["id"],"allow":true,"scope":"session"}),
+        )
+        .await?;
+    assert!(s.finish(&id).await?.starts_with("decisao:acceptForSession"));
+    let decision = s.decision(&id).await?;
+    assert_eq!(decision["state"], "approved");
+    assert_eq!(decision["scope"], "session");
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_session_approval_and_multiple_choice() -> Result<()> {
+    let s = Setup::with("claude", 300).await?;
+    let id = s.start("criar issue")?;
+    let ask = s.pending(&id).await?;
+    assert_eq!(ask["options"][0]["id"], "session");
+    s.core
+        .dispatch(
+            "respond",
+            json!({"id":ask["id"],"allow":true,"scope":"session"}),
+        )
+        .await?;
+    // A regra vale só para a sessão, nunca para o arquivo de configuração.
+    assert_eq!(s.finish(&id).await?, "comando executado sessao:session");
+
+    let id = s.start("multipla")?;
+    let ask = s.pending(&id).await?;
+    assert_eq!(ask["request"]["questions"][0]["multiSelect"], true);
+    s.core
+        .dispatch(
+            "respond",
+            json!({"id":ask["id"],"answer":{"q0":["Azul","Verde"]}}),
+        )
+        .await?;
+    assert_eq!(s.finish(&id).await?, "resposta:Azul, Verde");
+    Ok(())
+}

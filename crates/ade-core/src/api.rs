@@ -68,6 +68,7 @@ impl Core {
             "respond" => {
                 let reply = match (flag(&v, "allow"), v.get("answer")) {
                     (_, Some(answer)) if !answer.is_null() => Reply::Answer(answer.clone()),
+                    (true, _) if string(&v, "scope") == "session" => Reply::AllowSession,
                     (true, _) => Reply::Allow,
                     _ => Reply::Deny,
                 };

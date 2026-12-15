@@ -31,13 +31,20 @@ struct Client<'a> {
 fn decision(reply: &Reply) -> &'static str {
     match reply {
         Reply::Allow | Reply::Answer(_) => "accept",
+        Reply::AllowSession => "acceptForSession",
         Reply::Cancelled => "cancel",
         Reply::Deny | Reply::Expired => "decline",
     }
 }
+/// O Codex lista as decisões válidas; sem a lista, as aprovações de sessão existem.
+fn session_offered(params: &Value) -> bool {
+    params["availableDecisions"]
+        .as_array()
+        .is_none_or(|all| all.iter().any(|d| d == "acceptForSession"))
+}
 fn elicitation_action(reply: &Reply) -> &'static str {
     match reply {
-        Reply::Allow | Reply::Answer(_) => "accept",
+        Reply::Allow | Reply::AllowSession | Reply::Answer(_) => "accept",
         Reply::Cancelled | Reply::Expired => "cancel",
         Reply::Deny => "decline",
     }
@@ -148,11 +155,10 @@ impl Client<'_> {
                     "reason":params["reason"],"network":params["networkApprovalContext"]});
                 let reply = self
                     .job
-                    .interact(Interaction::new(
-                        Kind::Approval,
-                        "Executar comando",
-                        payload,
-                    ))
+                    .interact(
+                        Interaction::new(Kind::Approval, "Executar comando", payload)
+                            .session(session_offered(params)),
+                    )
                     .await?;
                 self.tell("o comando não foi executado", &reply).await?;
                 Ok(json!({"decision":decision(&reply)}))
@@ -162,11 +168,10 @@ impl Client<'_> {
                     "changes":item.as_ref().map(|i| i["changes"].clone())});
                 let reply = self
                     .job
-                    .interact(Interaction::new(
-                        Kind::Approval,
-                        "Alterar arquivos",
-                        payload,
-                    ))
+                    .interact(
+                        Interaction::new(Kind::Approval, "Alterar arquivos", payload)
+                            .session(session_offered(params)),
+                    )
                     .await?;
                 self.tell("as alterações não foram aplicadas", &reply)
                     .await?;
@@ -176,11 +181,10 @@ impl Client<'_> {
                 let payload = json!({"permissions":params["permissions"],"reason":params["reason"],"cwd":params["cwd"]});
                 let reply = self
                     .job
-                    .interact(Interaction::new(
-                        Kind::Approval,
-                        "Conceder permissões adicionais",
-                        payload,
-                    ))
+                    .interact(
+                        Interaction::new(Kind::Approval, "Conceder permissões adicionais", payload)
+                            .session(true),
+                    )
                     .await?;
                 self.tell("as permissões não foram concedidas", &reply)
                     .await?;
@@ -189,7 +193,12 @@ impl Client<'_> {
                 } else {
                     json!({})
                 };
-                Ok(json!({"permissions":granted,"scope":"turn"}))
+                let scope = if reply == Reply::AllowSession {
+                    "session"
+                } else {
+                    "turn"
+                };
+                Ok(json!({"permissions":granted,"scope":scope}))
             }
             "item/tool/requestUserInput" => {
                 let reply = self
@@ -393,6 +402,14 @@ mod tests {
     #[test]
     fn nothing_is_accepted_without_the_user() {
         assert_eq!(decision(&Reply::Allow), "accept");
+        assert_eq!(decision(&Reply::AllowSession), "acceptForSession");
+        assert!(session_offered(&json!({})));
+        assert!(session_offered(
+            &json!({"availableDecisions":["accept","acceptForSession"]})
+        ));
+        assert!(!session_offered(
+            &json!({"availableDecisions":["accept","cancel"]})
+        ));
         assert_eq!(decision(&Reply::Deny), "decline");
         assert_eq!(decision(&Reply::Expired), "decline");
         assert_eq!(decision(&Reply::Cancelled), "cancel");

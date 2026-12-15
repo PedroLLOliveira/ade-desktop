@@ -49,12 +49,22 @@ impl Interaction {
             options: vec![],
         }
     }
+    /// Oferece "permitir nesta sessão" quando o provedor sabe lembrar a decisão.
+    pub fn session(mut self, offered: bool) -> Self {
+        if offered {
+            self.options
+                .push(json!({"id":"session","label":"Permitir nesta sessão"}));
+        }
+        self
+    }
 }
 
 /// Resposta já normalizada. `Expired` e `Cancelled` nunca vêm do usuário.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Allow,
+    /// Permite e lembra a decisão até o fim da sessão do agente.
+    AllowSession,
     Deny,
     Answer(Value),
     Expired,
@@ -62,11 +72,11 @@ pub enum Reply {
 }
 impl Reply {
     pub fn allowed(&self) -> bool {
-        matches!(self, Reply::Allow | Reply::Answer(_))
+        matches!(self, Reply::Allow | Reply::AllowSession | Reply::Answer(_))
     }
     pub fn state(&self) -> &'static str {
         match self {
-            Reply::Allow => "approved",
+            Reply::Allow | Reply::AllowSession => "approved",
             Reply::Deny => "denied",
             Reply::Answer(_) => "answered",
             Reply::Expired => "expired",
@@ -90,6 +100,9 @@ impl Core {
             .remove(id)
             .context("Autorização expirada")?;
         let mut data = json!({"id":id,"allow":reply.allowed(),"state":reply.state()});
+        if reply == Reply::AllowSession {
+            data["scope"] = json!("session");
+        }
         // Só os campos respondidos vão para o registro: o valor pode ser um
         // segredo e já segue ao agente pelo protocolo nativo.
         if let Reply::Answer(Value::Object(answer)) = &reply {
@@ -167,6 +180,7 @@ mod tests {
     fn every_outcome_has_one_state_and_only_user_answers_allow() {
         let cases = [
             (Reply::Allow, "approved", true),
+            (Reply::AllowSession, "approved", true),
             (Reply::Answer(json!({"q":"x"})), "answered", true),
             (Reply::Deny, "denied", false),
             (Reply::Expired, "expired", false),

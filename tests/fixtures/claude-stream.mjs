@@ -21,15 +21,19 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (row.type === 'user') {
     send({ type: 'system', subtype: 'init', session_id: session })
     const prompt = row.message.content[0].text
-    const ask = prompt.includes('pergunta')
+    const multi = prompt.includes('multipla')
+    const ask = multi || prompt.includes('pergunta')
     const input = ask
       ? {
           questions: [
             {
               question: 'Qual cor?',
               header: 'Cor',
-              options: [{ label: 'Azul', description: '' }],
-              multiSelect: false,
+              options: [
+                { label: 'Azul', description: '' },
+                { label: 'Verde', description: '' },
+              ],
+              multiSelect: multi,
             },
           ],
         }
@@ -43,12 +47,25 @@ for await (const line of createInterface({ input: process.stdin })) {
         tool_name: ask ? 'AskUserQuestion' : 'Bash',
         input,
         description: 'teste',
+        permission_suggestions: ask
+          ? []
+          : [
+              {
+                type: 'addRules',
+                behavior: 'allow',
+                destination: 'localSettings',
+                rules: [{ toolName: 'Bash', ruleContent: 'gh issue create *' }],
+              },
+            ],
       },
     })
   } else if (row.type === 'control_response') {
     const reply = row.response.response
     if (reply.behavior === 'allow') {
-      const answer = pending.ask ? reply.updatedInput.answers['Qual cor?'] : 'comando executado'
+      const scope = reply.updatedPermissions?.map((r) => r.destination).join(',')
+      const answer = pending.ask
+        ? reply.updatedInput.answers['Qual cor?']
+        : `comando executado${scope ? ' sessao:' + scope : ''}`
       text(answer)
       done(pending.ask ? `resposta:${answer}` : answer)
     } else {

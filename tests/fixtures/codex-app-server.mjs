@@ -65,7 +65,14 @@ for await (const line of createInterface({ input: process.stdin })) {
         ask(
           'r1',
           'item/commandExecution/requestApproval',
-          { ...base, itemId: 'c1', command: 'gh issue create', cwd: '/tmp', reason: 'rede' },
+          {
+            ...base,
+            itemId: 'c1',
+            command: 'gh issue create',
+            cwd: '/tmp',
+            reason: 'rede',
+            availableDecisions: ['accept', 'acceptForSession', 'cancel'],
+          },
           (reply) => finish(`decisao:${reply.decision} sandbox:${params.sandboxPolicy ?? ''}${steer}`),
         )
       } else if (scenario === 'pergunta') {

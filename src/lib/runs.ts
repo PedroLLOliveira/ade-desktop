@@ -152,3 +152,26 @@ export function describeApproval(request: Record<string, unknown>): ApprovalView
   add('Agente', request.agent)
   return { reason: text(request.reason), code, facts }
 }
+
+export interface QuestionPick {
+  picked: string[]
+  other: string
+}
+
+// Single choice: typed text wins over a clicked option. Multiple choice keeps
+// every clicked option and appends the typed text.
+export function questionValue(multi: boolean, pick: QuestionPick): string | string[] {
+  const other = pick.other.trim()
+  if (multi) return other ? [...pick.picked, other] : pick.picked
+  return other || pick.picked[0] || ''
+}
+
+export function questionReady(multi: boolean, pick: QuestionPick) {
+  const value = questionValue(multi, pick)
+  return Array.isArray(value) ? value.length > 0 : value !== ''
+}
+
+export function togglePick(multi: boolean, picked: string[], label: string) {
+  if (!multi) return [label]
+  return picked.includes(label) ? picked.filter((l) => l !== label) : [...picked, label]
+}

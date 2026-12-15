@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  questionReady,
+  questionValue,
+  togglePick,
   describeApproval,
   unwrapShell,
   formAnswer,
@@ -98,4 +101,16 @@ it('mostra o comando sem o invólucro do shell e os fatos principais', () => {
   })
   expect(describeApproval({ argv: ['git', 'push'] }).code).toBe('git push')
   expect(describeApproval({}).facts).toEqual([])
+})
+
+it('combina escolhas e texto livre conforme o tipo de pergunta', () => {
+  expect(togglePick(false, ['a'], 'b')).toEqual(['b'])
+  expect(togglePick(true, ['a'], 'b')).toEqual(['a', 'b'])
+  expect(togglePick(true, ['a', 'b'], 'a')).toEqual(['b'])
+  expect(questionValue(false, { picked: ['a'], other: '' })).toBe('a')
+  expect(questionValue(false, { picked: ['a'], other: ' outra ' })).toBe('outra')
+  expect(questionValue(true, { picked: ['a', 'b'], other: 'c' })).toEqual(['a', 'b', 'c'])
+  expect(questionReady(true, { picked: [], other: '' })).toBe(false)
+  expect(questionReady(false, { picked: [], other: '' })).toBe(false)
+  expect(questionReady(false, { picked: [], other: 'x' })).toBe(true)
 })
