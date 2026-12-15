@@ -72,6 +72,7 @@ export const modes = [
 ]
 
 export function ContextPreview({ input }: { input: Composed }) {
+  const environments = useApp((s) => s.config?.environments)
   return (
     <div className="stack context-preview">
       {input.blocked.map((b) => (
@@ -114,7 +115,13 @@ export function ContextPreview({ input }: { input: Composed }) {
           {input.documents.map((d) => (
             <div className="row" key={keyOf(d.source)}>
               <FileCode2 size={15} />
-              {d.source.path}
+              <strong>
+                {d.source.remote
+                  ? 'Remoto · ' +
+                    (environments?.find((env) => env.id === d.source.remote)?.name ?? d.source.remote)
+                  : 'Local · raiz ' + (d.source.root + 1)}
+              </strong>
+              <span>{d.source.path}</span>
               <code title={d.hash}>SHA {short(d.hash)}</code>
               {d.revision && <code title={d.revision}>Git {short(d.revision)}</code>}
             </div>
@@ -139,7 +146,10 @@ export function Attachments({
   const [options, expand] = useState(false)
   const add = (file: Source) => {
     if (!sources.some((s) => keyOf(s) === keyOf(file)))
-      onChange([...sources, { root: file.root, path: file.path }])
+      onChange([
+        ...sources,
+        { root: file.root, path: file.path, remote: file.remote, remoteKey: file.remoteKey },
+      ])
     expand(false)
   }
   const byPath = async () => {
@@ -151,6 +161,7 @@ export function Attachments({
     <div className="attachments">
       {sources.map((file) => (
         <Chip key={keyOf(file)} onRemove={() => onChange(sources.filter((f) => f !== file))}>
+          {file.remote ? file.remote + ' · ' : ''}
           {basename(file.path)}
         </Chip>
       ))}
@@ -161,9 +172,10 @@ export function Attachments({
         <div className="sheet-options">
           <small>Versão salva no disco</small>
           {tabs
-            .filter((t) => !t.remote)
+            .filter((t) => !t.remote || (t.remoteKey && !t.remoteUnloaded && !t.remoteError))
             .map((t) => (
               <button key={t.id} onClick={() => add(t)}>
+                {t.remote ? 'Remoto · ' + t.remote + ' · ' : 'Local · '}
                 {t.path}
                 {t.dirty ? ' •' : ''}
               </button>
@@ -321,7 +333,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           <span>Ambiente</span>
           <Select
             value={task.environment}
-            options={config.environments}
+            options={config.environments.filter((env) => !env.disabled)}
             onChange={setEnvironment}
             label="Ambiente da tarefa"
             disabled={!!task.excerpt}
@@ -354,7 +366,12 @@ export function Composer({ compact = false }: { compact?: boolean }) {
       </div>
       {remote && (
         <p className="warning">
-          O agente usará o checkout em {remote.path || remote.name}. Anexos e perfis vêm das raízes locais.
+          {task.mode === 'direct'
+            ? 'Com sua confirmação, o agente poderá alterar o checkout em ' +
+              (remote.path || remote.name) +
+              '.'
+            : 'Este ambiente exige um checkout remoto dedicado. Para usar uma cópia isolada, selecione Local ou Docker.'}{' '}
+          Confira a origem dos documentos em Ver contexto.
         </p>
       )}
       {!remote && task.mode === 'direct' && (

@@ -61,7 +61,7 @@ export const runtimeList = [
 ]
 export const runtimeOptions = (cfg: Config) => [
   ...runtimeList,
-  ...cfg.adapters.filter((a) => ['acp', 'cli', 'provider'].includes(a.kind)),
+  ...cfg.adapters.filter((a) => !a.disabled && ['acp', 'cli', 'provider'].includes(a.kind)),
 ]
 export const emptyTask: TaskRequest = {
   workspace: '',
@@ -266,7 +266,7 @@ export async function saveConfig(config: Config, feedback = true) {
     await call('stopServers')
   set({ config: next })
   const s = get()
-  if (!next.environments.some((e) => e.id === s.layout.environment)) setEnvironment('local')
+  if (!next.environments.some((e) => !e.disabled && e.id === s.layout.environment)) setEnvironment('local')
   if (s.task.agent && !next.agents.some((a) => a.id === s.task.agent))
     setTask({ agent: '', runtime: 'claude', model: '', provider: '' })
   if (s.task.profile && !next.profiles.some((p) => p.id === s.task.profile)) setTask({ profile: '' })
@@ -388,7 +388,8 @@ export async function activate(id: string, sample = false) {
       options.second = ''
       options.split = false
     }
-    if (!data.config.environments.some((e) => e.id === options.environment)) options.environment = 'local'
+    if (!data.config.environments.some((e) => !e.disabled && e.id === options.environment))
+      options.environment = 'local'
     if (!data.workspace.roots[options.root]) options.root = 0
     if (sample && !data.layout) options.explorer = ['0:src', '0:tests', '0:docs']
     const task = {

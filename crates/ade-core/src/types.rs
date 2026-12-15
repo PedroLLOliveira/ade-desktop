@@ -41,6 +41,10 @@ impl Workspace {
 pub struct Source {
     pub root: usize,
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_key: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -99,6 +103,8 @@ impl Default for Agent {
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Environment {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -137,6 +143,8 @@ pub struct Provider {
 #[derive(Clone, Serialize, Deserialize, Default, Debug)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Adapter {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
     pub id: String,
     pub name: String,
     pub kind: String,
@@ -351,11 +359,13 @@ impl Config {
         Ok(())
     }
     pub fn env(&self, id: &str) -> Result<Environment> {
-        self.environments
+        let env = self
+            .environments
             .iter()
             .find(|e| e.id == id)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Ambiente não encontrado: {id}"))
+            .ok_or_else(|| anyhow::anyhow!("Ambiente não encontrado: {id}"))?;
+        ensure!(!env.disabled, "Ambiente desativado: {id}");
+        Ok(env.clone())
     }
 }
 

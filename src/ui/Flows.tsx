@@ -355,7 +355,7 @@ export default function Flows() {
                 <Select
                   label="Ambiente"
                   value={current.task.environment || 'local'}
-                  options={config.environments}
+                  options={config.environments.filter((env) => !env.disabled)}
                   onChange={(environment) => task({ environment })}
                 />
               </Field>

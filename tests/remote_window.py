@@ -77,6 +77,12 @@ def exercise(d, base):
     assert text.read_text() == "const externa = 3\n"
     assert file.read_text() == original
     d.capture("remote-conflict")
+    d.button("Cancelar")
+    d.wait("!document.querySelector('dialog[aria-label^=Conciliar]')")
+    assert text.read_text() == "const externa = 3\n" and file.read_text() == original
+    d.js("document.querySelector('.cm-content').focus()")
+    d.key("\ue009", "s")
+    d.wait("!!document.querySelector('dialog[aria-label^=Conciliar]')")
     d.text("dialog textarea", "//local const externa = 3\n")
     d.button("Voltar ao editor com o resultado")
     d.js("document.querySelector('.cm-content').focus()")
@@ -101,6 +107,31 @@ def exercise(d, base):
         "return document.querySelector('.remote-destination').innerText"
     )
     assert file.read_text() == original
+    d.click('nav [title="Execuções"]')
+    d.button("Nova tarefa")
+    d.text('textarea[aria-label="Tarefa"]', "Compare os dois arquivos sem alterá-los.")
+    for origin in ("Local", "Remoto"):
+        d.button("Anexar")
+        d.wait(
+            f"[...document.querySelectorAll('.sheet-options button')].some(b => b.textContent.includes('{origin}'))"
+        )
+        d.js(
+            """
+            [...document.querySelectorAll('.sheet-options button')]
+              .find(b => b.textContent.includes(arguments[0])).click()
+            """,
+            origin,
+        )
+    d.button("Ver contexto")
+    d.wait("!!document.querySelector('.context-preview .text-preview')")
+    preview = d.js("return document.querySelector('.context-preview').innerText")
+    assert "Local · raiz 1" in preview and "Remoto · Pasta à parte" in preview, preview
+    assert "periodoOrbital" in preview and "//local const externa = 3" in preview
+    assert (
+        d.js("return document.querySelectorAll('.context-preview code[title]').length")
+        >= 2
+    )
+    assert file.read_text() == original and text.read_text().startswith("//local")
     print(
         "OK aba remota, Ctrl S, acompanhamento de alteração externa, desconexão, conflito, reabertura e preservação da pasta local"
     )

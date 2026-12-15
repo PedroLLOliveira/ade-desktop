@@ -453,7 +453,7 @@ export function StatusBar() {
           <Select
             label="Ambiente de execução"
             value={environment}
-            options={config.environments}
+            options={config.environments.filter((env) => !env.disabled)}
             onChange={setEnvironment}
           />
           {git?.git && (

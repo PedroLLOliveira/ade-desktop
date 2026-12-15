@@ -49,6 +49,60 @@ impl Input {
 
 impl Core {
     pub fn compose(&self, request: Request) -> Result<Input> {
+        self.compose_with_attachments(request, &[])
+    }
+
+    pub(crate) async fn compose_async(&self, request: Request) -> Result<Input> {
+        ensure!(request.sources.len() <= 64, "Máximo de 64 documentos");
+        let mut documents: Vec<Document> = Vec::new();
+        let mut bytes = 0;
+        for source in &request.sources {
+            let Some(environment) = &source.remote else {
+                continue;
+            };
+            if documents.iter().any(|d| d.source == *source) {
+                continue;
+            }
+            let key = source
+                .remote_key
+                .as_deref()
+                .context("Reconecte o arquivo antes de anexar")?;
+            let data = self
+                .remote(&json!({
+                    "workspace": request.workspace, "environment": environment, "root": source.root,
+                    "remoteKey": key, "op": "read", "path": source.path
+                }))
+                .await?;
+            let text = data["content"]
+                .as_str()
+                .context("O destino não devolveu um documento de texto")?;
+            let hash = sha(text.as_bytes());
+            ensure!(
+                data["hash"].as_str() == Some(&hash),
+                "Documento remoto com hash inválido"
+            );
+            bytes += text.len();
+            ensure!(
+                bytes <= 1024 * 1024,
+                "Contexto acima de 1 MiB. Selecione menos documentos."
+            );
+            documents.push(Document {
+                source: source.clone(),
+                hash,
+                revision: None,
+                text: text.into(),
+            });
+        }
+        let core = self.clone();
+        tokio::task::spawn_blocking(move || core.compose_with_attachments(request, &documents))
+            .await?
+    }
+
+    fn compose_with_attachments(
+        &self,
+        request: Request,
+        attachments: &[Document],
+    ) -> Result<Input> {
         let ws = self.0.db.workspace(&request.workspace)?;
         ws.root(request.root)?;
         ensure!(
@@ -97,7 +151,11 @@ impl Core {
         let adapter = config
             .adapters
             .iter()
-            .find(|a| a.id == runtime && matches!(a.kind.as_str(), "acp" | "cli" | "provider"))
+            .find(|a| {
+                a.id == runtime
+                    && !a.disabled
+                    && matches!(a.kind.as_str(), "acp" | "cli" | "provider")
+            })
             .cloned();
         let acp = runtime == "opencode" || adapter.as_ref().is_some_and(|a| a.kind == "acp");
         let provider_ext = adapter.as_ref().is_some_and(|a| a.kind == "provider");
@@ -117,13 +175,10 @@ impl Core {
             blocked.push("Escrita desativada neste workspace.".into());
         }
         let container = environment.kind == "docker";
-        let remote = matches!(
-            environment.kind.as_str(),
-            "ssh" | "wsl" | "devcontainer" | "extension"
-        );
+        let remote = environment.remote();
         if remote && request.mode != Mode::Direct && !builtin {
             blocked.push(
-                "Este adaptador remoto requer um checkout explícito. Use um espelho dedicado."
+                "Este ambiente não oferece cópia isolada nem leitura controlada para tarefas. Selecione Local/Docker ou confirme um checkout remoto dedicado."
                     .into(),
             );
         }
@@ -192,7 +247,7 @@ impl Core {
         let mcp = config
             .adapters
             .iter()
-            .filter(|a| a.kind == "mcp" && tools.contains(&format!("mcp:{}", a.id)))
+            .filter(|a| !a.disabled && a.kind == "mcp" && tools.contains(&format!("mcp:{}", a.id)))
             .cloned()
             .collect();
         let mut capabilities = BTreeMap::new();
@@ -282,28 +337,48 @@ impl Core {
             if documents.iter().any(|d| d.source == source) {
                 continue;
             }
-            let root = ws.root(source.root)?;
-            let text = files::text(&files::resolve(&root, &source.path)?)?;
-            let hash = sha(text.as_bytes());
-            let revision = if ws.trusted && git::is_root(&root) {
-                git::head(&root)
+            let (origin, document) = if let Some(id) = &source.remote {
+                let folder = ws.root(source.root)?;
+                let env = config.env(id)?;
+                let key = remote::destination_key(&ws.id, &folder, &env)?;
+                ensure!(
+                    source.remote_key.as_ref() == Some(&key),
+                    "O destino do documento mudou"
+                );
+                let doc = attachments
+                    .iter()
+                    .find(|d| d.source == source)
+                    .context("Anexe um arquivo remoto aberto na tarefa antes de compor")?;
+                (format!("remoto:{id}"), doc.clone())
             } else {
-                None
+                ensure!(source.remote_key.is_none(), "Origem do documento inválida");
+                let root = ws.root(source.root)?;
+                let text = files::text(&files::resolve(&root, &source.path)?)?;
+                let hash = sha(text.as_bytes());
+                let revision = if ws.trusted && git::is_root(&root) {
+                    git::head(&root)
+                } else {
+                    None
+                };
+                (
+                    "local".into(),
+                    Document {
+                        source,
+                        hash,
+                        revision,
+                        text,
+                    },
+                )
             };
             composed.push_str(&format!(
-                "\n<documento raiz=\"{}\" caminho={:?} sha256=\"{}\">\n{}\n</documento>\n",
-                source.root, source.path, hash, text
+                "\n<documento origem={:?} raiz=\"{}\" caminho={:?} sha256=\"{}\">\n{}\n</documento>\n",
+                origin, document.source.root, document.source.path, document.hash, document.text
             ));
             ensure!(
                 composed.len() <= 1024 * 1024,
                 "Contexto acima de 1 MiB. Selecione menos documentos."
             );
-            documents.push(Document {
-                source,
-                text,
-                hash,
-                revision,
-            });
+            documents.push(document);
         }
         let mut ids = request.inputs.clone();
         let mut native_id = None;

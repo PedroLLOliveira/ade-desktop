@@ -19,7 +19,7 @@ import {
   Shield,
   Trash2,
 } from 'lucide-react'
-import { call, confirmAction } from '../lib/bridge'
+import { call, confirmAction, describe } from '../lib/bridge'
 import { Resources } from './Resources'
 import { settingsDrafts } from '../lib/store'
 import {
@@ -47,7 +47,7 @@ import type {
   TextFile,
   Workspace,
 } from '../lib/types'
-import { Button, Dialog, Empty, Field, IconButton, PageTitle } from './common'
+import { Button, Dialog, Empty, Field, IconButton, PageTitle, Select } from './common'
 import {
   AdapterFields,
   AgentFields,
@@ -346,7 +346,12 @@ function Collection({ kind }: { kind: Kind }) {
   const [json, setJSON] = useState(cached?.json || false)
   const [raw, type] = useState(cached ? cached.raw : stringify(items[0]) || '')
   const [busy, working] = useState(false)
-  const [manifest, showManifest] = useState<string>()
+  const [probeOpen, showProbe] = useState(false)
+  const [probeEnvironment, setProbeEnvironment] = useState('local')
+  const [probing, setProbing] = useState(false)
+  const [probeError, setProbeError] = useState('')
+  const [manifest, showManifest] = useState<{ version: number; capabilities: string[]; access: string[] }>()
+
   const old = items.find((i) => i.id === selected)
   const dirty = draft && raw !== stringify(old)
   useEffect(() => {
@@ -358,22 +363,48 @@ function Collection({ kind }: { kind: Kind }) {
     put(item)
     type(stringify(item))
   }
+  const probeItem =
+    old && 'kind' in old && (old.kind === 'provider' || old.kind === 'extension')
+      ? (old as Adapter | Environment)
+      : undefined
+  const activeEnvironments = config.environments.filter((env) => !env.disabled)
+  function openProbe() {
+    setProbeEnvironment(probeItem?.kind === 'extension' ? 'local' : get().layout.environment)
+    setProbeError('')
+    showManifest(undefined)
+    showProbe(true)
+  }
   async function inspect() {
-    if (!old || !('kind' in old) || !(await trust())) return
-    if (
-      !(await confirmAction(
-        'Executar o adaptador salvo com --ade-describe para consultar seu manifesto?',
-        'Consultar',
-      ))
-    )
-      return
-    const result = await call('adapterInfo', {
-      workspace: ws,
-      root: get().layout.root,
-      id: old.id,
-      kind: old.kind === 'provider' ? 'provider' : 'environment',
+    if (!probeItem || probing) return
+    setProbing(true)
+    setProbeError('')
+    showManifest(undefined)
+    try {
+      if (!(await trust()) || get().workspace?.id !== ws) return
+      if (!activeEnvironments.some((env) => env.id === probeEnvironment))
+        throw Error('Selecione um ambiente disponível.')
+      const result = await call<NonNullable<typeof manifest>>('adapterInfo', {
+        workspace: ws,
+        root: get().layout.root,
+        id: probeItem.id,
+        kind: probeItem.kind === 'provider' ? 'provider' : 'environment',
+        environment: probeEnvironment,
+      })
+      showManifest(result)
+    } catch (error) {
+      setProbeError(describe(error))
+    } finally {
+      setProbing(false)
+    }
+  }
+  async function toggleAdapter() {
+    if (!probeItem || dirty) return
+    const updated = { ...probeItem, disabled: !probeItem.disabled }
+    const next = await saveConfig({
+      ...config,
+      [kind]: items.map((item) => (item.id === updated.id ? updated : item)),
     })
-    showManifest(stringify(result))
+    change(next[kind].find((item) => item.id === updated.id)!)
   }
   const choose = async (item?: Item) => {
     if (dirty && !(await confirmAction('Descartar as edições desta configuração?', 'Descartar'))) return
@@ -492,15 +523,60 @@ function Collection({ kind }: { kind: Kind }) {
             </div>
             {dirty && <small className="warning">Não salvo</small>}
             <div className="grow" />
-            {old && 'kind' in old && ['extension', 'provider'].includes(old.kind) && (
-              <Button disabled={!!dirty} onClick={() => void inspect().catch(fail)}>
-                Ver capacidades
-              </Button>
+            {probeItem && (
+              <>
+                <Button disabled={!!dirty || busy} onClick={() => void toggleAdapter().catch(fail)}>
+                  {probeItem.disabled ? 'Ativar adaptador' : 'Desativar adaptador'}
+                </Button>
+                <Button disabled={!!dirty || !!probeItem.disabled} onClick={openProbe}>
+                  Verificar adaptador
+                </Button>
+              </>
             )}
-            {manifest && (
-              <Dialog title="Manifesto declarado pelo adaptador" onClose={() => showManifest(undefined)}>
-                <p>Confira os acessos declarados. Processos locais têm as permissões da sua conta.</p>
-                <pre className="text-preview">{manifest}</pre>
+            {probeOpen && (
+              <Dialog
+                title="Verificar adaptador"
+                onClose={() => {
+                  if (!probing) showProbe(false)
+                }}
+              >
+                <div className="stack adapter-probe">
+                  <Field label="Ambiente da verificação">
+                    <Select
+                      label="Ambiente da verificação"
+                      options={activeEnvironments}
+                      value={probeEnvironment}
+                      disabled={probing || probeItem?.kind === 'extension'}
+                      onChange={(id) => {
+                        setProbeEnvironment(id)
+                        setProbeError('')
+                        showManifest(undefined)
+                      }}
+                    />
+                  </Field>
+                  <p>
+                    Ao consultar, você autoriza a execução do comando salvo nesse ambiente para ler o
+                    manifesto. A consulta não envia um prompt.
+                  </p>
+                  <Button disabled={probing} onClick={() => void inspect()}>
+                    {probing ? 'Consultando…' : 'Consultar manifesto'}
+                  </Button>
+                  {probeError && (
+                    <p className="error-block" role="alert">
+                      {probeError}
+                    </p>
+                  )}
+                  {manifest && (
+                    <dl>
+                      <dt>Protocolo</dt>
+                      <dd>SDK v{manifest.version}</dd>
+                      <dt>Capacidades declaradas</dt>
+                      <dd>{manifest.capabilities.join(', ') || 'Nenhuma capacidade anunciada'}</dd>
+                      <dt>Acessos declarados</dt>
+                      <dd>{manifest.access.join(', ') || 'Nenhum acesso anunciado'}</dd>
+                    </dl>
+                  )}
+                </div>
               </Dialog>
             )}
             {old && !(kind === 'environments' && old.id === 'local') && (
