@@ -12,6 +12,8 @@ pub struct Workspace {
     pub updated: i64,
     #[serde(default)]
     pub trusted: bool,
+    #[serde(default)]
+    pub trust_epoch: u64,
 }
 
 impl Workspace {
@@ -165,6 +167,8 @@ pub struct Policy {
     pub require_sandbox: bool,
     pub offline: bool,
     pub retention_days: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deny_flow_transfers: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -175,6 +179,7 @@ impl Default for Policy {
             require_sandbox: false,
             offline: false,
             retention_days: 30,
+            deny_flow_transfers: false,
         }
     }
 }
@@ -428,6 +433,8 @@ pub struct Request {
     pub inputs: Vec<String>,
     pub direct_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_trust_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
     #[serde(skip_serializing_if = "Handoff::is_full")]
     pub handoff: Handoff,
@@ -452,6 +459,7 @@ impl Default for Request {
             resume: false,
             inputs: vec![],
             direct_approved: false,
+            direct_trust_epoch: None,
             excerpt: None,
             handoff: Handoff::Full,
         }
@@ -470,6 +478,8 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
+    #[serde(default)]
+    pub trust_epoch: u64,
     pub request: Request,
     pub agent: Agent,
     pub environment: Environment,
@@ -485,6 +495,10 @@ pub struct Input {
     pub native_id: Option<String>,
     #[serde(default)]
     pub mcp: Vec<Adapter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acceptance: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_transfer: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -510,6 +524,12 @@ pub struct Run {
     pub parent: Option<String>,
     pub previous: Option<String>,
     pub replayed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<crate::transfer::Record>,
     pub native_id: Option<String>,
     pub base: Option<String>,
     pub error: Option<String>,

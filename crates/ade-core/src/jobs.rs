@@ -13,6 +13,9 @@ pub(crate) struct Origin {
     pub max_delegation_depth: Option<u8>,
     pub rate_limit_retries: u32,
     pub replay: Option<String>,
+    pub supersedes: Option<String>,
+    pub inputs: Option<Vec<String>>,
+    pub transfer: Option<transfer::Review>,
 }
 #[derive(Clone)]
 pub(crate) struct Job {
@@ -24,6 +27,7 @@ pub(crate) struct Job {
     pub dir: PathBuf,
     pub work: PathBuf,
     pub cancel: CancellationToken,
+    pub transfer: Option<transfer::Review>,
     pub depth: u8,
     pub max_delegation_depth: u8,
     pub rate_limit_retries: u32,
@@ -35,6 +39,12 @@ impl Core {
     }
     pub(crate) fn enqueue(&self, input: Input, origin: Origin) -> Result<Run> {
         let req = &input.request;
+        let gate = self.trust_lock(&req.workspace)?;
+        gate.lock_shared()?;
+        if input.blocked.is_empty() {
+            self.require_epoch(&req.workspace, input.trust_epoch)?;
+        }
+        let _retention = self.retention_lock(&req.workspace)?;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)
@@ -81,6 +91,8 @@ impl Core {
             flow: origin.flow,
             step: origin.step,
             replayed_from: origin.replay,
+            supersedes: origin.supersedes,
+            inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;
@@ -119,6 +131,7 @@ impl Core {
             depth: origin.depth,
             max_delegation_depth: origin.max_delegation_depth.unwrap_or(3),
             rate_limit_retries: origin.rate_limit_retries,
+            transfer: origin.transfer,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {
@@ -291,10 +304,7 @@ impl Job {
     async fn execute(&self) -> Result<String> {
         self.acquire().await?;
         self.core
-            .0
-            .db
-            .workspace(&self.input.request.workspace)?
-            .require_trust()?;
+            .require_epoch(&self.input.request.workspace, self.input.trust_epoch)?;
         self.event(
             "context",
             json!({"hash":sha(self.input.composed.as_bytes()),"tools":self.input.tools}),
@@ -339,7 +349,13 @@ impl Job {
                     job.core.recheck_flow_dispatch(&run, &job.input)
                 })
                 .await?
-                .map_err(|err| anyhow::anyhow!("BLOQUEADA: {err:#}"))?;
+                .map_err(|err| {
+                    if self.transfer.is_some() {
+                        anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
+                    } else {
+                        anyhow::anyhow!("BLOQUEADA: {err:#}")
+                    }
+                })?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
             let answer = self.runtime().await?;
@@ -548,24 +564,49 @@ impl Core {
             Err(error) => (-1, String::new(), format!("{error:#}"), true),
         };
         let result = json!({"operation":operation,"command":command,"started":started,"duration":now()-started,"code":code,"stdout":out,"stderr":err,"uncertain":uncertain});
-        let path = self.dir(id)?.join("checks.json");
+        self.save_check(id, result)
+    }
+    pub(crate) fn save_check(&self, id: &str, result: Value) -> Result<Value> {
+        let dir = self.dir(id)?;
+        let path = dir.join("checks.json");
         let _guard = lock(&self.0.filesystem);
+        let _process = self.locked(&format!("checks-{id}"))?;
         let mut history: Vec<Value> = if path.exists() {
             serde_json::from_slice(&fs::read(&path)?)?
         } else {
             vec![]
         };
         history.push(result.clone());
-        fs::write(path, serde_json::to_vec_pretty(&history)?)?;
-        self.event(id,"check",json!({"operation":operation,"code":code,"uncertain":uncertain,"command":command,"stdout":clip(&out,8192),"stderr":clip(&err,4096)}))?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(&mut temp, &history)?;
+        temp.persist(path)?;
+        let mut event = json!({
+            "operation":result["operation"], "code":result["code"], "uncertain":result["uncertain"],
+            "command":result["command"], "stdout":clip(api::string(&result, "stdout"), 8192),
+            "stderr":clip(api::string(&result, "stderr"), 4096)
+        });
+        if let Some(web) = result.get("web") {
+            event["web"] = web.clone();
+        }
+        self.event(id, "check", event)?;
         Ok(result)
+    }
+    pub(super) fn current_run_environment(&self, run: &Run) -> Result<Environment> {
+        let recorded = self.input(&run.id)?.environment;
+        let current = self.0.db.config(&run.workspace)?.env(&run.environment)?;
+        ensure!(
+            json!(recorded) == json!(current),
+            "O ambiente da tentativa mudou. Revise o destino antes de executar outra tarefa."
+        );
+        Ok(current)
     }
     pub async fn verify(&self, id: &str, command: &str) -> Result<Value> {
         let run = self.run(id)?;
+        let _lease = self.trust_lease(&run.workspace).await?;
         ensure!(!run.active(), "Aguarde a execução");
         self.0.db.workspace(&run.workspace)?.require_trust()?;
         let (_, _, work) = self.roots(&run)?;
-        let env = self.input(id)?.environment;
+        let env = self.current_run_environment(&run)?;
         self.verify_at(id, &env, &work, command).await
     }
 }

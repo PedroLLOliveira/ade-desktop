@@ -106,6 +106,8 @@ def answer(body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    answer = staticmethod(answer)
+
     def log_message(self, *_):
         pass
 
@@ -127,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             and any(m["role"] == "tool" for m in body["messages"])
         ):
             time.sleep(2.5)
-        result = answer(body)
+        result = self.answer(body)
         usage = {"prompt_tokens": 120, "completion_tokens": 20}
         if body["model"] == "luna":
             payload = json.dumps(

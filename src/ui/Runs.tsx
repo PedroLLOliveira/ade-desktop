@@ -37,7 +37,7 @@ import {
   requestText,
   saveLab,
   selectRun,
-  set,
+  setReply,
   short,
   startTask,
   timestamp,
@@ -49,6 +49,7 @@ import { Composer, ContextPreview } from './Composer'
 import { SessionList, ApprovalQueue } from './Sessions'
 import { ExcerptReview } from './ExcerptReview'
 import { InteractionCard } from './Interaction'
+import { RunLineage } from './RunLineage'
 import { Button, Dialog, Empty, IconButton, PageTitle, Spinner, StatusBadge } from './common'
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -103,8 +104,8 @@ function EventItem({ event }: { event: RunEvent }) {
     snapshot: 'Base de código',
     initialize: 'Inicialização ACP',
     toolResult: 'Resultado da ferramenta',
-    subagent: 'Subagente observado',
-    child: 'Sessão filha',
+    subagent: 'Subagente anunciado pelo runtime',
+    child: 'Sessão filha gerenciada pela ADE',
     changes: 'Arquivos alterados',
     check: 'Verificação',
     plan: 'Plano',
@@ -442,7 +443,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
   const details = useDetails(run.id)
   const [info, inspect] = useState(false)
   const text = useApp((s) => s.replies[run.id] || '')
-  const change = (value: string) => set((s) => ({ replies: { ...s.replies, [run.id]: value } }))
+  const change = (value: string) => setReply(run, value)
   const [sending, busy] = useState(false)
   const [history, showHistory] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -507,11 +508,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
       >
         {details ? (
           <>
-            {run.parent && (
-              <button className="event-link" onClick={() => selectRun(run.parent!)}>
-                Ver execução de origem
-              </button>
-            )}
+            <RunLineage run={run} />
             {previous && <Transcript run={run} />}
             <Conversation details={details} run={run} />
             <button className="show-more" onClick={() => showHistory(!history)}>
@@ -559,6 +556,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                 {!compact &&
                   run.runtime !== 'integrate' &&
                   run.mode !== 'direct' &&
+                  !details.input?.reviewedTransfer &&
                   !details.input?.nativeId &&
                   details.artifacts.includes('base.json') && (
                     <Button icon={ReplayIcon} onClick={() => void replayRun(details).catch(fail)}>

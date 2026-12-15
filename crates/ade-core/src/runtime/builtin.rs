@@ -166,7 +166,8 @@ impl Job {
             None
         };
         let mut tools = Tools::load(self).await?;
-        let mut messages = vec![json!({"role":"user","content":self.input.composed})];
+        let (prompt, first_transfer) = self.reviewed_prompt().await?;
+        let mut messages = vec![json!({"role":"user","content":prompt})];
         let prices = provider.input_price.zip(provider.output_price);
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
@@ -205,12 +206,20 @@ impl Job {
             if self.input.agent.max_cost.is_some() {
                 self.update(|run| run.usage_unconfirmed = true)?;
             }
+            let mut first_response = turn == 1;
             let response = loop {
+                if !first_response && self.transfer.is_some() {
+                    self.reviewed_prompt().await?;
+                }
                 let response = request
                     .try_clone()
                     .context("Requisição de modelo não reproduzível")?
                     .send()
                     .await?;
+                if first_response {
+                    self.record_transfer(first_transfer.clone())?;
+                    first_response = false;
+                }
                 if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS
                     || retries >= self.rate_limit_retries
                 {

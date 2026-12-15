@@ -146,6 +146,15 @@ function VersionedConfig() {
     </section>
   )
 }
+type PurgePreview = {
+  workspace: string
+  retentionDays: number
+  attempts: string[]
+  pinnedAttempts: number
+  flowAttempts: number
+  token: string
+}
+
 function General() {
   const [index, setIndex] = useState<{ enabled: boolean; count?: number }>()
   const [indexBusy, building] = useState(false)
@@ -174,33 +183,44 @@ function General() {
     ['commands', 'Disponibilizar comandos e MCP ao runtime ADE'],
     ['requireSandbox', 'Exigir isolamento em container para os agentes'],
     ['offline', 'Exigir container sem rede para os agentes'],
+    ['denyFlowTransfers', 'Bloquear transferências de contexto em fluxos revisáveis'],
   ] as const
   const revoke = async () => {
     if (get().runs.some((r) => ['running', 'queued', 'waiting', 'delegating'].includes(r.status)))
       throw Error('Cancele as execuções ativas antes de revogar o acesso.')
-    await call('stopServers')
-    for (const t of get().terminals) await call('ptyClose', { id: t.id })
-    const workspace = await call<Workspace>('trust', { workspace: ws.id, trusted: false })
-    set({ workspace, git: undefined, terminals: [], diagnostics: [] })
+    const workspace = await call<Workspace>('trust', {
+      workspace: ws.id,
+      trusted: false,
+      trustEpoch: ws.trustEpoch,
+    })
+    if (get().workspace?.id === ws.id) set({ workspace, git: undefined, terminals: [], diagnostics: [] })
   }
+  const [purgePreview, reviewPurge] = useState<(PurgePreview & { workspaceId: string }) | null>(null)
+  const [purging, setPurging] = useState(false)
   const purge = async () => {
-    const ids = await call<string[]>('purge', { workspace: ws.id })
-    if (!ids.length) {
-      message('Nenhuma tentativa expirada.')
+    const preview = await call<PurgePreview>('purgePreview', { workspace: ws.id })
+    if (get().workspace?.id !== ws.id) return
+    if (!preview.attempts.length) {
+      message('Nenhuma tentativa elegível para limpeza.')
       return
     }
-    if (
-      !(await confirmAction(
-        'Excluir definitivamente ' +
-          ids.length +
-          ' tentativas expiradas, seus artefatos e cópias isoladas?',
-        'Excluir dados',
-      ))
-    )
-      return
-    const removed = await call<string[]>('purge', { workspace: ws.id, confirm: true })
-    set({ runs: get().runs.filter((r) => !removed.includes(r.id)) })
-    message(removed.length + ' tentativas removidas.')
+    reviewPurge({ ...preview, workspaceId: ws.id })
+  }
+  const confirmPurge = async (preview: PurgePreview & { workspaceId: string }) => {
+    setPurging(true)
+    try {
+      const removed = await call<string[]>('purge', {
+        workspace: preview.workspaceId,
+        confirm: true,
+        token: preview.token,
+      })
+      if (get().workspace?.id === preview.workspaceId)
+        set({ runs: get().runs.filter((r) => !removed.includes(r.id)) })
+      message(removed.length + ' tentativas removidas.')
+    } finally {
+      setPurging(false)
+      reviewPurge(null)
+    }
   }
   return (
     <div className="scroll config-scroll">
@@ -277,7 +297,7 @@ function General() {
             <label key={key} className="check">
               <input
                 type="checkbox"
-                checked={policy[key]}
+                checked={!!policy[key]}
                 onChange={(e) => update(key, e.target.checked)}
               />
               {text}
@@ -330,6 +350,47 @@ function General() {
           ))}
         </section>
       </div>
+      {purgePreview?.workspaceId === ws.id && (
+        <Dialog
+          title="Revisar limpeza do workspace"
+          wide
+          onClose={() => {
+            if (!purging) reviewPurge(null)
+          }}
+          actions={
+            <>
+              <Button disabled={purging} onClick={() => reviewPurge(null)}>
+                Cancelar
+              </Button>
+              <Button
+                className="primary"
+                disabled={purging}
+                onClick={() => void confirmPurge(purgePreview).catch(fail)}
+              >
+                Excluir dados
+              </Button>
+            </>
+          }
+        >
+          <p>
+            {purgePreview.workspace} · {purgePreview.attempts.length} tentativas · retenção de{' '}
+            {purgePreview.retentionDays} dias
+          </p>
+          <p>
+            A limpeza remove metadados, eventos, comentários, artefatos e cópias isoladas da ADE destas
+            tentativas.
+          </p>
+          <pre className="text-preview">{purgePreview.attempts.join('\n')}</pre>
+          <p>
+            {purgePreview.pinnedAttempts} tentativas fixadas e {purgePreview.flowAttempts} referenciadas por
+            fluxos serão preservadas.
+          </p>
+          <p>
+            Arquivos do usuário, worktrees externas, outros workspaces, casos do Laboratório e rascunhos
+            locais serão preservados.
+          </p>
+        </Dialog>
+      )}
     </div>
   )
 }

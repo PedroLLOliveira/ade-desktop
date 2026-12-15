@@ -15,11 +15,21 @@ struct Client<'a> {
 }
 impl Client<'_> {
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.send_rpc(method, params, None).await
+    }
+
+    async fn send_rpc(
+        &mut self,
+        method: &str,
+        params: Value,
+        transfer: Option<transfer::Record>,
+    ) -> Result<Value> {
         self.next += 1;
         let id = self.next;
         self.process
             .json(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        self.job.record_transfer(transfer)?;
         loop {
             let msg = tokio::select! {
                 biased;
@@ -287,10 +297,12 @@ impl Job {
                     .await?;
             }
         }
+        let (prompt, transfer) = self.reviewed_prompt().await?;
         let answer = client
-            .rpc(
+            .send_rpc(
                 "session/prompt",
-                json!({"sessionId":session,"prompt":[{"type":"text","text":input.composed}]}),
+                json!({"sessionId":session,"prompt":[{"type":"text","text":prompt}]}),
+                transfer,
             )
             .await?;
         self.event("stop", answer.clone())?;

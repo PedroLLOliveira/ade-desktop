@@ -94,10 +94,20 @@ impl Client<'_> {
         }
     }
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.send_rpc(method, params, None).await
+    }
+
+    async fn send_rpc(
+        &mut self,
+        method: &str,
+        params: Value,
+        transfer: Option<transfer::Record>,
+    ) -> Result<Value> {
         let id = self.id();
         self.process
             .json(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
+        self.job.record_transfer(transfer)?;
         loop {
             let msg = self.read().await?;
             if msg.get("method").is_some() {
@@ -366,11 +376,13 @@ impl Job {
             "codexThread",
             json!({"thread":client.thread,"sandbox":sandbox,"approvalPolicy":"on-request"}),
         )?;
+        let (prompt, transfer) = self.reviewed_prompt().await?;
         let turn = client
-            .rpc(
+            .send_rpc(
                 "turn/start",
                 json!({"threadId":client.thread,
-                    "input":[{"type":"text","text":input.composed,"text_elements":[]}]}),
+                    "input":[{"type":"text","text":prompt,"text_elements":[]}]}),
+                transfer,
             )
             .await?;
         if client.turn.is_empty() {

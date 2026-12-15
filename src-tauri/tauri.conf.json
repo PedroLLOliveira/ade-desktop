@@ -29,6 +29,12 @@
   },
   "bundle": {
     "active": true,
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../LICENSE": "licenses/LICENSE",
+      "../NOTICE": "licenses/NOTICE",
+      "../licenses/": "licenses/third-party/"
+    },
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "Ambiente de desenvolvimento com agentes independentes",

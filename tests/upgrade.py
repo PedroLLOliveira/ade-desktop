@@ -3,17 +3,107 @@
 import argparse
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
 
 
+def backup_restore(current, directory):
+    home = directory / "state"
+    source = home / "ade.sqlite3"
+    backup = directory / "backup"
+    restored = directory / "restored"
+
+    def run(action, *args, state=home, ok=True, **options):
+        proc = subprocess.run(
+            [str(current), action, *map(str, args)],
+            env={**os.environ, "ADE_HOME": str(state)},
+            capture_output=True,
+            timeout=30,
+            **options,
+        )
+        assert (proc.returncode == 0) == ok, proc.stderr.decode()
+        return proc
+
+    def dump(path):
+        with sqlite3.connect(path) as db:
+            return list(db.iterdump())
+
+    ws = json.loads(run("open", json.dumps({"roots": [str(directory)]})).stdout)["id"]
+    run("saveState", json.dumps({"workspace": ws, "key": "layout", "data": {"selection": "example"}}))
+    with sqlite3.connect(source) as db:
+        db.executescript("""
+            PRAGMA user_version=0;
+            CREATE TABLE upgrade_fixture(data BLOB NOT NULL);
+            INSERT INTO upgrade_fixture VALUES(zeroblob(65536));
+        """)
+    expected = dump(source)
+
+    if os.name == "posix":
+        import resource
+        import signal
+
+        def no_space():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+        run("bootstrap", ok=False, preexec_fn=no_space)
+        with sqlite3.connect(source) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (0,)
+        assert dump(source) == expected
+
+    run("bootstrap")
+    migration, = home.glob("ade-schema-0-*.sqlite3")
+    assert dump(migration) == expected
+    assert dump(source) == expected
+    with sqlite3.connect(source) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+
+    artifact = home / "runs/example/checks.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text('[{"status":"passed"}]')
+    (artifact.parent / "work").mkdir()
+    (artifact.parent / "work/external.txt").write_text("external")
+    # Simulate a process interrupted after opening its private staging directory.
+    abandoned = directory / ".ade-backup-interrupted"
+    abandoned.mkdir()
+    (abandoned / "ade.sqlite3").write_bytes(b"partial")
+    run("restore", abandoned, state=restored, ok=False)
+    assert not restored.exists()
+    run("backup", backup)
+    if os.name == "posix":
+        run("backup", directory / "full", ok=False, preexec_fn=no_space)
+        assert not (directory / "full").exists()
+    run("backup", backup, ok=False)
+    run("restore", backup, state=restored)
+    assert dump(restored / source.name) == expected
+    assert (restored / "runs/example/checks.json").read_bytes() == artifact.read_bytes()
+    assert not (restored / "runs/example/work").exists()
+    assert json.loads(run("workspace", json.dumps({"workspace": ws}), state=restored).stdout)["layout"]["selection"] == "example"
+    partial = directory / "partial"
+    shutil.copytree(backup, partial)
+    (partial / "runs/example/checks.json").unlink()
+    run("restore", partial, state=directory / "rejected", ok=False)
+    assert not (directory / "rejected").exists()
+    assert dump(backup / source.name) == expected
+    run("restore", backup, state=restored, ok=False)
+
+    with sqlite3.connect(source) as db:
+        db.execute("PRAGMA user_version=999")
+    run("bootstrap", ok=False)
+    with sqlite3.connect(source) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (999,)
+    print("OK migração, backup, restauração, cópia incompleta, limite de escrita e versão futura")
+
+
 def exercise(old, current, state):
-    def request(binary, method, **payload):
+    def request(binary, method, home=state, **payload):
         raw = subprocess.check_output(
             [str(binary), method, "-"],
             input=json.dumps(payload).encode(),
-            env={**os.environ, "ADE_HOME": str(state)},
+            env={**os.environ, "ADE_HOME": str(home)},
             timeout=20,
         )
         return json.loads(raw)
@@ -81,6 +171,19 @@ def exercise(old, current, state):
     pin = after("sessions", workspace=ws, scope="pinned")["sessions"][0]
     assert pin["title"] == "Projeto Órbita" and pin["total"] == 3
     assert len(after("runs", workspace=ws, session=first["session"])) == 3
+    backup, restored = state.parent / "legacy-backup", state.parent / "legacy-restored"
+    subprocess.run([current, "backup", backup], env={**os.environ, "ADE_HOME": str(state)}, check=True)
+    subprocess.run([current, "restore", backup], env={**os.environ, "ADE_HOME": str(restored)}, check=True)
+    for action, payload in (
+        ("workspace", {"workspace": ws}),
+        ("sessions", {"workspace": ws, "scope": "pinned"}),
+        ("details", {"id": first["id"]}),
+        ("details", {"id": third["id"]}),
+    ):
+        assert request(current, action, home=restored, **payload) == after(action, **payload)
+    for original in (state / "runs").glob("*/*"):
+        if original.is_file() and original.name != "owner.lock":
+            assert (restored / original.relative_to(state)).read_bytes() == original.read_bytes()
     print(
         f"OK ADE {version} → {current_version}, 152 tentativas antigas, paginação, busca, layout e nova continuação"
     )
@@ -88,8 +191,11 @@ def exercise(old, current, state):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("old", type=Path)
+    parser.add_argument("old", type=Path, nargs="?")
     parser.add_argument("current", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="ade-upgrade-") as tmp:
-        exercise(args.old.resolve(), args.current.resolve(), Path(tmp))
+        directory = Path(tmp)
+        backup_restore(args.current.resolve(), directory)
+        if args.old:
+            exercise(args.old.resolve(), args.current.resolve(), directory / "legacy")
