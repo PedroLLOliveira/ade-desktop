@@ -23,6 +23,7 @@ import { dapEvent, resetDebug, useDebug } from './lib/protocol'
 import type { Diagnostic, Run, Source, TextFile } from './lib/types'
 import { Header, PaletteView, Rail, shortcuts, StatusBar } from './ui/Navigation'
 import { Welcome } from './ui/Welcome'
+import { DraftsButton } from './ui/Drafts'
 import { Button, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
 import Runs, { Assistant } from './ui/Runs'
 import Review, { SaveConflict } from './ui/Review'
@@ -318,7 +319,7 @@ export default function App() {
   const palette = useApp((s) => s.palette)
   return (
     <div className="app">
-      <Header />
+      <Header drafts={<DraftsButton />} />
       <Boundary>{loading ? <Spinner /> : ws ? <Workbench key={ws.id} /> : <Welcome />}</Boundary>
       <StatusBar />
       {palette && <PaletteView key={palette} kind={palette} />}

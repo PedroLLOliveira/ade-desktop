@@ -94,7 +94,7 @@ export function SaveConflict() {
     </Dialog>
   )
 }
-function Versions({
+export function Versions({
   base,
   current,
   proposed,
