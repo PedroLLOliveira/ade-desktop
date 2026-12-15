@@ -5,3 +5,4 @@ source scripts/env.sh
 for test in desktop tutorial_window daily edits watch_window sessions agents lab flow_windows remote_window adapters_window stress; do
   xvfb-run -a -s "-screen 0 1600x1000x24" python3 "tests/$test.py"
 done
+xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/trust_window.py
