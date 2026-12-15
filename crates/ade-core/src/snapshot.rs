@@ -118,6 +118,55 @@ fn inventory(root: &Path) -> Result<Snapshot> {
     }
     Ok(state)
 }
+pub(crate) fn delivery_version(base: &str, work: &str) -> String {
+    sha(format!("{base}:{work}").as_bytes())
+}
+
+pub(crate) fn same_delivery_files(root: &Path, expected: &Snapshot) -> Result<bool> {
+    for (path, hash) in &expected.files {
+        if content(root, path)?.is_none_or(|bytes| sha(&bytes) != *hash) {
+            return Ok(false);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if Some(&(root.join(path).metadata()?.permissions().mode() & 0o777))
+                != expected.modes.get(path)
+            {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn compatible_delivery_checkout(root: &Path, dir: &Path, work: &Path) -> Result<()> {
+    let base = load(dir)?;
+    let checkout = inventory(root)?;
+    let delivery = inventory(work)?;
+    ensure!(
+        checkout.head == base.head,
+        "O commit-base do checkout mudou"
+    );
+    let paths = base
+        .files
+        .keys()
+        .chain(checkout.files.keys())
+        .chain(delivery.files.keys());
+    for path in paths {
+        let actual = checkout.files.get(path);
+        let before = base.files.get(path);
+        let after = delivery.files.get(path);
+        let mode = checkout.modes.get(path);
+        ensure!(
+            actual == before && mode == base.modes.get(path)
+                || actual == after && mode == delivery.modes.get(path),
+            "O checkout contém mudanças fora da entrega em {path}"
+        );
+    }
+    Ok(())
+}
+
 pub fn prepare(root: &Path, dir: &Path, mode: &Mode) -> Result<Snapshot> {
     prepare_at(root, dir, &dir.join("work"), mode)
 }
@@ -387,6 +436,17 @@ pub fn review(
     s: &Selection,
     approval: Option<&str>,
 ) -> Result<Value> {
+    review_delivery(dir, work, root, s, approval, None)
+}
+
+pub(crate) fn review_delivery(
+    dir: &Path,
+    work: &Path,
+    root: &Path,
+    s: &Selection,
+    approval: Option<&str>,
+    delivery: Option<&str>,
+) -> Result<Value> {
     let base = base_text(dir, &s.path)?;
     let after = current_text(work, &s.path)?;
     ensure!(base != after, "Sem mudanças para aplicar neste arquivo");
@@ -417,7 +477,20 @@ pub fn review(
         conflict = false;
     }
     let delete = after.is_none() && merged.is_empty() && s.resolution.is_none();
-    let token = sha(&serde_json::to_vec(&(s, &disk_hash, &merged, delete))?);
+    if delivery.is_some() {
+        ensure!(
+            s.buffer.is_none()
+                && s.resolution.is_none()
+                && after.as_deref().unwrap_or_default() == proposal
+                && after.as_deref().unwrap_or_default() == merged,
+            "A aprovação exige a alteração completa da versão verificada. Salve ou feche o editor."
+        );
+    }
+    let token = sha(&if let Some(delivery) = delivery {
+        serde_json::to_vec(&(s, &disk_hash, &merged, delete, delivery))?
+    } else {
+        serde_json::to_vec(&(s, &disk_hash, &merged, delete))?
+    });
     let mut hash = disk_hash.clone();
     if let Some(approved) = approval {
         ensure!(
@@ -436,7 +509,18 @@ pub fn review(
                 }
                 hash = None;
             } else {
-                files::write(root, &s.path, &merged, disk_hash.as_deref())?;
+                let permissions = if delivery.is_some() {
+                    Some(files::resolve(work, &s.path)?.metadata()?.permissions())
+                } else {
+                    None
+                };
+                files::write_with_permissions(
+                    root,
+                    &s.path,
+                    &merged,
+                    disk_hash.as_deref(),
+                    permissions,
+                )?;
                 hash = Some(sha(merged.as_bytes()));
             }
         } else if delete {

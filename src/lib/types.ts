@@ -197,6 +197,8 @@ export interface Run {
   step: string | null
   summary: string
   fingerprint: string | null
+  deliveryManaged?: boolean
+  deliveryVersion?: string
 }
 export interface RunEvent {
   seq: number
@@ -256,6 +258,13 @@ export interface Review {
   bufferOnly: boolean
 }
 export interface CheckResult {
+  delivery?: {
+    attempt: string
+    base: string | null
+    version: string | null
+    state: 'passed' | 'failed' | 'cancelled'
+    evidence: string[]
+  }
   uncertain?: boolean
   web?: {
     url: string
@@ -362,6 +371,7 @@ export interface Step {
   requiredTools?: string[]
   acceptance?: string[]
   transfer?: Partial<Record<string, TransferKind[]>>
+  verification?: { source: string; command: string }
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {

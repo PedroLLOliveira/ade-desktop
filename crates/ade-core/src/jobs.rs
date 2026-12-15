@@ -14,6 +14,8 @@ pub(crate) struct Origin {
     pub supersedes: Option<String>,
     pub inputs: Option<Vec<String>>,
     pub transfer: Option<transfer::Review>,
+    pub delivery_managed: bool,
+    pub verification: Option<(String, String)>,
 }
 #[derive(Clone)]
 pub(crate) struct Job {
@@ -27,6 +29,7 @@ pub(crate) struct Job {
     pub cancel: CancellationToken,
     pub transfer: Option<transfer::Review>,
     pub depth: u8,
+    pub verification: Option<(String, String)>,
 }
 
 impl Core {
@@ -80,6 +83,7 @@ impl Core {
             dispatched: origin.flow.as_ref().map(|_| false),
             flow: origin.flow,
             step: origin.step,
+            delivery_managed: origin.delivery_managed,
             replayed_from: origin.replay,
             supersedes: origin.supersedes,
             inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
@@ -120,6 +124,7 @@ impl Core {
             cancel: cancel.clone(),
             depth: origin.depth,
             transfer: origin.transfer,
+            verification: origin.verification,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {
@@ -332,24 +337,23 @@ impl Job {
         if self.cancel.is_cancelled() {
             bail!("Cancelada");
         }
+        if self.verification.is_some() {
+            self.recheck_dispatch().await?;
+        }
+        let mut reviewed = self.clone();
+        let _delivery = if let Some((source, command)) = &self.verification {
+            let copy = self.verify_delivery(source, command).await?;
+            reviewed.work = copy.path().join("work");
+            Some(copy)
+        } else {
+            None
+        };
         let task = async {
             if lock(&self.run).flow.is_some() {
-                let job = self.clone();
-                tokio::task::spawn_blocking(move || {
-                    let run = lock(&job.run).clone();
-                    job.core.recheck_flow_dispatch(&run, &job.input)
-                })
-                .await?
-                .map_err(|err| {
-                    if self.transfer.is_some() {
-                        anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
-                    } else {
-                        anyhow::anyhow!("BLOQUEADA: {err:#}")
-                    }
-                })?;
+                self.recheck_dispatch().await?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
-            let answer = self.runtime().await?;
+            let answer = reviewed.runtime().await?;
             ensure!(!self.cancel.is_cancelled(), "Cancelada pelo usuário");
             fs::write(self.dir.join("result.md"), &answer)?;
             if let Some(profile) = &self.input.profile {
@@ -362,7 +366,7 @@ impl Job {
                     }
                     let result = self
                         .core
-                        .verify_at(&self.id, &self.input.environment, &self.work, check)
+                        .verify_at(&self.id, &self.input.environment, &reviewed.work, check)
                         .await?;
                     ensure!(result["code"] == 0, "Verificação falhou: {check}");
                 }
@@ -378,6 +382,21 @@ impl Job {
             }
             r=tokio::time::timeout(Duration::from_secs(self.input.agent.timeout),&mut task)=> r.context("Tempo limite excedido")?,
         }
+    }
+    async fn recheck_dispatch(&self) -> Result<()> {
+        let job = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let run = lock(&job.run).clone();
+            job.core.recheck_flow_dispatch(&run, &job.input)
+        })
+        .await?
+        .map_err(|err| {
+            if self.transfer.is_some() {
+                anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
+            } else {
+                anyhow::anyhow!("BLOQUEADA: {err:#}")
+            }
+        })
     }
     async fn remote_end(&self) -> Result<()> {
         let before = serde_json::from_slice(&fs::read(self.dir.join("remote-base.json"))?)?;
@@ -469,6 +488,16 @@ impl Job {
             fingerprint.extend(error.as_bytes());
         }
         fingerprint.extend(status.as_bytes());
+        let delivery_version = if status == "completed" && lock(&self.run).delivery_managed {
+            let revision = snapshot::delivery_version(
+                &snapshot::load(&self.dir)?.revision()?,
+                &snapshot::fingerprint(&self.work)?,
+            );
+            fingerprint.extend(revision.as_bytes());
+            Some(revision)
+        } else {
+            None
+        };
         let artifact_hash = if status == "completed" && lock(&self.run).flow.is_some() {
             Some(self.core.flow_artifact_hash(&self.id, true)?)
         } else {
@@ -482,6 +511,7 @@ impl Job {
             r.finished = Some(now());
             r.fingerprint = Some(sha(&fingerprint));
             r.artifact_hash = artifact_hash;
+            r.delivery_version = delivery_version;
         })
     }
 }
@@ -576,8 +606,10 @@ impl Core {
             "command":result["command"], "stdout":clip(api::string(&result, "stdout"), 8192),
             "stderr":clip(api::string(&result, "stderr"), 4096)
         });
-        if let Some(web) = result.get("web") {
-            event["web"] = web.clone();
+        for field in ["web", "delivery"] {
+            if let Some(data) = result.get(field) {
+                event[field] = data.clone();
+            }
         }
         self.event(id, "check", event)?;
         Ok(result)

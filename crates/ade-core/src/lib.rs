@@ -1,6 +1,7 @@
 //! Núcleo compartilhado pela janela Tauri e pela CLI do ADE.
 mod api;
 mod context;
+mod delivery;
 mod evaluation;
 mod files;
 mod flow;

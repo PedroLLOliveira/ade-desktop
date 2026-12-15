@@ -120,6 +120,10 @@ Uma conversa agrupa tentativas com o mesmo `session` no workspace. Uma continua�
 
 Use **Fluxos → JSON** para editar uma especificação v1, v2 ou v3. Use **Ver plano** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Em fluxos v3, selecione itens por etapa de origem e revise a transferência antes do envio. Fluxos v1 e v2 continuam usando `task.handoff`.
 
+No v3, configure **Verificação obrigatória da entrega** em uma etapa de leitura com uma dependência Local e isolada na mesma raiz. Na CLI, adicione à etapa `"verification": {"source": "pedreiro", "command": "node --test"}`. Confirme o comando na tentativa de verificação. O comando e o agente usam uma cópia temporária dos arquivos da entrega, sem diretório Git. A versão combina o hash da base e dos arquivos materializados, com as permissões no Unix. O fluxo exige confiança, autorização de comandos e política que permita acesso à entrega.
+
+Em **Revisar entrega**, inspecione o comando, o resultado, os logs e a tentativa que verificou o diff. Na CLI, `deliveryStatus {id}` consulta o estado usando o ID da entrega e `checks {id}` consulta a evidência da tentativa de verificação. A aplicação exige verificação bem-sucedida da versão atual, checkout compatível e revisão de todas as alterações do arquivo de texto. Corrija as falhas na etapa de origem e reexecute a verificação. A revisão da versão anterior expira após a reexecução.
+
 Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
 
 ![Reexecução de uma etapa e reaproveitamento de outra](images/graph-reuse.png)

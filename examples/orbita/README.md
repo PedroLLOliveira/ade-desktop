@@ -26,7 +26,7 @@ Execute `node --test` na raiz. O projeto não requer instalação de dependênci
 ## Canteiro de Obras
 
 Depois de importar `.ade/config.json`, abra **Fluxos → Clonar Canteiro de Obras**.
-O Engenheiro planeja os testes, o Pedreiro cria uma entrega isolada e o Servente revê o patch e as verificações escolhidos. Confira cada transferência e autorize `node --test` quando o Pedreiro pedir. Use **Revisar entrega** para decidir se aplica o diff.
+Habilite **Comandos** na política do workspace. O Engenheiro planeja os testes e o Pedreiro cria a entrega em cópia isolada. Confira cada transferência e autorize `node --test` primeiro no Pedreiro e depois no Servente. O Servente roda a verificação obrigatória sobre uma cópia da entrega e usa essa versão na revisão. Em **Revisar entrega**, confira a evidência vinculada ao diff e aprove o conteúdo completo do arquivo verificado.
 O mesmo fluxo está em `.ade/flows/canteiro.json` para importar na janela ou executar pela CLI.
 
 ## Experimente com um modelo

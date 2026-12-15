@@ -556,6 +556,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                 {!compact &&
                   run.runtime !== 'integrate' &&
                   run.mode !== 'direct' &&
+                  !run.deliveryManaged &&
                   !details.input?.reviewedTransfer &&
                   !details.input?.nativeId &&
                   details.artifacts.includes('base.json') && (

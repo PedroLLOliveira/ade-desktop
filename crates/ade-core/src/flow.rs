@@ -27,6 +27,14 @@ struct Step {
     acceptance: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     transfer: BTreeMap<String, Vec<transfer::Kind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verification: Option<Verification>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Verification {
+    source: String,
+    command: String,
 }
 impl Step {
     fn reviews_transfer(&self) -> bool {
@@ -106,6 +114,27 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
                 }),
                 "Seleção de transferência inválida na etapa {}",
                 s.id
+            );
+        }
+        if let Some(check) = &s.verification {
+            ensure!(
+                spec.version == 3
+                    && s.after.contains(&check.source)
+                    && s.condition == "success"
+                    && s.task.mode == Mode::Read
+                    && check.command.len() <= 4096
+                    && shell_words::split(&check.command).is_ok_and(|argv| !argv.is_empty()),
+                "Verificação inválida em {}. Configure um comando e uma entrega de origem em uma etapa de leitura v3",
+                s.id
+            );
+            let source = spec
+                .steps
+                .iter()
+                .find(|step| step.id == check.source)
+                .context("Etapa da entrega inexistente")?;
+            ensure!(
+                source.task.mode == Mode::Isolated && source.task.root == s.task.root,
+                "A entrega exige uma etapa isolada na mesma raiz"
             );
         }
         ensure!(ids.insert(&s.id), "Etapa duplicada: {}", s.id);
@@ -267,6 +296,12 @@ impl Batch {
         self.status == "running" || self.status == "waiting"
     }
 }
+pub(crate) struct DeliveryCheck {
+    pub command: String,
+    pub attempt: Option<String>,
+    pub state: String,
+}
+
 impl Core {
     fn flow_input(&self, step: &Step, req: Request, spec: &Spec) -> Result<Input> {
         let mut input = self.compose(req)?;
@@ -274,6 +309,24 @@ impl Core {
             &step.acceptance,
             (spec.version == 3).then(|| step.reviews_transfer()),
         )?;
+        if step.verification.is_some()
+            && (!delivery::checks_allowed(&input.policy) || input.environment.kind != "local")
+        {
+            input.blocked.push(
+                "A verificação exige ambiente Local e políticas que permitam comandos e o acesso à entrega.".into(),
+            );
+        }
+        if spec.steps.iter().any(|verifier| {
+            verifier
+                .verification
+                .as_ref()
+                .is_some_and(|check| check.source == step.id)
+        }) && input.environment.kind != "local"
+        {
+            input
+                .blocked
+                .push("A etapa que produz a entrega deve usar o ambiente Local.".into());
+        }
         input.agent.timeout = input.agent.timeout.min(spec.timeout);
         for tool in &step.required_tools {
             if !input.has(tool) {
@@ -593,6 +646,40 @@ impl Core {
         }
         .into();
     }
+    pub(crate) fn delivery_checks(&self, run: &Run) -> Result<Vec<DeliveryCheck>> {
+        let (Some(original), Some(source)) = (&run.flow, &run.step) else {
+            return Ok(vec![]);
+        };
+        let latest = self.0.db.flow_successor(&run.workspace, original)?;
+        let batch = self.batch(&run.workspace, &latest)?;
+        ensure!(
+            batch.nodes.get(source).and_then(|node| node.run.as_deref()) == Some(run.id.as_str()),
+            "Esta entrega foi substituída ou está sendo reexecutada"
+        );
+        let checks = batch
+            .spec
+            .steps
+            .iter()
+            .filter_map(|step| {
+                let check = step
+                    .verification
+                    .as_ref()
+                    .filter(|check| &check.source == source)?;
+                let node = &batch.nodes[&step.id];
+                Some(DeliveryCheck {
+                    command: check.command.clone(),
+                    attempt: node.run.clone(),
+                    state: node.state.clone(),
+                })
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            !checks.is_empty(),
+            "A entrega exige verificações obrigatórias"
+        );
+        Ok(checks)
+    }
+
     fn batch(&self, ws: &str, id: &str) -> Result<Batch> {
         valid_id(id)?;
         self.0
@@ -833,6 +920,22 @@ impl Core {
                         last.spec.id == spec.id && spec.steps.iter().any(|s| s.id == redo),
                         "Etapa a repetir inválida"
                     );
+                    for check in last
+                        .spec
+                        .steps
+                        .iter()
+                        .filter_map(|step| step.verification.as_ref())
+                    {
+                        ensure!(
+                            !spec.steps.iter().any(|step| step.id == check.source)
+                                || spec.steps.iter().any(|step| step
+                                    .verification
+                                    .as_ref()
+                                    .is_some_and(|current| current.source == check.source)),
+                            "A entrega da etapa {} ainda exige verificação obrigatória",
+                            check.source
+                        );
+                    }
                     Some(last)
                 };
                 let mut executors = if spec.version >= 2 {
@@ -1027,6 +1130,16 @@ impl Core {
         let budget_unconfirmed =
             b.spec.max_cost.is_some() && b.nodes.values().any(|n| n.state == "uncertain");
         let mut revisions = BTreeMap::new();
+        let delivery_sources = b
+            .spec
+            .steps
+            .iter()
+            .filter_map(|step| {
+                step.verification
+                    .as_ref()
+                    .map(|check| check.source.as_str())
+            })
+            .collect::<HashSet<_>>();
         let mut artifacts = BTreeMap::new();
         for step in &b.spec.steps {
             if b.nodes[&step.id].state != "pending" {
@@ -1075,6 +1188,12 @@ impl Core {
                 .filter_map(|d| d.run.clone())
                 .collect::<Vec<_>>();
             let selections = step.selections(&b.nodes);
+            let verification = step.verification.as_ref().map(|check| {
+                (
+                    b.nodes[&check.source].run.clone().unwrap_or_default(),
+                    check.command.clone(),
+                )
+            });
             if b.spec.version < 3 {
                 req.inputs.extend(inputs.clone());
             }
@@ -1181,10 +1300,14 @@ impl Core {
                 && redo != step.id
                 && node.runs.is_empty()
                 && old.input_hash == node.input_hash
+                && step.verification.is_none()
                 && matches!(old.state.as_str(), "completed" | "reused")
                 && old.run.as_ref().is_some_and(|id| {
-                    self.run(id)
-                        .is_ok_and(|run| self.valid_flow_artifacts(&run))
+                    self.run(id).is_ok_and(|run| {
+                        self.valid_flow_artifacts(&run)
+                            && (!delivery_sources.contains(step.id.as_str())
+                                || run.delivery_version.is_some())
+                    })
                 })
             {
                 node.state = "reused".into();
@@ -1276,6 +1399,8 @@ impl Core {
                     inputs: (b.spec.version == 3).then_some(inputs),
                     supersedes,
                     transfer,
+                    delivery_managed: delivery_sources.contains(step.id.as_str()),
+                    verification,
                     ..Origin::default()
                 },
             )?;

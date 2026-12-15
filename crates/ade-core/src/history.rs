@@ -199,8 +199,8 @@ impl Core {
             "Uma sessão nativa ou bloqueada requer uma nova tarefa"
         );
         ensure!(
-            input.reviewed_transfer != Some(true),
-            "Reexecute a etapa do fluxo para revisar a transferência novamente"
+            input.reviewed_transfer != Some(true) && !run.delivery_managed,
+            "Reexecute a etapa do fluxo para revisar a transferência ou a entrega novamente"
         );
         let ws = self.0.db.workspace(&run.workspace)?;
         ws.require_trust()?;

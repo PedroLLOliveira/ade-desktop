@@ -368,6 +368,22 @@ impl Core {
             )?),
             "run" => json!(db.run(id)?),
             "runLineage" => self.lineage(ws, id)?,
+            "deliveryStatus" => {
+                let run = db.run(id)?;
+                db.workspace(&run.workspace)?.require_trust()?;
+                ensure!(
+                    run.delivery_managed,
+                    "Tentativa sem verificação obrigatória"
+                );
+                let (root, dir, work) = self.roots(&run)?;
+                let status = self.delivery_approval(&run, &root, &dir, &work);
+                let checks = self.delivery_checks(&run).unwrap_or_default().into_iter()
+                    .map(|spec| {
+                        let result = spec.attempt.as_deref().and_then(|id| self.delivery_result(id, &run, &spec.command).ok());
+                        json!({"command":spec.command,"attempt":spec.attempt,"state":spec.state,"result":result})
+                    }).collect::<Vec<_>>();
+                json!({"error": status.err().map(|error| error.to_string()), "checks": checks})
+            }
             "checks" => {
                 let run = db.run(id)?;
                 db.workspace(&run.workspace)?.require_trust()?;
@@ -451,7 +467,13 @@ impl Core {
                 } else {
                     None
                 };
-                let value = snapshot::review(&dir, &work, &r, &s, token)?;
+                let value = if run.delivery_managed {
+                    let _flows = self.locked("flows")?;
+                    let proof = self.delivery_approval(&run, &r, &dir, &work)?;
+                    snapshot::review_delivery(&dir, &work, &r, &s, token, Some(&proof))?
+                } else {
+                    snapshot::review(&dir, &work, &r, &s, token)?
+                };
                 if token.is_some() {
                     data.index.invalidate(&run.workspace);
                     self.event(&s.id,"applied",json!({"path":s.path,"version":s.version,"hunks":s.hunks,"token":token,"bufferOnly":s.buffer.is_some()}))?;
