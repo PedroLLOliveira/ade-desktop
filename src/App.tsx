@@ -16,6 +16,7 @@ import {
   refreshGit,
   selectRun,
   set,
+  syncWorkspaceTrust,
   updateRun,
   useApp,
 } from './lib/store'
@@ -23,6 +24,7 @@ import { dapEvent, resetDebug, useDebug } from './lib/protocol'
 import type { Diagnostic, Run, Source, TextFile } from './lib/types'
 import { Header, PaletteView, Rail, shortcuts, StatusBar } from './ui/Navigation'
 import { Welcome } from './ui/Welcome'
+import { DraftsButton } from './ui/Drafts'
 import { Button, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
 import Runs, { Assistant } from './ui/Runs'
 import Review, { SaveConflict } from './ui/Review'
@@ -199,7 +201,7 @@ function useEvents() {
     // A run can complete before the response to "start" reaches the WebView.
     // Reconcile open jobs if IPC notifications were missed or another process owns the run.
     const reconcile = setInterval(() => {
-      void pollOpenFiles().catch(fail)
+      void syncWorkspaceTrust().then(pollOpenFiles).catch(fail)
       const { workspace, runs } = get()
       if (workspace && runs.some(activeRun)) {
         void call<Run[]>('runs', { workspace: workspace.id, limit: 150 })
@@ -318,7 +320,7 @@ export default function App() {
   const palette = useApp((s) => s.palette)
   return (
     <div className="app">
-      <Header />
+      <Header drafts={<DraftsButton />} />
       <Boundary>{loading ? <Spinner /> : ws ? <Workbench key={ws.id} /> : <Welcome />}</Boundary>
       <StatusBar />
       {palette && <PaletteView key={palette} kind={palette} />}

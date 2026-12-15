@@ -37,7 +37,7 @@ O exemplo pressupõe um agente `engenheiro` com leitura habilitada e um perfil `
 
 As entradas usam `task.sources` para documentos, `task.inputs` para IDs de tentativas e `after` para resultados das etapas anteriores conforme `task.handoff`. O agente fornece instruções de formato de saída em `output`. O perfil pode definir comandos de verificação. A execução registra resposta, verificações e alterações da cópia isolada. Formato solicitado em texto e saída validada contra um esquema são capacidades distintas. A capacidade `structuredOutput` informa indisponibilidade nesta versão.
 
-Use **Fluxos → Ver capacidades** ou envie `{"workspace":"ID_DO_WORKSPACE","spec":{...}}` para `ade flowPreview -` por stdin. Envie o mesmo JSON para `ade flowStart -` para executar. A prévia consulta as etapas sem iniciar processos de agentes. Resultados futuros das dependências entram na composição quando a etapa fica pronta. No início da v2, cada etapa registra as capacidades e os requisitos, o agente, runtime, modelo solicitado, perfil, raiz, ambiente, política e referências ao provedor e à credencial. Antes de cada despacho, o núcleo recompõe a tarefa, valida requisitos e confere o hash da configuração efetiva. Uma alteração exige revisar e iniciar outra execução. A tentativa conserva a entrada efetivamente usada em `input.json`. O cofre fornece a credencial ao runtime no momento do uso. A ADE não grava o valor do cofre como parte do fluxo.
+Use **Fluxos → Ver plano** ou envie `{"workspace":"ID_DO_WORKSPACE","spec":{...}}` para `ade flowPreview -` por stdin. Envie o mesmo JSON para `ade flowStart -` para executar. A prévia consulta as etapas sem iniciar processos de agentes. Resultados futuros das dependências entram na composição quando a etapa fica pronta. No início da v2, cada etapa registra as capacidades e os requisitos, o agente, runtime, modelo solicitado, perfil, raiz, ambiente, política e referências ao provedor e à credencial. Antes de cada despacho, o núcleo recompõe a tarefa, valida requisitos e confere o hash da configuração efetiva. Uma alteração exige revisar e iniciar outra execução. A tentativa conserva a entrada efetivamente usada em `input.json`. O cofre fornece a credencial ao runtime no momento do uso. A ADE não grava o valor do cofre como parte do fluxo.
 
 A prévia mostra `true` para disponível, `false` para indisponível e `null` para desconhecida. `task.required` e os requisitos do perfil exigem suporte confirmado. Na v2, bloqueios conhecidos impedem o início do fluxo, inclusive em etapas condicionais. Em ACP, a confirmação de `resume` e `model` é adiada até a negociação. Se a escolha ou a retomada solicitada falhar, o agente não recebe o prompt. A tentativa registra capacidades negociadas em `negotiated.json`. [Inicialização do ACP](https://agentclientprotocol.com/protocol/v1/initialization)
 
@@ -54,6 +54,46 @@ O cancelamento indica que a ADE consegue solicitar a parada. A confirmação de 
 
 `requiredTools` usa os IDs de ferramentas gerenciadas pela ADE, como `read`, `search`, `write` e `command`. A disponibilidade considera o modo da tarefa, o executor e a política do workspace. Para `mcp:<id>`, a prévia confirma a integração habilitada. A conexão e a descoberta das ferramentas ocorrem na execução, antes da inferência. A disponibilidade de uma ferramenta continua sujeita a permissões durante o uso.
 
+
+## Canteiro de Obras no Órbita
+
+Abra o exemplo **Órbita** e importe `.ade/config.json` em **Configurações → Workspace → Arquivo versionável**. Na tela **Fluxos**, acione **Clonar Canteiro de Obras** pelo teclado ou pelo mouse. O modelo usa três executores locais em Node.js quando a configuração Órbita está ativa. Em outros projetos, a mesma ação cria as três etapas com Claude como runtime inicial.
+
+1. Em **Ver plano**, confira dependências, transferências, cópias isoladas e aprovações. Edite os papéis no formulário e salve o fluxo.
+2. Execute. Revise o plano enviado ao Pedreiro. Quando a tentativa pedir a verificação do perfil, confira o comando `node --test` e confirme. Revise o patch e as verificações selecionados para o Servente.
+3. Use **Revisar entrega** na etapa do Pedreiro. Confira o diff e o resultado dos testes antes de aplicar. Se houver mais de uma entrega, **Integrar entregas** abre a revisão das cópias selecionadas e apresenta os conflitos.
+4. Use **Exportar JSON** e **Importar JSON** para transportar a mesma especificação que a CLI aceita. Após uma falha, edite o papel e use **Reexecutar etapa**. O histórico mostra quais etapas foram reaproveitadas. Ao reabrir a ADE, volte à tela Fluxos para ver o fluxo e a tentativa selecionados.
+
+A especificação distribuída está em `.ade/flows/canteiro.json` no Órbita. Na CLI, use o JSON no campo `spec` de `flowStart` em `ade serve`, com o ID do workspace que recebeu a configuração do exemplo. Use `flowTransferPreview` e `flowApprove` nas transferências, e `approve` para a verificação solicitada pelo Pedreiro. O teste reproduzível em Linux roda com `python3 tests/canteiro_window.py --cli-only` após compilar a CLI.
+
+## Transferências revisáveis na v3
+
+Fluxos novos na janela usam a v3. O campo `after` mantém as dependências e, por padrão, nenhuma saída passa de uma etapa para outra. Para compartilhar, configure `transfer` na etapa **de destino**, usando os IDs em `after` como chaves. Em uma etapa que depende de `plano` e `investigacao`, por exemplo:
+
+```json
+{
+  "after": ["plano", "investigacao"],
+  "transfer": {
+    "plano": ["objective", "acceptance", "decisions", "documents"],
+    "investigacao": ["base", "answer", "patch", "checks"]
+  }
+}
+```
+
+`acceptance` é uma lista de critérios da etapa de origem. `documents` materializa as cópias anexadas naquela tentativa, com caminho e versão. `checks` inclui as saídas das verificações registradas. Os itens são encaminhados como dados e sujeitos às autorizações normais do executor. O núcleo compara as bases registradas das origens e verifica a base de destino ao transferir um patch. As origens e referências selecionadas devem pertencer à mesma raiz do workspace. A opção **Bloquear transferências de contexto em fluxos revisáveis**, em **Configurações → Política dos agentes**, recusa o envio.
+
+Em **Fluxos**, aguarde **Revisar transferência**. A prévia exibe o destino efetivo, os dados que seguem no prompt, redações, truncamentos e itens indisponíveis. A redação automática cobre padrões comuns de informações sensíveis. Revise o texto antes de aprovar. A ADE exige outra revisão se a configuração, a revisão do checkout ou a seleção materializada mudar. A retomada invalida aprovações pendentes e verifica os artefatos antes de reaproveitar um checkpoint. Para provedores gerenciados pelo próprio executor, a ADE mostra o runtime e a configuração que controla, e a conta e o endpoint internos dependem desse executor.
+
+Pela CLI, use `ade serve` e mantenha o processo aberto durante a revisão. Envie um objeto JSONL por comando, com `id`, `method` e `params`.
+
+1. Chame `flowStart` com `workspace` e `spec`.
+2. Quando `flowState` ou um evento `flow` mostrar a etapa em `approval`, chame `flowTransferPreview` com `workspace`, o `id` do fluxo e `step`.
+3. Confira a prévia e envie `flowApprove` com os mesmos parâmetros, `approval` (o `approvalId` da etapa), `allow: true` e o `token` da prévia. Para recusar, envie `approval` e `allow: false`.
+4. Consulte `runLineage` com `workspace` e o `id` da tentativa. O registro de transferência guarda IDs, referências e hashes do conteúdo enviado. Em **Execuções**, **Origem e transferências** reúne esses dados e os vínculos para outras tentativas, inclusive conversas arquivadas. Se a retenção remover a origem, o registro identifica os itens indisponíveis enquanto a tentativa receptora estiver preservada.
+
+Fluxos v1 e v2 continuam usando `task.handoff`. Para migrar para v3, substitua `task.inputs`, `task.previous`, `task.resume` e eventuais modos explícitos de `task.handoff` pela seleção em `transfer`. Para revisar o envio novamente, reexecute a etapa em **Fluxos**.
+
+## Desenho dos checkpoints para a #40
 ## Checkpoints e recuperação
 
 A ADE mantém o motor compartilhado em Rust. Os checkpoints do LangGraph e suas pausas para intervenção humana servem de referência para o desenho. A implementação usa o grafo e o estado local da ADE. [Persistência no LangGraph](https://docs.langchain.com/oss/python/langgraph/persistence), [Interrupções no LangGraph](https://docs.langchain.com/oss/python/langgraph/interrupts)
@@ -98,3 +138,7 @@ Os testes Rust injetam falhas nos registros do SQLite. No Linux, `tests/flow_win
 | Janela e CLI retomam simultaneamente                               | Uma instância detém a propriedade. Há um único despacho para a tentativa.                                     |
 | Aprovação pendente após reinício ou após troca de artefato         | Reapresentar a solicitação persistida. A revisão antiga deixa de autorizar conteúdo alterado.                 |
 | Falta um artefato ou o destino perde a confirmação de cancelamento | Impedir consumo de artefato inválido, preservar irmãos válidos e expor o efeito incerto.                      |
+
+## Regressões de qualidade e operação
+
+A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)

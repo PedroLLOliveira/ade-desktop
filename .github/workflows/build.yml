@@ -11,6 +11,14 @@ on:
         type: boolean
   workflow_call:
     inputs:
+      release_tag:
+        description: Tag de distribuição já verificada
+        default: ''
+        type: string
+      repeat_release:
+        description: Repetir a montagem em runners independentes
+        default: false
+        type: boolean
       upload_installers:
         description: Guardar os instaladores para publicação
         default: false
@@ -49,7 +57,13 @@ jobs:
     steps:
       - uses: actions/checkout@v6.1.0
         with:
+          ref: ${{ inputs.release_tag != '' && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
           persist-credentials: false
+
+      - name: Conferir o checkout da tag
+        if: inputs.release_tag != ''
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
       - uses: actions/setup-node@v6.5.0
         with:
@@ -83,6 +97,10 @@ jobs:
           npm test
           echo "number=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
 
+      - name: Testar montagem por tag com arquivos sintéticos
+        if: runner.os == 'Linux'
+        run: python -u tests/release_assets.py
+
       - name: Check formatting and Rust lint
         id: formatting
         if: runner.os == 'Linux'
@@ -104,7 +122,15 @@ jobs:
       - name: Build installer
         id: installer
         if: inputs.upload_installers || (github.event_name == 'pull_request' && (runner.os != 'Linux' || contains(steps.version.outputs.number, '-')))
-        run: npm run ${{ matrix.command }}
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            python scripts/normalize-build.py
+            source "$RUNNER_TEMP/ade-build-env.sh"
+          fi
+          npm run ${{ matrix.command }}
 
       - name: Download the reference Windows installer
         if: github.event_name == 'pull_request' && runner.os == 'Windows'
@@ -140,6 +166,26 @@ jobs:
           fi
           python -u tests/distribution.py "${args[@]}"
 
+      - name: Registrar cadeia de compilação e inventário extraído
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.artifact }}
+        run: |
+          source "$RUNNER_TEMP/ade-build-env.sh"
+          mkdir -p artifacts
+          python scripts/assemble-release.py record --platform "$PLATFORM" --commit "$GITHUB_SHA" \
+            --report .local/validation/distribution.json --output "artifacts/build-$PLATFORM.json"
+
+      - name: Guardar a cadeia de compilação
+        if: inputs.release_tag != ''
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ${{ inputs.repeat_release && 'ADE-rebuild' || 'ADE' }}-${{ steps.version.outputs.number }}-build-${{ matrix.artifact }}-${{ github.sha }}
+          path: artifacts/build-${{ matrix.artifact }}.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Exercise the Linux credential store
         id: credentials
         if: runner.os == 'Linux'
@@ -161,12 +207,19 @@ jobs:
         run: |
           npm run prepare:tests
           python -u tests/contract.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/canteiro_window.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/transfer_window.py
           python -u tests/orbita.py
           python -u tests/models.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/web_preview.py
           python -u tests/wsl_transport.py
           SKIP_DAP=1 python -u tests/protocols.py
+
+      - name: Compare agent and flow with the regression suite
+        if: runner.os == 'Linux'
+        run: python -u tests/flow_regression.py --report .local/validation/flow-regression.json
 
       - name: Test GDB with the system Python
         id: dap
@@ -205,9 +258,18 @@ jobs:
         if: ${{ !cancelled() && steps.distribution.outcome != 'skipped' && steps.distribution.outcome != '' }}
         uses: actions/upload-artifact@v6.0.0
         with:
-          name: validation-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ inputs.repeat_release && 'validation-rebuild' || 'validation' }}-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
           path: .local/validation/distribution.json
           if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Upload flow regression report
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/flow-regression.json') != '' }}
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: flow-regression-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/validation/flow-regression.json
           include-hidden-files: true
           retention-days: 14
 
@@ -215,7 +277,7 @@ jobs:
         if: steps.installer.outcome == 'success'
         uses: actions/upload-artifact@v6.0.0
         with:
-          name: ADE-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}
+          name: ${{ inputs.repeat_release && 'ADE-rebuild' || 'ADE' }}-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}
           path: ${{ matrix.installer }}
           if-no-files-found: error
           retention-days: 14
@@ -228,7 +290,7 @@ jobs:
         if: inputs.upload_installers && runner.os == 'Linux'
         uses: actions/upload-artifact@v6.0.0
         with:
-          name: ADE-${{ steps.version.outputs.number }}-sdk-${{ github.sha }}
+          name: ${{ inputs.repeat_release && 'ADE-rebuild' || 'ADE' }}-${{ steps.version.outputs.number }}-sdk-${{ github.sha }}
           path: artifacts/ade-exemplo-adaptadores-*.tgz
           if-no-files-found: error
           retention-days: 14

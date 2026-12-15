@@ -19,6 +19,9 @@ type Replies = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 pub(super) struct Server {
     id: String,
+    core: std::sync::Weak<Inner>,
+    workspace: String,
+    epoch: u64,
     dap: bool,
     input: Arc<AsyncMutex<ChildStdin>>,
     next: AtomicU64,
@@ -78,6 +81,9 @@ impl Server {
         env: &Environment,
         adapter: &Adapter,
     ) -> Result<Arc<Self>> {
+        let gate = c.trust_lock(&ws.id)?;
+        gate.lock_shared()?;
+        c.require_epoch(&ws.id, ws.trust_epoch)?;
         let local = ws.root(idx)?;
         let root = PathBuf::from(env.cwd(&local));
         let mut p =
@@ -85,6 +91,9 @@ impl Server {
         let (ready_tx, ready) = watch::channel(false);
         let server = Arc::new(Self {
             id: uid(),
+            core: Arc::downgrade(&c.0),
+            workspace: ws.id.clone(),
+            epoch: ws.trust_epoch,
             dap: adapter.kind == "dap",
             input: Arc::new(AsyncMutex::new(p.stdin.take().unwrap())),
             next: AtomicU64::new(1),
@@ -103,6 +112,8 @@ impl Server {
         let dap = server.dap;
         let emit = c.0.emit.clone();
         let workspace = ws.id.clone();
+        let epoch = ws.trust_epoch;
+        let weak = Arc::downgrade(&c.0);
         tokio::spawn(async move {
             let running = async {
                 loop {
@@ -164,7 +175,23 @@ impl Server {
                 #[allow(unreachable_code)]
                 Ok::<(), anyhow::Error>(())
             };
-            let error = tokio::select! {_=cancel.cancelled()=>None,r=running=>r.err().map(|e|format!("{e:#} {}",p.stderr()))};
+            let revoked = async {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let Some(core) = weak.upgrade().map(Core) else {
+                        break;
+                    };
+                    if core.require_epoch(&workspace, epoch).is_err() {
+                        break;
+                    }
+                }
+            };
+            let error = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => None,
+                _ = revoked => None,
+                r = running => r.err().map(|e| format!("{e:#} {}", p.stderr())),
+            };
             lock(&pending).clear();
             cancel.cancel();
             emit(
@@ -173,6 +200,20 @@ impl Server {
             );
         });
         Ok(server)
+    }
+    async fn send(&self, message: Value) -> Result<()> {
+        let core = self
+            .core
+            .upgrade()
+            .map(Core)
+            .context("Servidor encerrado")?;
+        let _lease = core.trust_lease(&self.workspace).await?;
+        core.require_epoch(&self.workspace, self.epoch)?;
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => bail!("Servidor encerrado"),
+            result = tokio::time::timeout(Duration::from_secs(20), send(&self.input, message)) => result?,
+        }
     }
     async fn request(&self, method: &str, params: Value) -> Result<Value> {
         ensure!(!self.cancel.is_cancelled(), "Servidor encerrado");
@@ -184,7 +225,10 @@ impl Server {
         } else {
             json!({"jsonrpc":"2.0","id":n,"method":method,"params":params})
         };
-        send(&self.input, msg).await?;
+        if let Err(error) = self.send(msg).await {
+            lock(&self.replies).remove(&n);
+            return Err(error);
+        }
         let reply = tokio::time::timeout(Duration::from_secs(20), rx).await;
         lock(&self.replies).remove(&n);
         let v = reply.context("Servidor sem resposta")??;
@@ -204,11 +248,8 @@ impl Server {
         }
     }
     async fn notify(&self, method: &str, params: Value) -> Result<()> {
-        send(
-            &self.input,
-            json!({"jsonrpc":"2.0","method":method,"params":params}),
-        )
-        .await
+        self.send(json!({"jsonrpc":"2.0","method":method,"params":params}))
+            .await
     }
     async fn document(&self, path: &str, content: &str, language: &str) -> Result<String> {
         files::resolve(&self.local, path)?;
@@ -263,6 +304,16 @@ fn symbols(root: &Path, rows: &[Value], file: &str, dest: &mut Vec<Value>) {
 }
 
 impl Core {
+    pub(super) fn close_workspace_servers(&self, workspace: &str) {
+        lock(&self.0.protocols).retain(|_, server| {
+            if server.workspace == workspace {
+                server.cancel.cancel();
+                false
+            } else {
+                true
+            }
+        });
+    }
     pub(super) async fn protocol(&self, action: &str, v: &Value) -> Result<Value> {
         if action == "stopServers" {
             lock(&self.0.protocols).clear();
@@ -279,6 +330,7 @@ impl Core {
             let method = string(v, "method");
             let server = lock(&self.0.protocols)
                 .get(&key)
+                .filter(|p| p.epoch == ws.trust_epoch)
                 .cloned()
                 .context("Depurador encerrado")?;
             ensure!(
@@ -365,6 +417,7 @@ impl Core {
             } else {
                 tokio::try_join!(server.request("launch", options), setup)?;
             }
+            self.require_epoch(&ws.id, ws.trust_epoch)?;
             let reply = json!({"id":server.id,"pid":server.pid,"capabilities":init});
             lock(&self.0.protocols).insert(format!("{}:dap:{}", ws.id, server.id), server);
             return Ok(reply);
@@ -372,7 +425,7 @@ impl Core {
         let key = format!("{}:{index}:lsp:{}:{}", ws.id, env.id, adapter.id);
         let existing = lock(&self.0.protocols)
             .get(&key)
-            .filter(|p| !p.cancel.is_cancelled())
+            .filter(|p| p.epoch == ws.trust_epoch && !p.cancel.is_cancelled())
             .cloned();
         let server = if let Some(server) = existing {
             server
@@ -383,6 +436,7 @@ impl Core {
                 "workspaceFolders":[{"uri":root_uri,"name":ws.name}],"initializationOptions":adapter.options,
                 "capabilities":{"workspace":{"configuration":true,"workspaceFolders":true},"textDocument":{"documentSymbol":{"hierarchicalDocumentSymbolSupport":true},"publishDiagnostics":{}}}})).await?;
             s.notify("initialized", json!({})).await?;
+            self.require_epoch(&ws.id, ws.trust_epoch)?;
             lock(&self.0.protocols).insert(key, s.clone());
             s
         };

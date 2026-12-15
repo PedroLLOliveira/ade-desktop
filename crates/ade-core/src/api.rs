@@ -75,6 +75,7 @@ impl Core {
                     .await;
             }
             "lsp" | "debugStart" | "dap" | "stopServers" => return self.protocol(action, &v).await,
+            "webPreviewVerify" => return self.verify_web_preview(&v).await,
             "verify" => return self.verify(string(&v, "id"), string(&v, "command")).await,
             "cancel" => {
                 self.cancel(string(&v, "id"))?;
@@ -150,9 +151,18 @@ impl Core {
         };
         let size = v["limit"].as_u64().unwrap_or(100) as usize;
         Ok(match a {
-            "validateFlow" | "flowPreview" | "flowStart" | "flowApprove" | "flowList"
-            | "flowState" | "flowResume" | "flowReconcile" | "flowCancel" => self.flow(a, v)?,
+            "validateFlow"
+            | "flowPreview"
+            | "flowTransferPreview"
+            | "flowStart"
+            | "flowApprove"
+            | "flowList"
+            | "flowState"
+            | "flowResume"
+            | "flowReconcile"
+            | "flowCancel" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
+            "webPreviewStart" | "webPreviewStop" | "webPreviewOpen" => self.web_preview(a, v)?,
             "bootstrap" => {
                 let tools = [
                     "git",
@@ -170,7 +180,10 @@ impl Core {
                 json!({"recent":db.recent()?,"active":db.get::<String>("","active")?,"tools":tools,
                     "home":data.home,"os":std::env::consts::OS,"version":env!("CARGO_PKG_VERSION")})
             }
-            "sample" => json!(db.open(vec![files::sample(&data.home)?], Some("Órbita".into()))?),
+            "sample" => {
+                let _registry = self.locked("workspace-registry")?;
+                json!(db.open(vec![files::sample(&data.home)?], Some("Órbita".into()))?)
+            }
             "createWorkspace" => {
                 let parent = Path::new(string(v, "parent")).canonicalize()?;
                 let name = string(v, "name");
@@ -180,9 +193,13 @@ impl Core {
                 );
                 let dir = files::resolve(&parent, name)?;
                 fs::create_dir(&dir)?;
+                let _registry = self.locked("workspace-registry")?;
                 json!(db.open(vec![dir], None)?)
             }
-            "open" => json!(db.open(parse(&v["roots"])?, v["name"].as_str().map(String::from))?),
+            "open" => {
+                let _registry = self.locked("workspace-registry")?;
+                json!(db.open(parse(&v["roots"])?, v["name"].as_str().map(String::from))?)
+            }
             "closeWorkspace" => {
                 db.put("", "active", &"")?;
                 lock(&data.watchers).clear();
@@ -190,6 +207,7 @@ impl Core {
                 Value::Null
             }
             "workspace" => {
+                let _registry = self.locked("workspace-registry")?;
                 let mut w = db.workspace(ws)?;
                 for index in 0..w.roots.len() {
                     w.root(index)?;
@@ -200,18 +218,46 @@ impl Core {
                 json!({"workspace":w,"layout":db.get::<Value>(ws,"layout")?,"config":db.config(ws)?,
                     "lab":db.get::<Value>(ws,"lab")?,"flows":db.get::<Value>(ws,"flows")?})
             }
+            "trustStatus" => json!(db.workspace(ws)?),
             "trust" => {
+                let gate = self.trust_lock(ws)?;
+                let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+                loop {
+                    match gate.try_lock() {
+                        Ok(()) => break,
+                        Err(std::fs::TryLockError::WouldBlock)
+                            if std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(error) => {
+                            return Err(error)
+                                .context("Aguarde as operações em despacho e tente novamente");
+                        }
+                    }
+                }
+                let _registry = self.locked("workspace-registry")?;
                 let mut w = db.workspace(ws)?;
-                w.trusted = flag(v, "trusted");
-                if !w.trusted {
+                let trusted = flag(v, "trusted");
+                if let Some(expected) = v["trustEpoch"].as_u64() {
+                    ensure!(
+                        w.trust_epoch == expected,
+                        "A confiança do workspace mudou. Confirme novamente."
+                    );
+                }
+                if w.trusted && !trusted {
                     ensure!(
                         db.all_active(ws)?.is_empty() && db.flows(ws, true)?.is_empty(),
                         "Encerre tarefas e fluxos antes de revogar a confiança"
                     );
-                    self.close_terminals();
-                    lock(&self.0.protocols).clear();
+                    w.trust_epoch += 1;
                 }
+                w.trusted = trusted;
                 db.save_ws(&w)?;
+                if !trusted {
+                    self.close_workspace_terminals(ws);
+                    self.close_workspace_servers(ws);
+                }
                 json!(w)
             }
             "watch" => {
@@ -330,13 +376,23 @@ impl Core {
                 json!(list)
             }
             "git" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 let _guard = lock(&data.filesystem);
-                let root = trusted()?.root(idx)?;
+                let workspace = trusted()?;
+                let root = workspace.root(idx)?;
                 let message = string(v, "message");
                 match string(v, "op") {
                     "status" | "" => git::status(&root)?,
-                    "preview" => git::preview(&root, message)?,
-                    op => git::operation(&root, op, path, message, string(v, "token"))?,
+                    "preview" => git::preview(&root, message, workspace.trust_epoch)?,
+                    op => git::operation(
+                        &root,
+                        op,
+                        path,
+                        message,
+                        string(v, "token"),
+                        workspace.trust_epoch,
+                    )?,
                 }
             }
             "sessions" => db.sessions(
@@ -359,6 +415,7 @@ impl Core {
                 number(v, "offset")
             )?),
             "run" => json!(db.run(id)?),
+            "runLineage" => self.lineage(ws, id)?,
             "checks" => {
                 let run = db.run(id)?;
                 db.workspace(&run.workspace)?.require_trust()?;
@@ -407,6 +464,8 @@ impl Core {
             )?),
             "changes" | "diff" => {
                 let run = db.run(id)?;
+                let gate = self.trust_lock(&run.workspace)?;
+                gate.lock_shared()?;
                 db.workspace(&run.workspace)?.require_trust()?;
                 ensure!(!run.active(), "Aguarde o fim da execução");
                 let (_, dir, work) = self.roots(&run)?;
@@ -421,12 +480,20 @@ impl Core {
                 }
             }
             "review" | "apply" => {
-                let _guard = lock(&data.filesystem);
                 let s: snapshot::Selection = parse(v)?;
                 let run = db.run(&s.id)?;
+                let gate = self.trust_lock(&run.workspace)?;
+                gate.lock_shared()?;
+                let _guard = lock(&data.filesystem);
+                let workspace = db.workspace(&run.workspace)?;
+                workspace.require_trust()?;
                 ensure!(
                     !run.active() && run.mode == Mode::Isolated,
                     "Selecione uma cópia isolada finalizada"
+                );
+                ensure!(
+                    run.runtime != "integrate" || run.status == "completed",
+                    "Resolva os conflitos e conclua a integração antes de aplicar"
                 );
                 ensure!(
                     db.config(&run.workspace)?.policy.write,
@@ -438,7 +505,7 @@ impl Core {
                 } else {
                     None
                 };
-                let value = snapshot::review(&dir, &work, &r, &s, token)?;
+                let value = snapshot::review(&dir, &work, &r, &s, token, workspace.trust_epoch)?;
                 if token.is_some() {
                     data.index.invalidate(&run.workspace);
                     self.event(&s.id,"applied",json!({"path":s.path,"version":s.version,"hunks":s.hunks,"token":token,"bufferOnly":s.buffer.is_some()}))?;
@@ -457,6 +524,8 @@ impl Core {
                 json!(db.comments(id, path)?)
             }
             "purge" | "purgePreview" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 let w = trusted()?;
                 let _lock = self.locked("purge")?;
                 let _workspace = self.retention_lock(ws)?;
@@ -496,6 +565,7 @@ impl Core {
                             );
                         }
                         for run in &eligible {
+                            lock(&data.web_previews).remove(&run.id);
                             snapshot::remove(
                                 &w.root(run.root)?,
                                 &self.dir(&run.id)?,

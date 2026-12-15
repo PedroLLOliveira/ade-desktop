@@ -60,10 +60,10 @@ A CLI envia cada notificação de atividade com o ID da execução, o tipo e o n
 | Configurar | `validateConfig` e `saveConfig` recebem `workspace,config`. A versão do esquema é 1 |
 | Preparar e iniciar | `compose` e `start` recebem a mesma tarefa. Confira `blocked`, `capabilities`, `documents` e `tools` antes de executar |
 | Conversas | `sessions {workspace,scope,query,offset,limit}` e `sessionEdit {workspace,id,patch}` |
-| Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
+| Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}`, `runLineage {workspace,id}` e `events {id,after,before,limit}` |
 | Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
 | Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
-| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,approval,allow}`, `flowReconcile {workspace,id}`, `flowResume {workspace,id,decisions}`, `flowCancel {workspace,id}`, `flowList` |
+| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowTransferPreview {workspace,id,step}`, `flowApprove {workspace,id,step,approval,allow,token?}`, `flowReconcile {workspace,id}`, `flowResume {workspace,id,decisions}`, `flowCancel {workspace,id}`, `flowList` |
 | Diagnóstico | `resources`, `reconcile {id}`, `replay {id}`, `pending`, `shutdown` |
 
 Exemplo de entrada de `compose` ou `start` após importar a configuração do Órbita e autorizar o projeto.
@@ -118,13 +118,26 @@ Uma conversa agrupa tentativas com o mesmo `session` no workspace. Uma continua�
 
 ### Fluxos
 
-Use **Fluxos → JSON** para editar uma especificação v1 ou v2. Use **Ver capacidades** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Cada etapa usa `task.handoff` para definir o conteúdo recebido das tentativas das quais depende.
+Use **Fluxos → JSON** para editar uma especificação v1, v2 ou v3. Use **Ver plano** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Em fluxos v3, selecione itens por etapa de origem e revise a transferência antes do envio. Fluxos v1 e v2 continuam usando `task.handoff`.
 
 Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
 
 ![Reexecução de uma etapa e reaproveitamento de outra](images/graph-reuse.png)
 
+
+### Preview web em revisão
+
+Após uma tentativa em **cópia isolada** no ambiente **Local**, abra **Revisão → Preview web**. Selecione uma pasta da cópia que contenha `index.html`, como `dist`. A ADE serve arquivos estáticos pelo endereço `127.0.0.1` em uma porta livre. Use o botão para abrir o navegador padrão e recarregue a página ali. Se a porta escolhida estiver ocupada, troque-a ou deixe o campo em branco. Para trocar de pasta ou porta, feche o preview e inicie outro.
+
+Depois da navegação, escolha o resultado e registre sua observação. A ADE verifica o HTTP da página inicial e guarda URL, pasta, raiz, tentativa, commit-base, horário e resultado no mesmo histórico das verificações junto ao diff. Se o HTTP falhar, a verificação fica marcada como falha. Fechar o preview ou a ADE libera o endereço local. A limpeza por retenção remove a evidência junto com a tentativa.
+
+Os comandos equivalentes em uma sessão `ade serve` são `webPreviewStart {workspace,id,folder,port?}`, `webPreviewOpen {workspace,id,previewId}`, `webPreviewVerify {workspace,id,previewId,outcome,observation}` e `webPreviewStop {workspace,id,previewId}`. A saída de `webPreviewOpen` informa a URL. A janela também a abre no navegador padrão.
+
+Este recorte serve arquivos estáticos locais. Para projetos que dependem de um servidor dinâmico, use o terminal ou gere um build estático. Ambientes remotos ainda precisam de um destino ou túnel confirmado pela ADE. A coleta de captura, seleção de elemento e console permanece na #52.
+
 ## Dados e limites
+
+Consulte [backup e restauração](backup.md) para copiar os dados locais ou recuperar um histórico em outro diretório.
 
 A CLI informa o caminho de dados em `bootstrap.home`. No Linux o padrão usual é `~/.local/share/ade-desktop`. `ADE_HOME` escolhe outro diretório. Mantenha-o fora do projeto que será analisado. O banco `ade.sqlite3` guarda metadados e estado. A pasta `runs/<id>/` guarda os artefatos disponíveis, incluindo `input.json`, `base.json`, `result.md` e `checks.json`. O layout conserva caminhos de abas locais. Salve os buffers para preservar o texto ao encerrar.
 

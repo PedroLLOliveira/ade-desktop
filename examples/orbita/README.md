@@ -22,6 +22,13 @@ Execute `node --test` na raiz. O projeto não requer instalação de dependênci
 6. Em **Revisão**, examine `tests/limites.test.mjs`, confira o resultado dos
    quatro testes e selecione o trecho que deseja aplicar. O exercício preserva arquivos existentes.
 
+
+## Canteiro de Obras
+
+Depois de importar `.ade/config.json`, abra **Fluxos → Clonar Canteiro de Obras**.
+O Engenheiro planeja os testes, o Pedreiro cria uma entrega isolada e o Servente revê o patch e as verificações escolhidos. Confira cada transferência e autorize `node --test` quando o Pedreiro pedir. Use **Revisar entrega** para decidir se aplica o diff.
+O mesmo fluxo está em `.ade/flows/canteiro.json` para importar na janela ou executar pela CLI.
+
 ## Experimente com um modelo
 
 Anexe o contrato e peça uma revisão das unidades de medida. Depois, em uma

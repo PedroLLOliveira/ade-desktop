@@ -183,14 +183,17 @@ function General() {
     ['commands', 'Disponibilizar comandos e MCP ao runtime ADE'],
     ['requireSandbox', 'Exigir isolamento em container para os agentes'],
     ['offline', 'Exigir container sem rede para os agentes'],
+    ['denyFlowTransfers', 'Bloquear transferências de contexto em fluxos revisáveis'],
   ] as const
   const revoke = async () => {
     if (get().runs.some((r) => ['running', 'queued', 'waiting', 'delegating'].includes(r.status)))
       throw Error('Cancele as execuções ativas antes de revogar o acesso.')
-    await call('stopServers')
-    for (const t of get().terminals) await call('ptyClose', { id: t.id })
-    const workspace = await call<Workspace>('trust', { workspace: ws.id, trusted: false })
-    set({ workspace, git: undefined, terminals: [], diagnostics: [] })
+    const workspace = await call<Workspace>('trust', {
+      workspace: ws.id,
+      trusted: false,
+      trustEpoch: ws.trustEpoch,
+    })
+    if (get().workspace?.id === ws.id) set({ workspace, git: undefined, terminals: [], diagnostics: [] })
   }
   const [purgePreview, reviewPurge] = useState<(PurgePreview & { workspaceId: string }) | null>(null)
   const [purging, setPurging] = useState(false)
@@ -294,7 +297,7 @@ function General() {
             <label key={key} className="check">
               <input
                 type="checkbox"
-                checked={policy[key]}
+                checked={!!policy[key]}
                 onChange={(e) => update(key, e.target.checked)}
               />
               {text}
