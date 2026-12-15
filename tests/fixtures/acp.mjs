@@ -5,6 +5,7 @@ const update = (sessionId, update) => send({ method: 'session/update', params: {
 let promptId
 let resumed = false
 const sessionId = 'session-one'
+const noModel = process.argv.includes('--no-model')
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params, result } = JSON.parse(line)
   const reply = (result) => send({ id, result })
@@ -14,7 +15,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } })
       break
     case 'session/new':
-      reply({ sessionId, configOptions: [{ id: 'model', category: 'model' }] })
+      reply({ sessionId, configOptions: noModel ? [] : [{ id: 'model', category: 'model' }] })
       break
     case 'session/set_config_option':
       assert.equal(params.value, 'example')
@@ -26,6 +27,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({})
       break
     case 'session/prompt':
+      assert.equal(noModel, false, 'O prompt não deve sair quando não for possível selecionar o modelo')
       promptId = id
       if (resumed) {
         update(sessionId, {

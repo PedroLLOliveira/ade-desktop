@@ -445,6 +445,146 @@ async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
 }
 
 #[tokio::test]
+async fn flow_contract_validates_versions_and_executor_capabilities() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let step = |id: &str, task: Request| json!({"id":id,"name":id,"task":task,"after":[],"condition":"success","approval":false,"attempts":1});
+    let builtin = Request {
+        model: "example".into(),
+        provider: "local".into(),
+        ..s.request("builtin")
+    };
+    let mut spec = json!({"id":"contract","version":1,"name":"Contrato","timeout":25,"steps":[
+        step("cli", s.request("a")), step("ade", builtin), step("acp", s.request("acp"))
+    ]});
+    let validate = |spec: &Value| s.core.dispatch("validateFlow", json!({"spec":spec}));
+    assert_eq!(validate(&spec).await?, json!(["cli", "ade", "acp"]));
+    spec["version"] = json!(9);
+    assert!(format!("{:#}", validate(&spec).await.unwrap_err()).contains("v1 ou v2"));
+    spec["version"] = json!(2);
+    spec["steps"][0]["task"]["unknownField"] = json!(true);
+    assert!(format!("{:#}", validate(&spec).await.unwrap_err()).contains("unknownField"));
+    spec["steps"][0]["task"]
+        .as_object_mut()
+        .unwrap()
+        .remove("unknownField");
+    spec["steps"][0]["requiredTools"] = json!(["read"]);
+    let payload = json!({"workspace":s.workspace,"spec":spec});
+    let preview = s.core.dispatch("flowPreview", payload.clone()).await?;
+    assert_eq!(preview["cli"]["capabilities"]["events"], false);
+    assert_eq!(preview["cli"]["capabilities"]["interaction"], false);
+    assert_eq!(
+        preview["cli"]["blocked"],
+        json!(["Ferramenta obrigatória indisponível: read"])
+    );
+    assert_eq!(preview["ade"]["provider"], "local");
+    assert_eq!(preview["ade"]["capabilities"]["interaction"], true);
+    assert_eq!(preview["acp"]["capabilities"]["resume"], Value::Null);
+    assert_eq!(preview["acp"]["capabilities"]["model"], Value::Null);
+    let error = s.core.dispatch("flowStart", payload).await.unwrap_err();
+    assert!(error.to_string().contains("Etapa cli"));
+    assert_eq!(
+        s.core
+            .dispatch("flowList", json!({"workspace":s.workspace}))
+            .await?,
+        json!([])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn flow_contract_freezes_the_executor_and_rechecks_acp_before_prompt() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut spec = json!({"id":"contract","version":2,"name":"Contrato","timeout":25,"steps":[
+        {"id":"work","name":"Trabalho","task":s.request("a"),"after":[],"condition":"success","approval":true,"attempts":1}
+    ]});
+    let workspace = &s.workspace;
+    let payload = |spec: &Value| json!({"workspace":workspace,"spec":spec});
+    let start = s.core.dispatch("flowStart", payload(&spec)).await?;
+    let id = start["id"].as_str().unwrap();
+    let waiting = flow_state(&s, id, "waiting").await?;
+    assert_eq!(waiting["nodes"]["work"]["executor"]["runtime"], "a");
+
+    let mut config = s
+        .core
+        .dispatch("workspace", json!({"workspace":workspace}))
+        .await?["config"]
+        .clone();
+    config["adapters"][0]["command"][2] = json!("echo Configuração alterada");
+    config["adapters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|a| a["id"] == "acp")
+        .unwrap()["command"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("--no-model"));
+    s.core
+        .dispatch("saveConfig", json!({"workspace":workspace,"config":config}))
+        .await?;
+    s.core
+        .dispatch(
+            "flowApprove",
+            json!({"workspace":workspace,"id":id,"step":"work","allow":true}),
+        )
+        .await?;
+    let stopped = flow_state(&s, id, "failed").await?;
+    assert!(
+        stopped["error"]
+            .as_str()
+            .unwrap()
+            .contains("configuração da etapa work mudou")
+    );
+    assert_eq!(stopped["nodes"]["work"]["runs"], json!([]));
+
+    spec["steps"][0]["approval"] = json!(false);
+    spec["steps"][0]["task"]["runtime"] = json!("acp");
+    spec["steps"][0]["task"]["model"] = json!("example");
+    let start = s.core.dispatch("flowStart", payload(&spec)).await?;
+    let failed = flow_state(&s, start["id"].as_str().unwrap(), "failed").await?;
+    let node = &failed["nodes"]["work"];
+    assert_eq!(node["executor"]["runtime"], "acp");
+    assert_eq!(node["executor"]["capabilities"]["model"], Value::Null);
+    let details = s
+        .core
+        .dispatch("details", json!({"id":node["run"]}))
+        .await?;
+    assert_eq!(details["input"]["capabilities"]["model"], false);
+    assert_eq!(details["run"]["status"], "blocked");
+    assert!(
+        details["run"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("indisponível: model")
+    );
+    assert!(
+        !details["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "delta")
+    );
+
+    spec["steps"][0]["task"]["runtime"] = json!("b");
+    spec["steps"][0]["task"]["model"] = json!("");
+    let start = s.core.dispatch("flowStart", payload(&spec)).await?;
+    let id = start["id"].as_str().unwrap();
+    let done = flow_state(&s, id, "completed").await?;
+    let reopened = Core::silent(&s.home)?;
+    let stored = reopened
+        .dispatch("flowState", json!({"workspace":workspace,"id":id}))
+        .await?;
+    assert_eq!(stored["nodes"]["work"]["executor"]["runtime"], "b");
+    assert_eq!(
+        reopened
+            .run(done["nodes"]["work"]["run"].as_str().unwrap())?
+            .runtime,
+        "b"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn replay_restores_exact_dirty_base_without_touching_checkout() -> Result<()> {
     let s = Setup::new(true).await?;
     std::os::unix::fs::symlink("/tmp", s.root.join("outside"))?;

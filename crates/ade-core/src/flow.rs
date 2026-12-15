@@ -19,6 +19,8 @@ struct Step {
     condition: String,
     approval: bool,
     attempts: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_tools: Vec<String>,
     task: Request,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -32,8 +34,16 @@ struct Spec {
     steps: Vec<Step>,
 }
 
+fn parse_spec(value: &Value) -> Result<Spec> {
+    parse(value).context("Especificação inválida. Confira os campos e a versão do fluxo")
+}
+
 fn order(spec: &Spec) -> Result<Vec<String>> {
-    ensure!(spec.version == 1, "Versão do fluxo incompatível");
+    ensure!(
+        matches!(spec.version, 1 | 2),
+        "Versão de fluxo {} incompatível. Use uma especificação v1 ou v2",
+        spec.version
+    );
     valid_id(&spec.id)?;
     ensure!(
         !spec.name.trim().is_empty() && !spec.steps.is_empty() && spec.steps.len() <= 64,
@@ -51,6 +61,11 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
     for s in &spec.steps {
         valid_id(&s.id)?;
         ensure!(ids.insert(&s.id), "Etapa duplicada: {}", s.id);
+        ensure!(
+            spec.version == 2 || s.required_tools.is_empty(),
+            "requiredTools exige version: 2 na etapa {}",
+            s.id
+        );
         ensure!(
             matches!(s.condition.as_str(), "success" | "failure" | "always"),
             "Condição inválida"
@@ -98,6 +113,30 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
     Ok(finished)
 }
 
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Executor {
+    fingerprint: String,
+    agent: String,
+    runtime: String,
+    model: String,
+    profile: String,
+    root: usize,
+    environment: String,
+    environment_kind: String,
+    target: String,
+    provider: Option<String>,
+    endpoint: Option<String>,
+    credential: Option<String>,
+    mode: Mode,
+    policy: Policy,
+    timeout: u64,
+    tools: Vec<String>,
+    required: Vec<String>,
+    capabilities: BTreeMap<String, Option<bool>>,
+    blocked: Vec<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 struct Node {
@@ -111,6 +150,8 @@ struct Node {
     cost: f64,
     #[serde(default)]
     reserved: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    executor: Option<Executor>,
 }
 impl Node {
     fn done(&self) -> bool {
@@ -140,6 +181,74 @@ impl Batch {
     }
 }
 impl Core {
+    fn flow_input(&self, step: &Step, req: Request, timeout: u64) -> Result<Input> {
+        let mut input = self.compose(req)?;
+        input.agent.timeout = input.agent.timeout.min(timeout);
+        for tool in &step.required_tools {
+            if !input.has(tool) {
+                input
+                    .blocked
+                    .push(format!("Ferramenta obrigatória indisponível: {tool}"));
+            }
+        }
+        Ok(input)
+    }
+
+    fn flow_executor(&self, input: &Input) -> Result<Executor> {
+        let root = self
+            .0
+            .db
+            .workspace(&input.request.workspace)?
+            .root(input.request.root)?;
+        let fingerprint = sha(&serde_json::to_vec(&(
+            root,
+            &input.agent,
+            &input.profile,
+            &input.provider,
+            &input.environment,
+            &input.policy,
+            &input.adapter,
+            &input.tools,
+            &input.mcp,
+        ))?);
+        Ok(Executor {
+            fingerprint,
+            agent: input.agent.id.clone(),
+            runtime: input.agent.runtime.clone(),
+            model: input.agent.model.clone(),
+            profile: input.request.profile.clone(),
+            root: input.request.root,
+            environment: input.environment.id.clone(),
+            environment_kind: input.environment.kind.clone(),
+            target: input.environment.target.clone(),
+            provider: input.provider.as_ref().map(|p| p.id.clone()),
+            endpoint: input.provider.as_ref().map(|p| p.url.clone()),
+            credential: input.provider.as_ref().map(|p| p.credential.clone()),
+            mode: input.request.mode.clone(),
+            policy: input.policy.clone(),
+            timeout: input.agent.timeout,
+            tools: input.tools.clone(),
+            required: input.requirements(),
+            capabilities: input.capabilities.clone(),
+            blocked: input.blocked.clone(),
+        })
+    }
+
+    fn flow_executors(&self, ws: &str, spec: &Spec) -> Result<BTreeMap<String, Executor>> {
+        spec.steps
+            .iter()
+            .map(|step| {
+                let mut req = step.task.clone();
+                req.workspace = ws.into();
+                let executor = self
+                    .flow_input(step, req, spec.timeout)
+                    .and_then(|input| self.flow_executor(&input))
+                    .with_context(|| format!("Etapa {}", step.id))?;
+                Ok((step.id.clone(), executor))
+            })
+            .collect()
+    }
+
     pub(super) fn recover_flows(&self) -> Result<()> {
         for (ws, id) in self.0.db.flows("", true)? {
             let owner = self.state_lock(&format!("flow-{id}"))?;
@@ -182,7 +291,12 @@ impl Core {
         let ws = string(v, "workspace");
         let id = string(v, "id");
         match action {
-            "validateFlow" => Ok(json!(order(&parse(&v["spec"])?)?)),
+            "validateFlow" => Ok(json!(order(&parse_spec(&v["spec"])?)?)),
+            "flowPreview" => {
+                let spec = parse_spec(&v["spec"])?;
+                order(&spec)?;
+                Ok(json!(self.flow_executors(ws, &spec)?))
+            }
             "flowList" => {
                 self.0.db.workspace(ws)?;
                 let ids = self.0.db.flows(ws, false)?;
@@ -216,7 +330,7 @@ impl Core {
             "flowStart" => {
                 let _guard = lock(&self.0.flow_guard);
                 self.0.db.workspace(ws)?.require_trust()?;
-                let spec: Spec = parse(&v["spec"])?;
+                let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;
                 let redo = string(v, "step").to_owned();
                 let previous = if id.is_empty() {
@@ -229,6 +343,19 @@ impl Core {
                         "Etapa a repetir inválida"
                     );
                     Some(last)
+                };
+                let mut executors = if spec.version == 2 {
+                    let executors = self.flow_executors(ws, &spec)?;
+                    for (id, executor) in &executors {
+                        ensure!(
+                            executor.blocked.is_empty(),
+                            "Etapa {id}: {}",
+                            executor.blocked.join("; ")
+                        );
+                    }
+                    executors
+                } else {
+                    BTreeMap::new()
                 };
                 let batch = Batch {
                     id: uid(),
@@ -244,6 +371,7 @@ impl Core {
                                 s.id.clone(),
                                 Node {
                                     state: "pending".into(),
+                                    executor: executors.remove(&s.id),
                                     ..Node::default()
                                 },
                             )
@@ -381,7 +509,11 @@ impl Core {
                 .collect::<Vec<_>>();
             let mut req = step.task.clone();
             req.workspace = b.workspace.clone();
-            let task_key = sha(&serde_json::to_vec(&(step, &upstream))?);
+            let task_key = sha(&if let Some(executor) = &b.nodes[&step.id].executor {
+                serde_json::to_vec(&(step, &upstream, &executor.fingerprint))?
+            } else {
+                serde_json::to_vec(&(step, &upstream))?
+            });
             req.inputs.extend(deps.iter().filter_map(|d| d.run.clone()));
             let node = b.nodes.get_mut(&step.id).unwrap();
             changed = true;
@@ -393,7 +525,25 @@ impl Core {
                 self.before_retry(&self.run(failed)?)?;
                 req.inputs.push(failed.clone());
             }
-            let mut input = self.compose(req)?;
+            let mut input = if let Some(frozen) = &node.executor {
+                let input = self
+                    .flow_input(step, req, b.spec.timeout)
+                    .with_context(|| format!("Etapa {}", step.id))?;
+                ensure!(
+                    self.flow_executor(&input)?.fingerprint == frozen.fingerprint,
+                    "A configuração da etapa {} mudou. Revise a prévia e inicie uma nova execução",
+                    step.id
+                );
+                ensure!(
+                    input.blocked.is_empty(),
+                    "Etapa {}: {}",
+                    step.id,
+                    input.blocked.join("; ")
+                );
+                input
+            } else {
+                self.compose(req)?
+            };
             let root = input.request.root;
             if let std::collections::btree_map::Entry::Vacant(e) = revisions.entry(root) {
                 let path = self.0.db.workspace(&b.workspace)?.root(root)?;
