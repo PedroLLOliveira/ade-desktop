@@ -35,6 +35,11 @@ impl Core {
     }
     pub(crate) fn enqueue(&self, input: Input, origin: Origin) -> Result<Run> {
         let req = &input.request;
+        let gate = self.trust_lock(&req.workspace)?;
+        gate.lock_shared()?;
+        if input.blocked.is_empty() {
+            self.require_epoch(&req.workspace, input.trust_epoch)?;
+        }
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)
@@ -292,10 +297,7 @@ impl Job {
     async fn execute(&self) -> Result<String> {
         self.acquire().await?;
         self.core
-            .0
-            .db
-            .workspace(&self.input.request.workspace)?
-            .require_trust()?;
+            .require_epoch(&self.input.request.workspace, self.input.trust_epoch)?;
         self.event(
             "context",
             json!({"hash":sha(self.input.composed.as_bytes()),"tools":self.input.tools}),
@@ -582,13 +584,22 @@ impl Core {
         self.event(id, "check", event)?;
         Ok(result)
     }
-
+    pub(super) fn current_run_environment(&self, run: &Run) -> Result<Environment> {
+        let recorded = self.input(&run.id)?.environment;
+        let current = self.0.db.config(&run.workspace)?.env(&run.environment)?;
+        ensure!(
+            json!(recorded) == json!(current),
+            "O ambiente da tentativa mudou. Revise o destino antes de executar outra tarefa."
+        );
+        Ok(current)
+    }
     pub async fn verify(&self, id: &str, command: &str) -> Result<Value> {
         let run = self.run(id)?;
+        let _lease = self.trust_lease(&run.workspace).await?;
         ensure!(!run.active(), "Aguarde a execução");
         self.0.db.workspace(&run.workspace)?.require_trust()?;
         let (_, _, work) = self.roots(&run)?;
-        let env = self.input(id)?.environment;
+        let env = self.current_run_environment(&run)?;
         self.verify_at(id, &env, &work, command).await
     }
 }

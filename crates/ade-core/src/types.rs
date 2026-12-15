@@ -12,6 +12,8 @@ pub struct Workspace {
     pub updated: i64,
     #[serde(default)]
     pub trusted: bool,
+    #[serde(default)]
+    pub trust_epoch: u64,
 }
 
 impl Workspace {
@@ -431,6 +433,8 @@ pub struct Request {
     pub inputs: Vec<String>,
     pub direct_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_trust_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
     #[serde(skip_serializing_if = "Handoff::is_full")]
     pub handoff: Handoff,
@@ -455,6 +459,7 @@ impl Default for Request {
             resume: false,
             inputs: vec![],
             direct_approved: false,
+            direct_trust_epoch: None,
             excerpt: None,
             handoff: Handoff::Full,
         }
@@ -473,6 +478,8 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
+    #[serde(default)]
+    pub trust_epoch: u64,
     pub request: Request,
     pub agent: Agent,
     pub environment: Environment,

@@ -13,6 +13,7 @@ impl Core {
             (2..=32).contains(&ids.len()),
             "Escolha de 2 a 32 tentativas"
         );
+        let _lease = self.trust_lease(workspace).await?;
         let ws = self.0.db.workspace(workspace)?;
         ws.require_trust()?;
         let cfg = self.0.db.config(workspace)?;
@@ -51,6 +52,7 @@ impl Core {
                 let mut input=core.input(&sources[0].id)?;
                 let request=Request{workspace:ws.id.clone(),root:idx,mode:Mode::Isolated,inputs:sources.iter().map(|r|r.id.clone()).collect(),
                     prompt:format!("Integração de {} tentativa(s) em {}",sources.len(),root.display()),runtime:"integrate".into(),..Request::default()};
+                input.trust_epoch=ws.trust_epoch;
                 input.request=request.clone();
                 input.agent=Agent{id:"integration".into(),name:"Integração".into(),runtime:"integrate".into(),..Agent::default()};
                 input.environment=Environment::local();input.provider=None;input.profile=None;input.adapter=None;

@@ -607,6 +607,7 @@ impl Core {
     }
     fn flow_reconciliation(&self, b: &Batch) -> Result<BTreeMap<String, Value>> {
         let mut reviews = BTreeMap::new();
+        let trust_epoch = self.0.db.workspace(&b.workspace)?.trust_epoch;
         for (step, node) in &b.nodes {
             if node.state != "uncertain" {
                 continue;
@@ -620,6 +621,7 @@ impl Core {
             });
             let token = sha(&serde_json::to_vec(&(
                 &b.id,
+                trust_epoch,
                 step,
                 &run.id,
                 run.revision,
@@ -718,12 +720,16 @@ impl Core {
             }
             "flowState" => Ok(json!(self.refresh_batch(ws, id)?)),
             "flowReconcile" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 Ok(json!(
                     self.flow_reconciliation(&self.refresh_batch(ws, id)?)?
                 ))
             }
             "flowResume" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 self.refresh_batch(ws, id)?;
                 let owner = self.state_lock(&format!("flow-{id}"))?;
@@ -766,8 +772,13 @@ impl Core {
                 let _guard = lock(&self.0.flow_guard);
                 let _process = self.locked("flows")?;
                 let mut b = self.batch(ws, id)?;
+                self.0.db.workspace(ws)?.require_trust()?;
                 ensure!(
-                    b.active() && !b.cancel_requested,
+                    b.active()
+                        && !b.cancel_requested
+                        && !lock(&self.0.jobs)
+                            .get(id)
+                            .is_some_and(CancellationToken::is_cancelled),
                     "O fluxo já terminou ou está sendo cancelado"
                 );
                 let step = string(v, "step");
@@ -816,6 +827,8 @@ impl Core {
             }
             "flowStart" => {
                 let _guard = lock(&self.0.flow_guard);
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;
@@ -1209,6 +1222,7 @@ impl Core {
             } else if step.approval {
                 let approval_hash = sha(&serde_json::to_vec(&(
                     &node.input_hash,
+                    input.trust_epoch,
                     &input.composed,
                     &input.request.inputs,
                 ))?);

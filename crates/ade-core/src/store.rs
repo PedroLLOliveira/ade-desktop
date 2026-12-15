@@ -128,6 +128,7 @@ impl Store {
                 roots,
                 updated: now(),
                 trusted: false,
+                trust_epoch: 0,
             });
         if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
             ws.name = n;
