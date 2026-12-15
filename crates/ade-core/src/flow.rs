@@ -464,10 +464,13 @@ impl Core {
         node.error = run.error.clone();
         node.fingerprint = run.fingerprint.clone();
         let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
-        if !budgeted || !possible_effect || run.cost.is_some() {
+        let unresolved_usage =
+            budgeted && possible_effect && (run.usage_unconfirmed || run.cost.is_none());
+        if !unresolved_usage {
             node.reserved = 0.;
         }
         if let Some(amount) = run.cost {
+            node.reserved = (node.reserved - amount).max(0.);
             node.cost += amount;
             *cost += amount;
         }
@@ -477,9 +480,10 @@ impl Core {
                 run.error.as_deref().unwrap_or_default()
             ));
             "uncertain"
-        } else if budgeted && run.cost.is_none() && possible_effect {
-            node.error =
-                Some("Uso desconhecido. Repetição suspensa no fluxo com orçamento.".into());
+        } else if unresolved_usage {
+            node.error = Some(
+                "Uso incompleto ou desconhecido. Repetição suspensa no fluxo com orçamento.".into(),
+            );
             "uncertain"
         } else if run.status == "completed" {
             if self.valid_flow_artifacts(run) {
@@ -552,7 +556,7 @@ impl Core {
                     "evidence": evidence,
                     "token": token,
                     "canRetry": !run.active() && evidence["pidExists"] != true && !children_running
-                        && (b.spec.max_cost.is_none() || run.cost.is_some())
+                        && (b.spec.max_cost.is_none() || (run.cost.is_some() && !run.usage_unconfirmed))
                 }),
             );
         }

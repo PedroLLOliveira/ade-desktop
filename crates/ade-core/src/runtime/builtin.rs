@@ -202,6 +202,9 @@ impl Job {
             if let Some(token) = &key {
                 request = request.bearer_auth(token);
             }
+            if self.input.agent.max_cost.is_some() {
+                self.update(|run| run.usage_unconfirmed = true)?;
+            }
             let response = loop {
                 let response = request
                     .try_clone()

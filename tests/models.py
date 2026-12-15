@@ -50,6 +50,9 @@ def answer(body):
     query = messages[0]["content"]
     history = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
     names = [t["function"]["name"] for t in body.get("tools", [])]
+    if model == "flow-partial" and not history:
+        assert "list_files" in names
+        return [tool("list_files", path="")]
     if model == "judge":
         assert not names
         return '~~~json\n{"passed":true,"reason":"Coerente"}\n~~~'
@@ -119,6 +122,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if body["model"] == "flow-slow" or (
+            body["model"] == "flow-partial"
+            and any(m["role"] == "tool" for m in body["messages"])
+        ):
+            time.sleep(2.5)
         result = answer(body)
         usage = {"prompt_tokens": 120, "completion_tokens": 20}
         if body["model"] == "luna":
@@ -340,6 +348,7 @@ def exercise(c, server):
 def flow_limits(c, server):
     cfg = c.call("workspace", workspace=c.ws)["config"]
     cfg["providers"] = [provider(server)]
+    cfg["policy"]["concurrency"] = 2
     cfg["agents"] = [
         {
             "id": "flow-test",
@@ -381,14 +390,18 @@ def flow_limits(c, server):
             },
         ],
     }
-    batch = c.call("flowStart", workspace=c.ws, spec=spec)
-    done = c.wait(
-        lambda msg: (
-            msg.get("event") == "flow"
-            and msg["data"]["id"] == batch["id"]
-            and msg["data"]["finished"] is not None
-        )
-    )["data"]
+
+    def run_flow():
+        batch = c.call("flowStart", workspace=c.ws, spec=spec)
+        return c.wait(
+            lambda msg: (
+                msg.get("event") == "flow"
+                and msg["data"]["id"] == batch["id"]
+                and msg["data"]["finished"] is not None
+            )
+        )["data"]
+
+    done = run_flow()
     assert done["status"] == "completed", done
     (first,) = done["nodes"]["one"]["runs"]
     (second,) = done["nodes"]["two"]["runs"]
@@ -397,21 +410,49 @@ def flow_limits(c, server):
     assert retry["httpStatus"] == 429 and retry["delaySeconds"] >= 1, retry
     assert c.call("run", id=first)["finished"] <= c.call("run", id=second)["started"]
     assert server.requests.count("flow-rate-limit") == 3
+    spec.pop("maxConcurrentSteps")
+    spec["maxCost"] = 0.03
+    done = run_flow()
+    assert done["status"] == "completed", done
+    (first,) = done["nodes"]["one"]["runs"]
+    (second,) = done["nodes"]["two"]["runs"]
+    assert c.call("run", id=first)["finished"] <= c.call("run", id=second)["started"]
+    assert all(node["reserved"] == 0 for node in done["nodes"].values())
+
     cfg["agents"][0]["model"] = "unknown"
     c.call("saveConfig", workspace=c.ws, config=cfg)
-    batch = c.call("flowStart", workspace=c.ws, spec=spec)
-    paused = c.wait(
-        lambda msg: (
-            msg.get("event") == "flow"
-            and msg["data"]["id"] == batch["id"]
-            and msg["data"]["finished"] is not None
-        )
-    )["data"]
+    paused = run_flow()
     assert paused["status"] == "uncertain", paused
     assert paused["nodes"]["one"]["reserved"] == 0.02
     assert paused["nodes"]["two"]["runs"] == []
+    assert server.requests.count("unknown") == 1
+    with Client(c.data) as reopened:
+        restored = reopened.call("flowState", workspace=c.ws, id=paused["id"])
+        assert restored["nodes"]["one"]["reserved"] == 0.02
+        review = reopened.call("flowReconcile", workspace=c.ws, id=paused["id"])
+        assert not review["one"]["canRetry"]
+
+    cfg["agents"][0]["model"] = "flow-slow"
+    spec["steps"][0].update(timeout=1, attempts=1)
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    timed_out = run_flow()
+    assert timed_out["status"] == "uncertain", timed_out
+    (timed_out_run,) = timed_out["nodes"]["one"]["runs"]
+    assert "Tempo limite excedido" in c.call("run", id=timed_out_run)["error"]
+    assert timed_out["nodes"]["one"]["reserved"] == 0.02
+    assert timed_out["nodes"]["two"]["runs"] == []
+    cfg["agents"][0].update(model="flow-partial", tools=["read"])
+    spec["steps"][0]["timeout"] = 2
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    partial = run_flow()
+    assert partial["status"] == "uncertain", partial
+    (partial_run,) = partial["nodes"]["one"]["runs"]
+    spent = c.call("run", id=partial_run)
+    assert spent["usageUnconfirmed"] and spent["cost"] > 0
+    assert abs(partial["nodes"]["one"]["reserved"] + spent["cost"] - 0.02) < 1e-9
+    assert partial["nodes"]["two"]["runs"] == []
     print(
-        "OK limite de etapas simultâneas, repetição de HTTP 429 e reserva com uso desconhecido"
+        "OK concorrência, orçamento disputado, HTTP 429, retomada de reserva e prazo da etapa"
     )
 
 
