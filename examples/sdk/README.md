@@ -98,3 +98,5 @@ python3 tests/sdk.py
 ```
 
 A suíte inspeciona os manifestos, abre um terminal real, edita arquivos, rejeita uma gravação desatualizada, executa um comando de verificação e bloqueia uma escrita após mudança de destino. O teste aceita tanto um pacote gerado localmente quanto o pacote baixado da release.
+
+O SDK e os exemplos usam [Apache-2.0](LICENSE).
