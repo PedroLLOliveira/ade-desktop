@@ -1,8 +1,8 @@
 # Homologação nativa da ADE Desktop
 
-Baixe o NSIS x64 e o DMG ARM64 dos artefatos de **Build ADE Desktop** da revisão em teste. Use um perfil limpo e um projeto sintético cujo caminho contenha espaços e acentos. Registre versão da ADE, commit, SHA-256 do instalador, sistema, arquitetura e resultado de cada etapa. Para reproduzir a geração localmente, execute `npm ci` e `npm run package:native` na plataforma correspondente.
+Baixe o DEB x64, o NSIS x64 ou o DMG ARM64 na página da pré-release. Antes da publicação, use os instaladores dos artefatos de **Build ADE Desktop** da PR do candidato. Use um perfil limpo e um projeto sintético cujo caminho contenha espaços e acentos. Registre versão da ADE, commit, SHA-256 do instalador, sistema, arquitetura e resultado de cada etapa. Para reproduzir a geração localmente, execute `npm ci` e `npm run package:native` na plataforma correspondente.
 
-Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.2, atualiza para o pacote candidato, exercita a CLI instalada e inicializa a aplicação. Depois desinstala e confere a preservação do projeto de teste. O job macOS ARM64 monta o DMG, copia o bundle e verifica a inicialização e a CLI incluída. Consulte os relatórios `validation-*` da revisão. Registre os resultados interativos abaixo em uma sessão gráfica.
+Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.3, atualiza para o pacote candidato, exercita a CLI instalada e inicializa a aplicação. Depois desinstala e confere a preservação do projeto de teste. O job macOS ARM64 monta o DMG, copia o bundle e verifica a inicialização e a CLI incluída. Consulte os relatórios `validation-*` da revisão. Registre os resultados interativos abaixo em uma sessão gráfica.
 
 ## Fluxo comum na janela
 
@@ -15,7 +15,7 @@ Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.2, atualiza para o
 
 1. Registre a edição e build do Windows, a versão do WebView2 Runtime e a disponibilidade do Git. Em um perfil limpo, instale pelo NSIS e abra pelo menu Iniciar. Confira a CLI incluída em `bin\ade.exe` com `bootstrap`.
 2. Execute o fluxo comum e registre a escala de tela usada. Repita a abertura da janela e a navegação básica em 100% e em uma escala maior disponível.
-3. Para validar atualização, instale a v0.4.2 em um perfil descartável, gere histórico com o fluxo comum e instale o candidato por cima. Confira o histórico e o conteúdo original antes de desinstalar pelo Windows. Após desinstalar, confirme a remoção da instalação e do atalho e verifique que os arquivos do projeto continuam legíveis.
+3. Para validar atualização, instale a v0.4.3 em um perfil descartável, gere histórico com o fluxo comum e instale o candidato por cima. Confira o histórico e o conteúdo original antes de desinstalar pelo Windows. Após desinstalar, confirme a remoção da instalação e do atalho e verifique que os arquivos do projeto continuam legíveis.
 
 ## macOS · #2
 

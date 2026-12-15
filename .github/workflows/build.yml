@@ -96,23 +96,23 @@ jobs:
 
       - name: Compile desktop and CLI for checks
         id: compile
-        if: ${{ !inputs.upload_installers && (github.event_name != 'pull_request' || runner.os == 'Linux') }}
+        if: ${{ !inputs.upload_installers && (github.event_name != 'pull_request' || (runner.os == 'Linux' && !contains(steps.version.outputs.number, '-'))) }}
         run: |
           npm run build
           cargo build --locked --release --workspace --features ade-desktop/custom-protocol
 
       - name: Build installer
         id: installer
-        if: inputs.upload_installers || (github.event_name == 'pull_request' && runner.os != 'Linux')
+        if: inputs.upload_installers || (github.event_name == 'pull_request' && (runner.os != 'Linux' || contains(steps.version.outputs.number, '-')))
         run: npm run ${{ matrix.command }}
 
       - name: Download the reference Windows installer
         if: github.event_name == 'pull_request' && runner.os == 'Windows'
         shell: pwsh
         run: |
-          $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.2_x64-setup.exe
-          Invoke-WebRequest -Uri 'https://github.com/PedroLLOliveira/ade-desktop/releases/download/v0.4.2/ADE_0.4.2_x64-setup.exe' -OutFile $reference
-          if ((Get-FileHash $reference -Algorithm SHA256).Hash -ne '9b80ce976ef8a049228c5338ad56dfe25f2507692f477c9c2e1400967792d432') {
+          $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.3_x64-setup.exe
+          Invoke-WebRequest -Uri 'https://github.com/PedroLLOliveira/ade-desktop/releases/download/v0.4.3/ADE_0.4.3_x64-setup.exe' -OutFile $reference
+          if ((Get-FileHash $reference -Algorithm SHA256).Hash -ne 'd4386c28736aa2db801fdab9cfc4bf3d8c3425bf0c4f2e92d2420096b56c223e') {
             throw 'O SHA-256 do instalador de referência não confere.'
           }
           "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV

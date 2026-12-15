@@ -11,6 +11,7 @@ on:
         description: 'Tipo da publicação no GitHub'
         required: true
         type: choice
+        default: prerelease
         options:
           - prerelease
           - release
@@ -145,7 +146,9 @@ jobs:
           fi
           flags=()
           if [[ "$CHANNEL" == prerelease ]]; then
-            flags+=(--prerelease --latest=false)
+            validation="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/homologacao-nativa.md"
+            notes="Candidato de teste. Baixe o instalador da sua plataforma e confira seu SHA-256 em SHA256SUMS. Siga o [roteiro de homologação]($validation) para registrar os resultados."
+            flags+=(--prerelease --latest=false --notes "$notes")
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "ADE Desktop $VERSION" --generate-notes "${flags[@]}" release/*
