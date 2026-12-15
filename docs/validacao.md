@@ -2,11 +2,11 @@
 
 ## Publicar uma versão pelo GitHub
 
-Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Para gerar e validar instaladores sem criar uma release, execute **Actions → Build ADE Desktop → Run workflow** com a opção de instaladores ativada.
+Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Se a versão dos manifestos tiver um sufixo de pré-release, o CI da PR também disponibiliza os três instaladores nos artefatos. Para gerá-los sob demanda, execute **Actions → Build ADE Desktop → Run workflow** com a opção de instaladores ativada.
 
 1. Prepare e revise a versão na `main` antes de publicar. Use o agente **ADE · Preparar versão** com `preparar X.Y.Z` para uma release estável ou `preparar X.Y.Z-rc.1` para uma pré-release.
 2. Em **Actions → Publicar ADE Desktop → Run workflow**, selecione `main` e informe exatamente a versão dos manifestos, sem o prefixo `v`. Escolha `release` para uma versão estável ou `prerelease` para versões com sufixo `-alpha.N`, `-beta.N` ou `-rc.N`.
-3. O workflow testa e gera DEB, NSIS e DMG nos sistemas correspondentes. Depois publica uma tag apontando para o commit da execução, os instaladores sem assinatura, o pacote de exemplos do SDK e `SHA256SUMS`. Uma pré-release não substitui a release estável em destaque. A mesma tag não é publicada duas vezes.
+3. O workflow testa e gera DEB, NSIS e DMG nos sistemas correspondentes. Depois publica uma tag apontando para o commit da execução, os instaladores sem assinatura, o pacote de exemplos do SDK e `SHA256SUMS`. A pré-release inclui o link para o roteiro de homologação e preserva a release estável em destaque. A mesma tag não é publicada duas vezes.
 
 Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
 
@@ -92,7 +92,7 @@ A contagem do inotify reflete diretórios registrados. Os eventos da tabela são
 
 ## Reproduzir as verificações
 
-A [matriz de regressão](../.github/workflows/build.yml) verifica manifestos, tipagem, Vitest e o workspace Rust no Ubuntu x64, Windows x64 e macOS ARM64. No Linux, ela também confere formatação e Clippy, executa os roteiros da janela real sob Xvfb e testa contratos da CLI, SDK, modelos locais, WSL simulado, LSP e GDB/DAP. No Windows e no macOS, o roteiro nativo exercita a CLI e confirma que a aplicação inicializa com um banco isolado.
+A [matriz de regressão](../.github/workflows/build.yml) verifica manifestos, tipagem, Vitest e o workspace Rust no Ubuntu x64, Windows x64 e macOS ARM64. No Linux, ela também confere formatação e Clippy, executa os roteiros da janela real sob Xvfb e testa contratos da CLI, SDK, modelos locais, WSL simulado, LSP e GDB/DAP. Nos PRs, Windows x64 e macOS ARM64 geram os instaladores e verificam a CLI e a inicialização com um banco isolado. O job Windows também cobre instalação silenciosa, atualização a partir da v0.4.3 e desinstalação com um projeto descartável. O [roteiro de homologação nativa](homologacao-nativa.md) cobre as etapas interativas e a execução com WSL real.
 
 Em builds com instaladores, os roteiros nativos usam os executáveis extraídos do DEB, NSIS e DMG. Confira o resumo de cada job e o artefato `validation-*` antes de publicar. O relatório JSON registra versão, arquitetura, SHA-256 do instalador e dos executáveis e resultados por revisão. O nome do artefato inclui a tentativa para manter rastreáveis as reexecuções e ajudar a investigar falhas intermitentes.
 

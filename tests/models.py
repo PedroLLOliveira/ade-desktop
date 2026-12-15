@@ -111,6 +111,11 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert body["stream"] is True
         self.server.requests.append(body["model"])
+        if body["model"] == "rate-limit":
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         result = answer(body)
         usage = {"prompt_tokens": 120, "completion_tokens": 20}
         if body["model"] == "luna":
@@ -167,8 +172,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def endpoint():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+def endpoint(handler=Handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.requests = []
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -205,6 +210,7 @@ def exercise(c, server):
         "unknown",
         "budget",
         "missingusage",
+        "rate-limit",
     ]:
         agent = {**AGENTS[0], "id": name, "name": name, "model": name}
         if name in ["tools", "refusal"]:
@@ -321,6 +327,9 @@ def exercise(c, server):
     )
     assert c.terminal(start("missingusage"))["status"] == "failed"
     assert c.terminal(start("budget"))["status"] == "failed"
+    limited = c.terminal(start("rate-limit"))
+    assert limited["status"] == "failed" and "Provedor HTTP 429" in limited["error"]
+    assert limited["tokens"] is None and limited["cost"] is None
     assert "budget" not in server.requests
     print("OK redirecionamento, cancelamento, custo desconhecido e limite de gasto")
 

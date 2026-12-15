@@ -64,7 +64,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev libdbus-1-dev libsecret-1-dev libayatana-appindicator3-dev xvfb xauth webkit2gtk-driver gdb gcc
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev libgtk-3-dev libdbus-1-dev libsecret-1-dev libayatana-appindicator3-dev xvfb xauth webkit2gtk-driver gdb gcc gnome-keyring
 
       - name: Set up Rust
         run: |
@@ -96,15 +96,26 @@ jobs:
 
       - name: Compile desktop and CLI for checks
         id: compile
-        if: '!inputs.upload_installers'
+        if: ${{ !inputs.upload_installers && (github.event_name != 'pull_request' || (runner.os == 'Linux' && !contains(steps.version.outputs.number, '-'))) }}
         run: |
           npm run build
           cargo build --locked --release --workspace --features ade-desktop/custom-protocol
 
       - name: Build installer
         id: installer
-        if: inputs.upload_installers
+        if: inputs.upload_installers || (github.event_name == 'pull_request' && (runner.os != 'Linux' || contains(steps.version.outputs.number, '-')))
         run: npm run ${{ matrix.command }}
+
+      - name: Download the reference Windows installer
+        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.3_x64-setup.exe
+          Invoke-WebRequest -Uri 'https://github.com/PedroLLOliveira/ade-desktop/releases/download/v0.4.3/ADE_0.4.3_x64-setup.exe' -OutFile $reference
+          if ((Get-FileHash $reference -Algorithm SHA256).Hash -ne 'd4386c28736aa2db801fdab9cfc4bf3d8c3425bf0c4f2e92d2420096b56c223e') {
+            throw 'O SHA-256 do instalador de referência não confere.'
+          }
+          "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV
 
       - name: Validate desktop and CLI on the native runner
         id: distribution
@@ -112,10 +123,37 @@ jobs:
         env:
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
+          CHECK_CREDENTIALS: ${{ runner.os != 'Linux' }}
         run: |
           args=(--report "$REPORT")
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
+          if [[ -n "$PREVIOUS_INSTALLER" ]]; then args+=(--previous-installer "$PREVIOUS_INSTALLER"); fi
+          if [[ "$CHECK_CREDENTIALS" == true ]]; then args+=(--check-credentials); fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"(.+)"$/\1/')
+            keychain="$RUNNER_TEMP/ade-credentials-$GITHUB_RUN_ATTEMPT.keychain-db"
+            password=$(openssl rand -hex 32)
+            security create-keychain -p "$password" "$keychain"
+            trap 'security default-keychain -d user -s "$original"; security delete-keychain "$keychain"' EXIT
+            security unlock-keychain -p "$password" "$keychain"
+            security default-keychain -d user -s "$keychain"
+          fi
           python -u tests/distribution.py "${args[@]}"
+
+      - name: Exercise the Linux credential store
+        id: credentials
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          state=$(mktemp -d "$RUNNER_TEMP/ade-keyring.XXXXXXXX")
+          XDG_DATA_HOME="$state/data" XDG_RUNTIME_DIR="$state" dbus-run-session -- bash -eu -c '
+            gnome-keyring-daemon --foreground --components=secrets --unlock <<< "ade-ci-fixture" &
+            keyring=$!
+            trap "kill $keyring 2>/dev/null || true; wait $keyring 2>/dev/null || true" EXIT
+            gdbus wait --timeout 10 --session org.freedesktop.secrets
+            python -u tests/credentials.py
+          '
+          DBUS_SESSION_BUS_ADDRESS="unix:path=$state/absent" python -u tests/credentials.py --unavailable
 
       - name: Run Linux integrations with local fixtures
         id: integrations
@@ -156,6 +194,7 @@ jobs:
           | Compilação para checks | ${{ steps.compile.outcome || 'skipped' }} |
           | Geração do instalador | ${{ steps.installer.outcome || 'skipped' }} |
           | CLI e aplicação nativas | ${{ steps.distribution.outcome || 'skipped' }} |
+          | Cofre nativo e indisponibilidade (Linux) | ${{ steps.credentials.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
           | Depuração GDB/DAP (Linux) | ${{ steps.dap.outcome || 'skipped' }} |
           | Provedores autenticados, SSH real e Docker | Execução opcional fora da CI |
@@ -172,7 +211,7 @@ jobs:
           retention-days: 14
 
       - name: Upload installer
-        if: inputs.upload_installers
+        if: steps.installer.outcome == 'success'
         uses: actions/upload-artifact@v6.0.0
         with:
           name: ADE-${{ steps.version.outputs.number }}-${{ matrix.artifact }}-${{ github.sha }}

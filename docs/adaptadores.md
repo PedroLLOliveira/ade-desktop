@@ -85,6 +85,32 @@ Um pedido sem resposta expira após **Espera por resposta** (`interactionTimeout
 
 Requisições nativas sem suporte são respondidas com erro e aparecem como **Pedido do agente não atendido**, nunca ficam sem resposta.
 
+## Homologar um Runtime ADE autohospedado
+
+A matriz de compatibilidade pode ser executada sem uma conta externa com [llama.cpp](https://github.com/ggml-org/llama.cpp) e [Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Use a mesma revisão do modelo nos dois endpoints. No exemplo, o arquivo é `qwen2.5-1.5b-instruct-q4_k_m.gguf` e o identificador exposto é `qwen-test`.
+
+Crie a CA e a chave descartável em um diretório local da homologação. O certificado HTTPS precisa incluir `127.0.0.1` ou `localhost` como nome alternativo, conforme a URL usada. Use a chave descartável para autenticar no serviço HTTPS. Mantenha a chave privada e o arquivo da credencial fora do repositório.
+
+Em dois terminais, inicie o mesmo modelo por HTTP e HTTPS de loopback.
+
+```sh
+llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf --alias qwen-test --host 127.0.0.1 --port 18080 -c 4096 --temp 0
+llama-server -m qwen2.5-1.5b-instruct-q4_k_m.gguf --alias qwen-test --host 127.0.0.1 --port 18443 -c 4096 --temp 0 \
+  --ssl-cert-file servidor.pem --ssl-key-file servidor.key --api-key-file chave-teste
+```
+
+Aponte `ADE_PROVIDER_CA_FILE` para o PEM da CA se o servidor usar uma CA privada. Essa variável adiciona a CA às raízes confiáveis do Runtime ADE para o processo. A validação do certificado e do nome do host continua ativa. Use a CA apenas no perfil de teste.
+
+```sh
+ADE_PROVIDER_CA_FILE=/caminho/ca.pem ADE_BIN=/caminho/ade python3 -u tests/runtime_compatibility.py \
+  --http http://127.0.0.1:18080/v1 --https https://127.0.0.1:18443/v1 --model qwen-test \
+  --key-file /caminho/chave-teste --report .local/validation/runtime.json
+```
+
+O roteiro verifica prévia, streaming, leitura por ferramenta, resposta truncada, cancelamento durante streaming, autenticação e detecção de regressão pelo avaliador de trecho. O cofre do sistema precisa estar acessível durante a execução. O relatório registra a presença da contagem de tokens e mantém o custo desconhecido quando a tabela de preços está ausente.
+
+Para repetir a comparação no **Laboratório de IA**, crie um caso cujo resultado esperado seja `ORBIT-4821` e selecione os agentes dos dois endpoints. Compare um prompt que peça `ORBIT-4821` com outro que peça `WRONG-4821`. Abra os detalhes da regressão e confira a tentativa anterior e o motivo da avaliação. Para testar 429 ou uso ausente, use uma configuração de teste que reproduza essas respostas. O [teste controlado do Runtime ADE](../tests/models.py) cobre HTTP 429, orçamento, resposta sem contagem de tokens e cancelamento.
+
 ## MCP e delegação
 
 Exemplo de adaptador stdio para o servidor usado nos testes, com caminho a ajustar.

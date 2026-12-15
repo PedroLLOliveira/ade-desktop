@@ -135,9 +135,22 @@ impl Job {
     pub(crate) async fn builtin(&self) -> Result<String> {
         let provider = self.input.provider.as_ref().context("Provedor ausente")?;
         let agent = &self.input.agent;
-        let http = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+        let mut http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+        if let Some(path) = std::env::var_os("ADE_PROVIDER_CA_FILE") {
+            let pem = tokio::fs::read(path)
+                .await
+                .context("Não foi possível ler o arquivo de CA em ADE_PROVIDER_CA_FILE")?;
+            let certificates = reqwest::Certificate::from_pem_bundle(&pem)
+                .context("ADE_PROVIDER_CA_FILE deve conter certificados PEM")?;
+            ensure!(
+                !certificates.is_empty(),
+                "ADE_PROVIDER_CA_FILE não contém certificados"
+            );
+            for certificate in certificates {
+                http = http.add_root_certificate(certificate);
+            }
+        }
+        let http = http.build()?;
         let url = format!("{}/chat/completions", provider.url.trim_end_matches('/'));
         let key = if !provider.credential.is_empty() {
             let p = provider.clone();
@@ -145,7 +158,7 @@ impl Job {
                 tokio::task::spawn_blocking(move || -> Result<String> {
                     crate::api::secret_key(&p.credential, &p.url)?
                         .get_password()
-                        .context("Chave ausente no cofre do sistema")
+                        .map_err(crate::api::credential_error)
                 })
                 .await??,
             )

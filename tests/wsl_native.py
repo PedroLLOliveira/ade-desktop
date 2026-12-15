@@ -1,0 +1,146 @@
+"""Exercise the Windows CLI against a dedicated, real WSL distribution."""
+
+import argparse
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path, PurePosixPath
+
+from driver import Client
+from sdk import reject
+
+
+def wsl(distribution, *args, path=None, content=None):
+    command = ["wsl.exe", "-d", distribution]
+    if path is not None:
+        command += ["--cd", path]
+    return subprocess.run(
+        [*command, "--exec", *args],
+        input=content,
+        stdout=subprocess.PIPE,
+        check=True,
+        timeout=30,
+    ).stdout.decode("utf-8")
+
+
+def write(distribution, path, name, value):
+    wsl(
+        distribution, "sh", "-c", 'cat > "$1"', "ade", name,
+        path=path, content=value.encode("utf-8"),
+    )
+
+
+def exercise_terminal(client, target):
+    terminal = "wsl-validation"
+    client.call("ptyStart", id=terminal, cols=90, rows=20, **target)
+    try:
+        client.call("ptyWrite", id=terminal, data="printf 'ADE-%s\\n' WSL-OK\r")
+        output = bytearray()
+        deadline = time.monotonic() + 12
+        while b"ADE-WSL-OK" not in output:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, "O terminal WSL não retornou o marcador"
+            message = client.wait(
+                lambda msg: msg.get("event") == "pty" and msg["data"]["id"] == terminal,
+                timeout=remaining,
+            )
+            output.extend(message["data"]["bytes"])
+    finally:
+        client.call("ptyClose", id=terminal)
+
+
+def exercise(distribution, path, helper, data, terminate):
+    with Client(data) as client:
+        local_file = client.project / "teste.txt"
+        local_file.write_text("local", encoding="utf-8")
+        write(distribution, path, "teste.txt", "remoto")
+        config = client.call("workspace", workspace=client.ws)["config"]
+        config["environments"].append(
+            {"id": "wsl", "kind": "wsl", "name": "WSL de teste",
+             "target": distribution, "path": path, "helper": [helper]}
+        )
+        config["adapters"] = [
+            {"id": "write", "kind": "cli", "name": "Gravar marcador",
+             "command": ["sh", "-c", "printf feito > comando.txt"]},
+            {"id": "wait", "kind": "cli", "name": "Aguardar cancelamento",
+             "command": ["sh", "-c", "touch iniciou.txt; exec sleep 20"]},
+        ]
+        client.call("saveConfig", workspace=client.ws, config=config)
+        target = {"workspace": client.ws, "environment": "wsl", "root": 0}
+        hello = client.call("remote", op="hello", **target)
+        assert hello["root"] == path and "watch" in hello["methods"], hello
+
+        def remote(op, **params):
+            return client.call("remote", op=op, remoteKey=hello["key"], **target, **params)
+
+        assert remote("list", path="")[0]["name"] == "teste.txt"
+        before = remote("read", path="teste.txt")
+        assert before["content"] == "remoto"
+        saved = remote("write", path="teste.txt", content="Órbita", hash=before["hash"])
+        assert remote("search", query="Órbita")["results"][0]["path"] == "teste.txt"
+        write(distribution, path, "teste.txt", "mudança externa")
+        assert remote("watch", paths=["teste.txt"])["teste.txt"] != saved["hash"]
+        reject(
+            lambda: remote("write", path="teste.txt", content="obsoleto", hash=saved["hash"]),
+            "CONFLITO",
+        )
+        assert remote("read", path="teste.txt")["content"] == "mudança externa"
+
+        task = {**target, "mode": "direct", "directApproved": True, "prompt": "Teste sintético"}
+        run = client.call("start", runtime="write", **task)
+        assert client.terminal(run["id"])["status"] == "completed"
+        assert remote("read", path="comando.txt")["content"] == "feito"
+        exercise_terminal(client, target)
+        waiting = client.call("start", runtime="wait", **task)
+        for _ in range(60):
+            if any(item["name"] == "iniciou.txt" for item in remote("list", path="")):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("O comando a cancelar não iniciou na distribuição")
+        client.call("cancel", id=waiting["id"])
+        assert client.terminal(waiting["id"])["status"] == "cancelled"
+
+        terminate()
+        assert client.call("remote", op="hello", **target)["key"] == hello["key"]
+        assert remote("read", path="teste.txt")["content"] == "mudança externa"
+        assert remote("read", path="comando.txt")["content"] == "feito"
+        assert local_file.read_text(encoding="utf-8") == "local"
+        assert not (client.project / "comando.txt").exists()
+    print("OK auxiliar, edição, conflito, busca, tarefa, terminal, cancelamento e reconexão")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--distribution", required=True, help="Distribuição dedicada ao teste")
+    parser.add_argument("--helper", required=True, help="Caminho absoluto do ade Linux na distribuição")
+    parser.add_argument(
+        "--allow-terminate", action="store_true", required=True,
+        help="Autoriza interromper a distribuição dedicada durante o teste",
+    )
+    args = parser.parse_args()
+    if os.name != "nt" or not os.environ.get("ADE_BIN"):
+        parser.error("Execute no Windows e aponte ADE_BIN para o ade.exe instalado")
+    if not PurePosixPath(args.helper).is_absolute():
+        parser.error("--helper exige um caminho Linux absoluto")
+
+    root = wsl(args.distribution, "mktemp", "-d", "/tmp/ade-wsl.XXXXXXXX").strip()
+    assert re.fullmatch(r"/tmp/ade-wsl\.[A-Za-z0-9]{8}", root), root
+    path = root + "/projeto edição"
+    try:
+        wsl(args.distribution, "mkdir", "--", path)
+        with tempfile.TemporaryDirectory(prefix="ade-wsl-native-") as data:
+            exercise(
+                args.distribution, path, args.helper, Path(data),
+                lambda: subprocess.run(
+                    ["wsl.exe", "--terminate", args.distribution], check=True, timeout=30
+                ),
+            )
+    finally:
+        wsl(args.distribution, "rm", "-rf", "--", root)
+
+
+if __name__ == "__main__":
+    main()
