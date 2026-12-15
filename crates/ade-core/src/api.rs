@@ -140,9 +140,8 @@ impl Core {
         };
         let size = v["limit"].as_u64().unwrap_or(100) as usize;
         Ok(match a {
-            "validateFlow" | "flowStart" | "flowApprove" | "flowList" | "flowState" => {
-                self.flow(a, v)?
-            }
+            "validateFlow" | "flowPreview" | "flowStart" | "flowApprove" | "flowList"
+            | "flowState" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
             "bootstrap" => {
                 let tools = [

@@ -13,7 +13,7 @@ import {
   Workflow as Graph,
   X,
 } from 'lucide-react'
-import { handoffOptions } from './Composer'
+import { capabilities, handoffOptions } from './Composer'
 import { call, on } from '../lib/bridge'
 import {
   basename,
@@ -32,7 +32,29 @@ import {
 import type { Step, Workflow } from '../lib/types'
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select } from './common'
 
-type NodeState = { state: string; runs: string[]; run?: string; error?: string; fingerprint?: string }
+type Executor = {
+  agent: string
+  runtime: string
+  model: string
+  provider: string | null
+  endpoint: string | null
+  environment: string
+  environmentKind: string
+  target: string
+  root: number
+  tools: string[]
+  required: string[]
+  capabilities: Record<string, boolean | null>
+  blocked: string[]
+}
+type NodeState = {
+  state: string
+  runs: string[]
+  run?: string
+  error?: string
+  fingerprint?: string
+  executor?: Executor
+}
 type Batch = {
   id: string
   workspace: string
@@ -66,7 +88,7 @@ const newStep = (n: number): Step => ({
 })
 const empty = (): Workflow => ({
   id: 'fluxo-' + crypto.randomUUID().slice(0, 6),
-  version: 1,
+  version: 2,
   name: 'Novo fluxo',
   timeout: 900,
   maxCost: null,
@@ -81,6 +103,7 @@ export default function Flows() {
   const [spec, change] = useState<Workflow>(() => flows[0] || empty())
   const [index, pick] = useState(0)
   const [json, show] = useState<string>()
+  const [preview, showPreview] = useState<{ id: string; name: string; executor: Executor }[]>()
   const [batches, store] = useState<Batch[]>([])
   const [selected, choose] = useState('')
   const batch =
@@ -127,6 +150,10 @@ export default function Flows() {
     choose(b.id)
     store((rows) => [b, ...rows.filter((a) => a.id !== b.id)])
   }
+  async function previewFlow() {
+    const executors = await call<Record<string, Executor>>('flowPreview', { workspace: ws.id, spec })
+    showPreview(spec.steps.map(({ id, name }) => ({ id, name, executor: executors[id] })))
+  }
   function approve(step: string, allow: boolean) {
     void call('flowApprove', { workspace: ws.id, id: batch?.id, step, allow }).catch(fail)
   }
@@ -162,6 +189,7 @@ export default function Flows() {
             <Button icon={Save} onClick={() => void save().catch(fail)}>
               Salvar
             </Button>
+            <Button onClick={() => void previewFlow().catch(fail)}>Ver capacidades</Button>
             {live(batch) ? (
               <Button
                 icon={Square}
@@ -246,6 +274,13 @@ export default function Flows() {
                       />
                     )}
                     {node.error && <small className="negative">{node.error}</small>}
+                    {node.executor && (
+                      <small>
+                        {[node.executor.runtime, node.executor.model, node.executor.environment]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    )}
                   </div>
                 )}
               </div>
@@ -440,6 +475,53 @@ export default function Flows() {
           </div>
         </div>
       </div>
+      {preview && (
+        <Dialog title="Capacidades do fluxo" wide onClose={() => showPreview(undefined)}>
+          <div className="stack">
+            {preview.map(({ id, name, executor }) => (
+              <section className="stack" key={id}>
+                <h3>{name}</h3>
+                <p>
+                  {[
+                    executor.agent,
+                    executor.runtime,
+                    executor.model || 'Modelo padrão do executor',
+                    executor.provider,
+                    executor.endpoint,
+                    executor.environment,
+                    executor.target || executor.environmentKind,
+                    ws.roots[executor.root],
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+                {executor.blocked.map((reason) => (
+                  <div className="error-block" key={reason}>
+                    {reason}
+                  </div>
+                ))}
+                <p>
+                  {executor.tools.length
+                    ? 'Ferramentas · ' + executor.tools.join(', ')
+                    : 'Sem ferramentas gerenciadas pela ADE'}
+                </p>
+                <div className="capability-grid">
+                  {capabilities.map(({ id, name }) => {
+                    const value = executor.capabilities[id]
+                    return (
+                      <span key={id}>
+                        {name} ·{' '}
+                        {value === true ? 'Disponível' : value === false ? 'Indisponível' : 'Desconhecida'}
+                        {executor.required.includes(id) && ' · Obrigatória'}
+                      </span>
+                    )
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        </Dialog>
+      )}
       {json !== undefined && (
         <Dialog
           title="Fluxo versionado"

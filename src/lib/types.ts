@@ -332,10 +332,11 @@ export interface Step {
   condition: 'success' | 'failure' | 'always'
   approval: boolean
   attempts: number
+  requiredTools?: string[]
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {
-  version: 1
+  version: 1 | 2
   steps: Step[]
   timeout: number
   maxCost: number | null

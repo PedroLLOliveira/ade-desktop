@@ -63,7 +63,7 @@ A CLI envia cada notificação de atividade com o ID da execução, o tipo e o n
 | Observar | `runs {workspace,session,offset,limit}`, `run {id}`, `details {id}` e `events {id,after,before,limit}` |
 | Intervir | `cancel {id}`, `redirect {id,text}` e `approve {id,allow}`. Para `approve`, use o ID da permissão contido em `data.id` do evento persistido |
 | Conferir e aplicar | `verify {id,command}`, `checks {id,offset}` da mais recente para a mais antiga, `changes {id}`, `diff {id,path}`, `comment`, `review`, `apply` e `combine {workspace,ids,command}` |
-| Fluxos | `validateFlow {spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,allow}`, `flowList` |
+| Fluxos | `validateFlow {spec}`, `flowPreview {workspace,spec}`, `flowStart {workspace,spec}`, `flowState {workspace,id}`, `flowApprove {workspace,id,step,allow}`, `flowList` |
 | Diagnóstico | `resources`, `reconcile {id}`, `replay {id}`, `pending`, `shutdown` |
 
 Exemplo de entrada de `compose` ou `start` após importar a configuração do Órbita e autorizar o projeto.
@@ -118,7 +118,7 @@ Uma conversa agrupa tentativas com o mesmo `session` no workspace. Uma continua�
 
 ### Fluxos
 
-Use **Fluxos → JSON** para editar uma especificação da versão 1. O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Cada etapa usa `task.handoff` para definir o conteúdo recebido das tentativas das quais depende.
+Use **Fluxos → JSON** para editar uma especificação v1 ou v2. Use **Ver capacidades** para conferir os executores e os bloqueios antes de iniciar. Consulte o [contrato compartilhado e o desenho dos checkpoints](fluxos.md). O formulário valida identificadores, ciclos, dependências e limites. As etapas sem dependências podem começar em paralelo. Cada etapa usa `success`, `failure` ou `always`. O fluxo aceita até 64 etapas e limite de um dia. O campo `attempts` admite de 1 a 8 tentativas. Correções automáticas exigem orçamento explícito e custo verificável. O fluxo aceita leitura ou cópia isolada. Cada etapa usa `task.handoff` para definir o conteúdo recebido das tentativas das quais depende.
 
 Para repetir uma etapa, passe a `flowStart` o `id` do fluxo anterior, `step` e a especificação atual. O núcleo compara as entradas, o código e os resultados das dependências para decidir o que reaproveitar.
 

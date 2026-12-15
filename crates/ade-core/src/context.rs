@@ -27,14 +27,17 @@ impl Input {
     pub fn missing(&self, after_init: bool) -> Vec<String> {
         self.requirements()
             .into_iter()
-            .filter(|key| {
-                let value = self.capabilities.get(key);
-                if !after_init && self.acp() && value == Some(&None) {
-                    return false;
+            .filter_map(|key| match self.capabilities.get(&key) {
+                Some(Some(true)) => None,
+                Some(Some(false)) => Some(format!("Capacidade obrigatória indisponível: {key}")),
+                Some(None)
+                    if !after_init && self.acp() && matches!(key.as_str(), "model" | "resume") =>
+                {
+                    None
                 }
-                value != Some(&Some(true))
+                Some(None) => Some(format!("Capacidade obrigatória não confirmada: {key}")),
+                None => Some(format!("Capacidade obrigatória desconhecida: {key}")),
             })
-            .map(|key| format!("Capacidade obrigatória não confirmada: {key}"))
             .collect()
     }
     pub fn executable(&self) -> Option<&str> {
@@ -234,7 +237,7 @@ impl Core {
                     && config
                         .adapters
                         .iter()
-                        .any(|a| a.kind == "mcp" && a.id == s[4..])
+                        .any(|a| !a.disabled && a.kind == "mcp" && a.id == s[4..])
             }
             _ => false,
         });
@@ -257,6 +260,14 @@ impl Core {
         put("cancel", Some(true));
         put("redirect", Some(builtin));
         put("history", Some(true));
+        put(
+            "events",
+            Some(builtin || acp || provider_ext || matches!(runtime, "claude" | "codex")),
+        );
+        put("attachments", Some(true));
+        put("structuredOutput", Some(false));
+        put("interaction", Some(builtin || acp));
+        put("delegation", Some(tools.iter().any(|t| t == "delegate")));
         put(
             "model",
             if acp {
