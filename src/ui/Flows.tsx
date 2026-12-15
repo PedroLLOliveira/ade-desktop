@@ -553,6 +553,10 @@ export default function Flows() {
             </Button>
           }
         >
+          <p>
+            A tentativa anterior pode ter produzido efeitos. Confira o destino antes de autorizar outra
+            execução.
+          </p>
           {Object.entries(reconciliation.reviews).map(([step, review]) => (
             <section key={step}>
               <h3>

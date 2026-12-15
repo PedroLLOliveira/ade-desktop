@@ -68,9 +68,10 @@ impl Core {
         ensure!(
             run.flow.is_none()
                 || !run.dispatched.unwrap_or(run.started.is_some())
-                || run.status == "completed"
-                || run.status == "blocked"
-                || (run.status == "failed" && run.exit_code.is_some()),
+                || !run.remote_unconfirmed
+                    && (run.status == "completed"
+                        || run.status == "blocked"
+                        || (run.status == "failed" && run.exit_code.is_some())),
             "O efeito desta tentativa de fluxo precisa ser reconciliado na tela Fluxos"
         );
         let input = self.input(id)?;

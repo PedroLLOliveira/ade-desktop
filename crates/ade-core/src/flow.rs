@@ -259,6 +259,47 @@ impl Core {
         })
     }
 
+    pub(super) fn recheck_flow_dispatch(&self, run: &Run, input: &Input) -> Result<()> {
+        let flow = run.flow.as_deref().context("Execução fora de um fluxo")?;
+        let b = self.batch(&run.workspace, flow)?;
+        let step = b
+            .spec
+            .steps
+            .iter()
+            .find(|step| Some(&step.id) == run.step.as_ref())
+            .context("Etapa inválida")?;
+        let node = &b.nodes[&step.id];
+        ensure!(
+            b.active() && !b.cancel_requested && node.run.as_deref() == Some(&run.id),
+            "A tentativa deixou de estar ativa nesta etapa"
+        );
+        let current = self.flow_input(step, input.request.clone(), b.spec.timeout)?;
+        ensure!(current.blocked.is_empty(), "{}", current.blocked.join("; "));
+        ensure!(
+            current.composed == input.composed
+                && self.flow_executor(&current)?.fingerprint
+                    == self.flow_executor(input)?.fingerprint,
+            "O contexto ou o executor mudou enquanto a etapa aguardava na fila. Revise a etapa."
+        );
+        if step.approval {
+            ensure!(
+                node.decisions
+                    .get(&run.id)
+                    .is_some_and(|reviewed| reviewed["allow"] == true
+                        && reviewed["hash"] == node.approval_hash),
+                "A aprovação desta tentativa precisa ser renovada"
+            );
+        }
+        if !input.environment.remote() {
+            let base = snapshot::load(&self.dir(&run.id)?)?;
+            ensure!(
+                base.revision()? == node.root_revision,
+                "O checkout mudou enquanto a etapa aguardava na fila. Revise a etapa."
+            );
+        }
+        Ok(())
+    }
+
     fn flow_executors(&self, ws: &str, spec: &Spec) -> Result<BTreeMap<String, Executor>> {
         spec.steps
             .iter()
@@ -404,7 +445,13 @@ impl Core {
             *cost += amount;
         }
         let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
-        node.state = if budgeted && run.cost.is_none() && possible_effect {
+        node.state = if run.remote_unconfirmed && possible_effect {
+            node.error = Some(format!(
+                "O ambiente remoto não confirmou o estado final. {}",
+                run.error.as_deref().unwrap_or_default()
+            ));
+            "uncertain"
+        } else if budgeted && run.cost.is_none() && possible_effect {
             node.error =
                 Some("Uso desconhecido. Repetição suspensa no fluxo com orçamento.".into());
             "uncertain"
@@ -519,8 +566,10 @@ impl Core {
             }
             if invalid_dependency || invalid_output {
                 node.state = "invalid".into();
-                node.error =
-                    Some("Artefato ausente ou alterado. Reexecute a etapa de origem.".into());
+                node.error = Some(
+                    "Entradas ou artefatos alterados ou ausentes. Reexecute a etapa de origem."
+                        .into(),
+                );
             } else if node.state == "completed" {
                 node.state = "reused".into();
             } else if matches!(

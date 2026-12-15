@@ -587,6 +587,44 @@ async fn flow_contract_freezes_the_executor_and_rechecks_acp_before_prompt() -> 
 }
 
 #[tokio::test]
+async fn queued_flow_approval_cannot_authorize_a_different_checkout() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let ws = &s.workspace;
+    let core = &s.core;
+    let mut cfg = core.dispatch("workspace", json!({"workspace":ws})).await?["config"].clone();
+    cfg["policy"]["concurrency"] = json!(1);
+    core.dispatch("saveConfig", json!({"workspace":ws,"config":cfg}))
+        .await?;
+    let occupying = core.start(s.request("slow"))?;
+    let spec = json!({"id":"queue","version":2,"name":"Fila","timeout":25,"steps":[
+        {"id":"work","name":"Trabalho","task":s.request("a"),"after":[],"condition":"success","approval":true,"attempts":1}
+    ]});
+    let flow = core
+        .dispatch("flowStart", json!({"workspace":ws,"spec":spec}))
+        .await?;
+    let id = flow["id"].as_str().unwrap();
+    let waiting = flow_state(&s, id, "waiting").await?;
+    let approval = &waiting["nodes"]["work"]["approvalId"];
+    core.dispatch(
+        "flowApprove",
+        json!({"workspace":ws,"id":id,"step":"work","approval":approval,"allow":true}),
+    )
+    .await?;
+    let queued = flow_state(&s, id, "running").await?;
+    assert_eq!(&queued["nodes"]["work"]["run"], approval);
+    let run = approval.as_str().unwrap();
+    assert_eq!(core.run(run)?.status, "queued");
+    fs::write(s.root.join("app.txt"), "Alteração feita após a aprovação")?;
+    core.cancel(&occupying.id)?;
+    flow_state(&s, id, "failed").await?;
+    let blocked = core.run(run)?;
+    assert_eq!(blocked.status, "blocked");
+    assert_eq!(blocked.dispatched, Some(false));
+    assert!(blocked.error.unwrap().contains("checkout mudou"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn replay_restores_exact_dirty_base_without_touching_checkout() -> Result<()> {
     let s = Setup::new(true).await?;
     std::os::unix::fs::symlink("/tmp", s.root.join("outside"))?;

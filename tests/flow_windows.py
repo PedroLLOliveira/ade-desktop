@@ -8,6 +8,7 @@ from threading import Event
 class FlowModel(Handler):
     release_child = Event()
     release_timeout = Event()
+    release_budget = Event()
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -20,6 +21,8 @@ class FlowModel(Handler):
             self.release_child.wait(15)
         if model == "timeout":
             self.release_timeout.wait(15)
+        if model == "priced":
+            self.release_budget.wait(15)
         body = json.dumps({
             "choices": [{
                 "message": message,
@@ -76,7 +79,7 @@ def exercise(owner, other, root, server):
         {"id": name, "name": name, "runtime": "builtin", "model": name, "provider": "test",
          "tools": ["read", "delegate"] if name == "leader" else [],
          "delegates": ["child"] if name == "leader" else [],
-         **({"maxCost": 0.0005} if name == "priced" else {})}
+         **({"maxCost": 0.002, "maxTokens": 128} if name == "priced" else {})}
         for name in ["leader", "child", "independent", "priced", "timeout"]
     ]
     cli("saveConfig", workspace=ws, config=cfg)
@@ -168,9 +171,15 @@ def exercise(owner, other, root, server):
     assert len(done["nodes"]["leader"]["runs"]) == 2
     assert len(done["nodes"]["review"]["runs"]) == 1
 
-    budget = {**spec, "id": "budget", "maxCost": 0.0008,
+    budget = {**spec, "id": "budget", "maxCost": 0.003,
               "steps": [stage("first", "priced"), stage("second", "priced")]}
-    paid = cli("flowStart", workspace=ws, spec=budget)
+    budget_id = other.call("flowStart", workspace=ws, spec=budget)["id"]
+    until(lambda: "priced" in server.requests, "A primeira etapa não reservou o orçamento")
+    reserved = state(budget_id)["nodes"]
+    assert reserved["first"]["reserved"] == 0.002
+    assert reserved["second"]["state"] == "pending" and reserved["second"]["runs"] == []
+    FlowModel.release_budget.set()
+    paid = until(lambda: finished(budget_id, "completed"), "O fluxo com orçamento não terminou")
     assert paid["status"] == "completed" and 0 < paid["cost"] < budget["maxCost"]
     timed = other.call("flowStart", workspace=ws, spec={
         **spec, "id": "timeout", "timeout": 1, "steps": [stage("timeout", "timeout")],
@@ -194,5 +203,6 @@ if __name__ == "__main__":
             finally:
                 FlowModel.release_child.set()
                 FlowModel.release_timeout.set()
+                FlowModel.release_budget.set()
                 other.stop()
     print("OK duas janelas, CLI, checkpoint, permissão, cancelamento, orçamento e tempo")

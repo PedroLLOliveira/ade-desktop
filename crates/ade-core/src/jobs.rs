@@ -125,12 +125,18 @@ impl Core {
         )?;
         lock(&self.0.jobs).insert(id, cancel);
         tokio::spawn(async move {
-            let result = job.execute().await;
+            let mut result = job.execute().await;
             if job.input.environment.remote()
                 && job.dir.join("remote-base.json").exists()
                 && let Err(err) = job.remote_end().await
             {
                 let _ = job.event("remoteError", json!({"error":format!("{err:#}")}));
+                if lock(&job.run).flow.is_some() {
+                    let _ = job.update(|r| r.remote_unconfirmed = true);
+                    result = result.and(Err(
+                        err.context("O ambiente remoto não confirmou o estado final")
+                    ));
+                }
             }
             let worker = job.clone();
             let finished = tokio::task::spawn_blocking(move || worker.finish(result)).await;
@@ -321,6 +327,13 @@ impl Job {
         }
         let task = async {
             if lock(&self.run).flow.is_some() {
+                let job = self.clone();
+                tokio::task::spawn_blocking(move || {
+                    let run = lock(&job.run).clone();
+                    job.core.recheck_flow_dispatch(&run, &job.input)
+                })
+                .await?
+                .map_err(|err| anyhow::anyhow!("BLOQUEADA: {err:#}"))?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
             let answer = self.runtime().await?;
