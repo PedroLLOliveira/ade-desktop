@@ -1,0 +1,27 @@
+{
+  "format": "ade.eval-suite/1",
+  "version": "1.0",
+  "prompt": "Informe o nome do planeta pedido. {{entrada}}",
+  "cases": [
+    {
+      "id": "marte",
+      "name": "Quarto planeta",
+      "input": "Quarto planeta a partir do Sol.",
+      "expected": "Marte"
+    },
+    {
+      "id": "terra",
+      "name": "Terceiro planeta",
+      "input": "Terceiro planeta a partir do Sol.",
+      "expected": "Terra"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "nome-do-planeta",
+      "version": "1",
+      "blocking": true,
+      "evaluator": { "kind": "contains" }
+    }
+  ]
+}

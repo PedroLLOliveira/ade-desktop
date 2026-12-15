@@ -135,6 +135,10 @@ Os comandos equivalentes em uma sessão `ade serve` são `webPreviewStart {works
 
 Este recorte serve arquivos estáticos locais. Para projetos que dependem de um servidor dinâmico, use o terminal ou gere um build estático. Ambientes remotos ainda precisam de um destino ou túnel confirmado pela ADE. A coleta de captura, seleção de elemento e console permanece na #52.
 
+### Avaliação de projetos pela CLI
+
+Use `ade eval-suite -` para comparar respostas da aplicação com casos do Laboratório. O check recebe critérios obrigatórios e diagnósticos, e registra o commit do projeto e o resultado no relatório em JSON. O modo local avalia as respostas fornecidas pelo projeto. [Formato da suíte, importação, exportação e exemplo de CI](../examples/avaliacao/README.md).
+
 ## Dados e limites
 
 A CLI informa o caminho de dados em `bootstrap.home`. No Linux o padrão usual é `~/.local/share/ade-desktop`. `ADE_HOME` escolhe outro diretório. Mantenha-o fora do projeto que será analisado. O banco `ade.sqlite3` guarda metadados e estado. A pasta `runs/<id>/` guarda os artefatos disponíveis, incluindo `input.json`, `base.json`, `result.md` e `checks.json`. O layout conserva caminhos de abas locais. Salve os buffers para preservar o texto ao encerrar.

@@ -175,6 +175,10 @@ jobs:
         if: runner.os == 'Linux'
         run: python -u tests/flow_regression.py --report .local/validation/flow-regression.json
 
+      - name: Verify the project evaluation CLI
+        if: runner.os == 'Linux'
+        run: python -u tests/eval_suite.py --reports .local/validation/eval-suite
+
       - name: Test GDB with the system Python
         id: dap
         if: runner.os == 'Linux'
@@ -224,6 +228,15 @@ jobs:
         with:
           name: flow-regression-${{ github.sha }}-${{ github.run_attempt }}
           path: .local/validation/flow-regression.json
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Upload project evaluation reports
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/eval-suite/*.json') != '' }}
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: project-eval-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/validation/eval-suite/*.json
           include-hidden-files: true
           retention-days: 14
 
