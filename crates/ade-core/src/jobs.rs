@@ -40,6 +40,7 @@ impl Core {
         if input.blocked.is_empty() {
             self.require_epoch(&req.workspace, input.trust_epoch)?;
         }
+        let _retention = self.retention_lock(&req.workspace)?;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)

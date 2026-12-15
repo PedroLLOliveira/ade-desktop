@@ -1002,6 +1002,112 @@ async fn retention_never_removes_a_direct_linked_worktree() -> Result<()> {
 }
 
 #[tokio::test]
+async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Result<()> {
+    let s = Setup::new(true).await?;
+    let core = &s.core;
+    let ws = &s.workspace;
+    let pinned = core.start(s.request("a"))?;
+    let archived = core.start(s.request("b"))?;
+    for run in [&pinned, &archived] {
+        assert_eq!(s.wait(&run.id).await?.status, "completed");
+    }
+    core.dispatch(
+        "sessionEdit",
+        json!({"workspace":ws,"id":pinned.id,"patch":{"pinned":true,"title":"marcador fixado"}}),
+    )
+    .await?;
+    core.dispatch("sessionEdit", json!({"workspace":ws,"id":archived.id,"patch":{"archived":true,"title":"marcador arquivado"}})).await?;
+    let batch = core.dispatch("flowStart", json!({"workspace":ws,"spec":{
+        "version":2,"id":"protected","name":"Checkpoint","timeout":15,
+        "steps":[{"id":"step","name":"Etapa","task":s.request("a"),"after":[],"condition":"success","attempts":1,"approval":false}]
+    }})).await?;
+    let batch = flow_state(&s, batch["id"].as_str().unwrap(), "completed").await?;
+    let referenced = batch["nodes"]["step"]["run"].as_str().unwrap();
+
+    let other_root = s.root.parent().unwrap().join("other");
+    fs::create_dir(&other_root)?;
+    fs::write(other_root.join("app.txt"), "um\n")?;
+    fs::write(other_root.join("rules.md"), "Outra política")?;
+    let other = core.dispatch("open", json!({"roots":[other_root]})).await?;
+    let other_ws = other["id"].as_str().unwrap();
+    core.dispatch("trust", json!({"workspace":other_ws,"trusted":true}))
+        .await?;
+    let cfg = core.dispatch("workspace", json!({"workspace":ws})).await?["config"].clone();
+    core.dispatch("saveConfig", json!({"workspace":other_ws,"config":cfg}))
+        .await?;
+    let other_run = core.start(Request {
+        workspace: other_ws.into(),
+        ..s.request("a")
+    })?;
+    assert_eq!(s.wait(&other_run.id).await?.status, "completed");
+
+    let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
+    for id in [&pinned.id[..], &archived.id, referenced, &other_run.id] {
+        db.execute(
+            "UPDATE runs SET data=json_set(data,'$.finished',0) WHERE id=?1",
+            [id],
+        )?;
+    }
+    let request = json!({"workspace":ws});
+    let active = core.start(s.request("slow"))?;
+    assert!(
+        core.dispatch("purgePreview", request.clone())
+            .await
+            .is_err()
+    );
+    assert!(s.home.join("runs").join(&active.id).is_dir());
+    core.cancel(&active.id)?;
+    assert_eq!(s.wait(&active.id).await?.status, "cancelled");
+
+    let preview = core.dispatch("purgePreview", request.clone()).await?;
+    assert_eq!(preview["attempts"], json!([archived.id]));
+    assert_eq!(preview["pinnedAttempts"], 1);
+    assert_eq!(preview["flowAttempts"], 1);
+    core.dispatch(
+        "sessionEdit",
+        json!({"workspace":ws,"id":archived.id,"patch":{"pinned":true}}),
+    )
+    .await?;
+    assert!(
+        core.dispatch(
+            "purge",
+            json!({"workspace":ws,"confirm":true,"token":preview["token"]})
+        )
+        .await
+        .is_err()
+    );
+    assert!(core.run(&archived.id).is_ok());
+    core.dispatch(
+        "sessionEdit",
+        json!({"workspace":ws,"id":archived.id,"patch":{"pinned":false}}),
+    )
+    .await?;
+    let fresh = core.dispatch("purgePreview", request).await?;
+    assert_eq!(
+        core.dispatch(
+            "purge",
+            json!({"workspace":ws,"confirm":true,"token":fresh["token"]})
+        )
+        .await?,
+        json!([archived.id])
+    );
+    assert!(core.run(&archived.id).is_err());
+    assert!(!s.home.join("runs").join(&archived.id).exists());
+    let labels: i64 = db.query_row(
+        "SELECT count(*) FROM session_labels WHERE workspace=?1 AND session=?2",
+        rusqlite::params![ws, archived.session],
+        |row| row.get(0),
+    )?;
+    assert_eq!(labels, 0);
+    for id in [&pinned.id[..], referenced, &other_run.id, &active.id] {
+        assert!(core.run(id).is_ok() && s.home.join("runs").join(id).is_dir());
+    }
+    assert!(fs::read_to_string(s.root.join("app.txt"))?.starts_with("um\n"));
+    assert_eq!(fs::read_to_string(other_root.join("app.txt"))?, "um\n");
+    Ok(())
+}
+
+#[tokio::test]
 async fn revocation_waits_for_pending_approval_and_the_shared_queue() -> Result<()> {
     let s = Setup::new(false).await?;
     let ws = &s.workspace;

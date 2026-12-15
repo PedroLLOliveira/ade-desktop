@@ -737,6 +737,7 @@ impl Core {
                     .try_lock()
                     .context("Outra instância controla este fluxo")?;
                 let _guard = self.locked("flows")?;
+                let _retention = self.retention_lock(ws)?;
                 self.resume_flow(self.batch(ws, id)?, &v["decisions"], owner)
             }
             "flowCancel" => {
@@ -829,6 +830,7 @@ impl Core {
                 let _guard = lock(&self.0.flow_guard);
                 let gate = self.trust_lock(ws)?;
                 gate.lock_shared()?;
+                let _retention = self.retention_lock(ws)?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;

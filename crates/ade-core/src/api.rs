@@ -280,6 +280,7 @@ impl Core {
                 let config: Config = parse(&v["config"])?;
                 config.validate()?;
                 if a == "saveConfig" {
+                    let _retention = self.retention_lock(ws)?;
                     db.put(ws, "config", &config)?;
                 }
                 json!(config)
@@ -402,6 +403,7 @@ impl Core {
                 size,
             )?,
             "sessionEdit" => {
+                let _retention = self.retention_lock(ws)?;
                 db.session_edit(ws, id, &v["patch"])?;
                 Value::Null
             }
@@ -521,33 +523,59 @@ impl Core {
                 )?;
                 json!(db.comments(id, path)?)
             }
-            "purge" => {
+            "purge" | "purgePreview" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 let w = trusted()?;
+                let _lock = self.locked("purge")?;
+                let _workspace = self.retention_lock(ws)?;
                 let days = db.config(ws)?.policy.retention_days;
                 ensure!(days > 0, "Retenção ilimitada");
                 let before = now() - days as i64 * 86_400_000;
-                let mut expired = vec![];
-                let _lock = self.locked("purge")?;
                 ensure!(
                     db.all_active(ws)?.is_empty() && db.flows(ws, true)?.is_empty(),
                     "Aguarde o fim das execuções e dos fluxos neste workspace"
                 );
-                for run in db.expired(ws, before)? {
-                    if run.active() || run.finished.is_none_or(|t| t >= before) {
+                let mut eligible = vec![];
+                let mut pinned = 0;
+                let mut referenced = 0;
+                for (run, is_pinned, in_flow) in db.expired(ws, before)? {
+                    if run.active() {
                         continue;
                     }
-                    expired.push(run.id.clone());
-                    if flag(v, "confirm") {
-                        lock(&data.web_previews).remove(&run.id);
-                        snapshot::remove(
-                            &w.root(run.root)?,
-                            &self.dir(&run.id)?,
-                            &self.roots(&run)?.2,
-                        )?;
-                        db.delete(&run.id)?;
+                    if is_pinned {
+                        pinned += 1;
+                    } else if in_flow {
+                        referenced += 1;
+                    } else {
+                        eligible.push(run);
                     }
                 }
-                json!(expired)
+                let ids = eligible.iter().map(|run| &run.id).collect::<Vec<_>>();
+                let token = sha(&serde_json::to_vec(&(ws, days, &ids))?);
+                if a == "purgePreview" {
+                    json!({"workspace":w.name,"retentionDays":days,"attempts":ids,
+                        "pinnedAttempts":pinned,"flowAttempts":referenced,"token":token})
+                } else {
+                    if flag(v, "confirm") {
+                        if let Some(reviewed) = v.get("token") {
+                            ensure!(
+                                reviewed.as_str() == Some(&token),
+                                "O alcance da limpeza mudou. Revise a prévia novamente."
+                            );
+                        }
+                        for run in &eligible {
+                            lock(&data.web_previews).remove(&run.id);
+                            snapshot::remove(
+                                &w.root(run.root)?,
+                                &self.dir(&run.id)?,
+                                &self.roots(run)?.2,
+                            )?;
+                            db.delete(&run.id)?;
+                        }
+                    }
+                    json!(ids)
+                }
             }
             "reconcile" => self.reconcile(&db.run(id)?)?,
             "replay" => json!(self.replay(id)?),

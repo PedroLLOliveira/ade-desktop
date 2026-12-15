@@ -186,6 +186,11 @@ impl Core {
         file.lock()?;
         Ok(file)
     }
+    fn retention_lock(&self, workspace: &str) -> Result<std::fs::File> {
+        valid_id(workspace)?;
+        self.locked(&format!("retention-{workspace}"))
+    }
+
     fn trust_lock(&self, workspace: &str) -> Result<std::fs::File> {
         valid_id(workspace)?;
         self.state_lock(&format!("trust-{workspace}"))
