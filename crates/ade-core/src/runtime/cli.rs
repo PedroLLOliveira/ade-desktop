@@ -1,5 +1,53 @@
-use crate::{api::string, jobs::Job, *};
+use crate::{
+    api::string,
+    interaction::{Interaction, Kind, Reply},
+    jobs::Job,
+    *,
+};
 use anyhow::{bail, ensure};
+
+/// Pergunta do Claude (`AskUserQuestion`) no formato comum de perguntas.
+fn claude_questions(input: &Value) -> Value {
+    let list = input["questions"].as_array().cloned().unwrap_or_default();
+    json!(
+        list.iter()
+            .enumerate()
+            .map(
+                |(i, q)| json!({"id":format!("q{i}"),"header":q["header"],"question":q["question"],
+                "options":q["options"],"isOther":true,"isSecret":false})
+            )
+            .collect::<Vec<_>>()
+    )
+}
+/// Resposta no formato nativo: `answers` indexado pelo texto da pergunta.
+fn claude_answer(input: &Value, answer: &Value) -> Value {
+    let mut answers = serde_json::Map::new();
+    for (i, q) in input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(text) = answer[format!("q{i}")].as_str() {
+            answers.insert(string(q, "question").into(), json!(text));
+        }
+    }
+    let mut updated = input.clone();
+    updated["answers"] = Value::Object(answers);
+    updated
+}
+/// Resposta de controle do Claude. Sem decisão do usuário nada é permitido.
+fn claude_reply(input: &Value, ask: bool, reply: &Reply) -> Value {
+    match reply {
+        Reply::Answer(answer) if ask => {
+            json!({"behavior":"allow","updatedInput":claude_answer(input,answer)})
+        }
+        Reply::Allow if !ask => json!({"behavior":"allow","updatedInput":input}),
+        other => {
+            json!({"behavior":"deny","message":format!("{}. Nada foi executado.",other.refusal())})
+        }
+    }
+}
 
 impl Job {
     pub(crate) async fn cli(&self) -> Result<String> {
@@ -24,6 +72,9 @@ impl Job {
                 if input.has("command") {
                     tools.push("Bash");
                 }
+                let allowed = tools.join(",");
+                // A pergunta ao usuário não é um risco de política: é a própria conversa.
+                tools.push("AskUserQuestion");
                 let tools = tools.join(",");
                 command.extend(
                     [
@@ -32,8 +83,12 @@ impl Job {
                         "--verbose",
                         "--output-format",
                         "stream-json",
+                        "--input-format",
+                        "stream-json",
+                        "--permission-prompt-tool",
+                        "stdio",
                         "--permission-mode",
-                        "dontAsk",
+                        "default",
                         "--strict-mcp-config",
                         "--setting-sources",
                         "user",
@@ -43,8 +98,8 @@ impl Job {
                     ]
                     .map(String::from),
                 );
-                if !tools.is_empty() {
-                    command.extend(["--allowedTools".into(), tools]);
+                if !allowed.is_empty() {
+                    command.extend(["--allowedTools".into(), allowed]);
                 }
                 command.extend(["--max-turns".into(), agent.turns.to_string()]);
                 if !agent.model.is_empty() {
@@ -70,9 +125,15 @@ impl Job {
             }
         }
         let mut p = self.spawn(&command, env)?;
-        p.send(body.as_bytes()).await?;
-        p.send(b"\n").await?;
-        p.stdin.take();
+        if runtime == "claude" {
+            // O canal fica aberto: pedidos de permissão chegam como control_request.
+            p.json(json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":body}]}}))
+                .await?;
+        } else {
+            p.send(body.as_bytes()).await?;
+            p.send(b"\n").await?;
+            p.stdin.take();
+        }
         let mut answer = String::new();
         let mut failed = None;
         let mut received = false;
@@ -95,6 +156,24 @@ impl Job {
                     self.update(|r| r.native_id = Some(id.to_owned()))?;
                 }
                 match kind{
+                    "control_request"=>{
+                        let request=&row["request"];
+                        if string(request,"subtype")=="can_use_tool" {
+                            let tool=string(request,"tool_name");
+                            let ask=tool=="AskUserQuestion";
+                            let reply=self.interact(if ask {
+                                Interaction::new(Kind::Question,"O agente fez uma pergunta",json!({"questions":claude_questions(&request["input"])}))
+                            } else {
+                                Interaction::new(Kind::Approval,&format!("Usar ferramenta {tool}"),json!({"tool":tool,"input":request["input"],"reason":request["description"]}))
+                            }).await?;
+                            let body=claude_reply(&request["input"],ask,&reply);
+                            p.json(json!({"type":"control_response","response":{"subtype":"success","request_id":row["request_id"],"response":body}})).await?;
+                        } else {
+                            self.event("interactionError",json!({"method":request["subtype"],"error":"Requisição de controle do Claude sem suporte na ADE"}))?;
+                            p.json(json!({"type":"control_response","response":{"subtype":"error","request_id":row["request_id"],"error":"Sem suporte na ADE"}})).await?;
+                        }
+                    }
+                    "system" if string(&row,"subtype")=="permission_denied"=>self.event("log",json!({"text":format!("Claude negou {}: {}",row["tool_name"],row["message"])}))?,
                     "assistant"=>{
                         if let Some(blocks)=row["message"]["content"].as_array(){
                             for block in blocks{
@@ -108,6 +187,7 @@ impl Job {
                     }
                     "result"=>{
                         received=true;
+                        p.stdin.take();
                         answer=string(&row,"result").into();
                         if row["is_error"]==true || row["subtype"]!="success" {
                             failed=Some(format!("Claude Code: {} {} {}",row["subtype"],answer,row["errors"]));
@@ -166,5 +246,48 @@ impl Job {
             p.stderr()
         );
         Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_only_allows_what_the_user_allowed() {
+        let input = json!({"command":"ls"});
+        assert_eq!(
+            claude_reply(&input, false, &Reply::Allow),
+            json!({"behavior":"allow","updatedInput":input})
+        );
+        for reply in [Reply::Deny, Reply::Expired, Reply::Cancelled] {
+            let out = claude_reply(&input, false, &reply);
+            assert_eq!(out["behavior"], "deny", "{reply:?}");
+            assert!(
+                out["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Nada foi executado")
+            );
+        }
+        // Responder uma ferramenta comum com texto não vale como permissão.
+        assert_eq!(
+            claude_reply(&input, false, &Reply::Answer(json!({})))["behavior"],
+            "deny"
+        );
+        assert_eq!(
+            claude_reply(&input, true, &Reply::Allow)["behavior"],
+            "deny"
+        );
+    }
+
+    #[test]
+    fn claude_question_round_trip_uses_the_question_text() {
+        let input = json!({"questions":[{"question":"Qual cor?","header":"Cor","options":[{"label":"Azul"}]}]});
+        let shown = claude_questions(&input);
+        assert_eq!(shown[0]["id"], "q0");
+        assert_eq!(shown[0]["isOther"], true);
+        let out = claude_reply(&input, true, &Reply::Answer(json!({"q0":"Azul"})));
+        assert_eq!(out["updatedInput"]["answers"], json!({"Qual cor?":"Azul"}));
     }
 }

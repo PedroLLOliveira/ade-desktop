@@ -8,21 +8,23 @@ use std::{fs, os::unix::fs::PermissionsExt, sync::Once, time::Duration};
 
 static PATH: Once = Once::new();
 
-/// Coloca um `codex` falso à frente do PATH deste binário de testes.
-fn fake_codex() {
+/// Coloca um `codex` e um `claude` falsos à frente do PATH deste binário de testes.
+fn fake_cli() {
     PATH.call_once(|| {
         let dir = std::env::temp_dir().join(format!("ade-fake-codex-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let script = dir.join("codex");
-        fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\nexec node {}/../../tests/fixtures/codex-app-server.mjs \"$@\"\n",
-                env!("CARGO_MANIFEST_DIR")
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        for (name, fixture) in [("codex", "codex-app-server"), ("claude", "claude-stream")] {
+            let script = dir.join(name);
+            fs::write(
+                &script,
+                format!(
+                    "#!/bin/sh\nexec node {}/../../tests/fixtures/{fixture}.mjs \"$@\"\n",
+                    env!("CARGO_MANIFEST_DIR")
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         let path = std::env::var_os("PATH").unwrap_or_default();
         let mut paths = vec![dir];
         paths.extend(std::env::split_paths(&path));
@@ -35,10 +37,14 @@ struct Setup {
     _tmp: tempfile::TempDir,
     core: Core,
     workspace: String,
+    runtime: String,
 }
 impl Setup {
     async fn new(interaction_timeout: u64) -> Result<Self> {
-        fake_codex();
+        Self::with("codex", interaction_timeout).await
+    }
+    async fn with(runtime: &str, interaction_timeout: u64) -> Result<Self> {
+        fake_cli();
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("app");
         fs::create_dir(&root)?;
@@ -48,7 +54,7 @@ impl Setup {
         let ws = w["id"].as_str().unwrap().to_string();
         core.dispatch("trust", json!({"workspace":ws,"trusted":true}))
             .await?;
-        let config = json!({"agents":[{"id":"codex","name":"Codex","runtime":"codex",
+        let config = json!({"agents":[{"id":"agent","name":"Agente","runtime":runtime,
             "interactionTimeout":interaction_timeout}]});
         core.dispatch("saveConfig", json!({"workspace":ws,"config":config}))
             .await?;
@@ -56,6 +62,7 @@ impl Setup {
             _tmp: tmp,
             core,
             workspace: ws,
+            runtime: runtime.into(),
         })
     }
     fn start(&self, prompt: &str) -> Result<String> {
@@ -63,8 +70,8 @@ impl Setup {
             .core
             .start(Request {
                 workspace: self.workspace.clone(),
-                agent: "codex".into(),
-                runtime: "codex".into(),
+                agent: "agent".into(),
+                runtime: self.runtime.clone(),
                 prompt: prompt.into(),
                 mode: Mode::Isolated,
                 ..Request::default()
@@ -236,5 +243,50 @@ async fn cancelling_while_waiting_closes_the_request() -> Result<()> {
     })
     .await?;
     assert_eq!(decision["state"], "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_tool_permission_and_question_use_the_same_contract() -> Result<()> {
+    let s = Setup::with("claude", 300).await?;
+    let id = s.start("criar issue")?;
+    let ask = s.pending(&id).await?;
+    assert_eq!(ask["kind"], "approval");
+    assert_eq!(ask["request"]["tool"], "Bash");
+    s.core
+        .dispatch("respond", json!({"id":ask["id"],"allow":true}))
+        .await?;
+    assert_eq!(s.finish(&id).await?, "comando executado");
+
+    let id = s.start("pergunta")?;
+    let ask = s.pending(&id).await?;
+    assert_eq!(ask["kind"], "question");
+    s.core
+        .dispatch("respond", json!({"id":ask["id"],"answer":{"q0":"Azul"}}))
+        .await?;
+    assert_eq!(s.finish(&id).await?, "resposta:Azul");
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_refusal_and_expiry_tell_the_agent_why() -> Result<()> {
+    let s = Setup::with("claude", 300).await?;
+    let id = s.start("criar issue")?;
+    let ask = s.pending(&id).await?;
+    s.core
+        .dispatch("respond", json!({"id":ask["id"],"allow":false}))
+        .await?;
+    let answer = s.finish(&id).await?;
+    assert!(
+        answer.starts_with("negado:") && answer.contains("recusou"),
+        "{answer}"
+    );
+
+    let s = Setup::with("claude", 1).await?;
+    let id = s.start("criar issue")?;
+    s.pending(&id).await?;
+    let answer = s.finish(&id).await?;
+    assert!(answer.contains("expirou"), "{answer}");
+    assert_eq!(s.decision(&id).await?["state"], "expired");
     Ok(())
 }
