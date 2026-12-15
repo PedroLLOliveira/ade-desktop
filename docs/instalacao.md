@@ -1,6 +1,6 @@
 # Instalar a ADE Desktop por download direto
 
-Baixe o instalador da sua plataforma e o arquivo `SHA256SUMS` da mesma versão. A distribuição inicial por download direto usa os artefatos da página de versões. As notas de cada versão informam quais pacotes foram assinados e quais plataformas passaram na homologação. [Versões da ADE Desktop](https://github.com/PedroLLOliveira/ade-desktop/releases)
+Baixe o instalador da sua plataforma e o arquivo `SHA256SUMS` da mesma versão, na página oficial da ADE. Guarde os nomes e os hashes dos arquivos que efetivamente instalou. A distribuição inicial por download direto usa os artefatos da página de versões. As notas de cada versão informam quais pacotes foram assinados e quais plataformas passaram na homologação. [Versões da ADE Desktop](https://github.com/PedroLLOliveira/ade-desktop/releases)
 
 | Plataforma | Instalador e CLI |
 | --- | --- |
