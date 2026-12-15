@@ -1,6 +1,6 @@
 # Referência de desempenho no Linux
 
-A referência usa os binários da ADE compilados a partir de `d66d0f23e8b96aac811b57f9538594f7138a9fda` em perfil `release`, com Rust 1.96.1 e Node 22.13.1. A máquina foi um Acer Aspire A515-57 com Intel Core i5-12450H, 12 CPUs lógicas e 19,24 GiB de RAM, rodando Ubuntu 24.04.5 LTS x86-64 e kernel 7.0.0-44-generic. A janela Tauri usou WebKitGTK em Xvfb a 1600 × 1000 com 24 bits. As amostras foram coletadas no checkout indicado com os roteiros desta PR em desenvolvimento. Os checksums identificam o par de binários.
+A referência usa os binários da ADE compilados a partir de `d66d0f23e8b96aac811b57f9538594f7138a9fda` em perfil `release`, com Rust 1.96.1 e Node 22.13.1. A máquina foi um Acer Aspire A515-57 com Intel Core i5-12450H, 12 CPUs lógicas e 19,24 GiB de RAM, rodando Ubuntu 24.04.5 LTS x86-64 e kernel 7.0.0-44-generic. A janela Tauri usou WebKitGTK em Xvfb a 1600 × 1000 com 24 bits. As amostras foram coletadas no checkout indicado com os roteiros desta PR em desenvolvimento. Houve outras validações locais durante parte da coleta. Os checksums identificam o par de binários.
 
 | Métrica | Meta | Órbita | Órbita + 6.000 arquivos |
 | --- | ---: | ---: | ---: |
