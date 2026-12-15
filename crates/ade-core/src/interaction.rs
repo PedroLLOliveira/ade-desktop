@@ -6,7 +6,7 @@
 //! desfecho como evento `decision`, com o estado final do pedido:
 //! `approved`, `denied`, `answered`, `expired` ou `cancelled`.
 use crate::{jobs::Job, *};
-use anyhow::bail;
+use anyhow::{bail, ensure};
 use std::time::Duration;
 
 /// Natureza do pedido. O contrato de resposta de cada tipo é:
@@ -96,9 +96,19 @@ impl Reply {
 impl Core {
     /// Entrega a resposta do usuário ao pedido pendente.
     pub fn respond(&self, id: &str, reply: Reply) -> Result<()> {
-        let (run, tx) = lock(&self.0.approvals)
-            .remove(id)
-            .context("Autorização expirada")?;
+        let (run, tx) = {
+            let mut approvals = lock(&self.0.approvals);
+            let (run, _) = approvals.get(id).context(
+                "Pedido já resolvido ou indisponível nesta instância. Use a janela ou CLI que iniciou a tentativa.",
+            )?;
+            ensure!(
+                lock(&self.0.jobs)
+                    .get(run)
+                    .is_some_and(|token| !token.is_cancelled()),
+                "A tentativa está sendo encerrada"
+            );
+            approvals.remove(id).unwrap()
+        };
         let mut data = json!({"id":id,"allow":reply.allowed(),"state":reply.state()});
         if reply == Reply::AllowSession {
             data["scope"] = json!("session");
@@ -131,9 +141,10 @@ impl Job {
             "permission",
             json!({"id":id,"title":request.title,"request":request.payload,
                 "kind":request.kind.as_str(),"options":request.options,
-                "state":"pending","expires":now()+(limit as i64)*1000}),
+                "state":"pending","expires":now()+(limit as i64)*1000,"ownerPid":std::process::id()}),
         )?;
         let reply = tokio::select! {
+            biased;
             _ = self.cancel.cancelled() => Reply::Cancelled,
             answer = tokio::time::timeout(Duration::from_secs(limit), rx) => match answer {
                 Ok(Ok(reply)) => reply,

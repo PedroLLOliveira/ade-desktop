@@ -4,6 +4,7 @@ use std::{collections::BTreeMap, fs, time::Duration};
 
 #[derive(Clone, Default)]
 pub(crate) struct Origin {
+    pub id: Option<String>,
     pub parent: Option<String>,
     pub flow: Option<String>,
     pub step: Option<String>,
@@ -43,9 +44,9 @@ impl Core {
             .filter(|r| input.blocked.is_empty() && !r.active())
             .map(|r| self.before_retry(r))
             .transpose()?;
-        let id = uid();
+        let id = origin.id.unwrap_or_else(uid);
         let dir = self.dir(&id)?;
-        fs::create_dir_all(&dir)?;
+        fs::create_dir(&dir)?;
         let owner = fs::File::create(dir.join("owner.lock"))?;
         owner.try_lock()?;
         let session = prev
@@ -72,6 +73,7 @@ impl Core {
                 .unwrap_or_else(|| prev.as_ref().map_or(1, |p| p.attempt + 1)),
             previous: prev.as_ref().map(|p| p.id.clone()),
             parent: origin.parent,
+            dispatched: origin.flow.as_ref().map(|_| false),
             flow: origin.flow,
             step: origin.step,
             replayed_from: origin.replay,
@@ -93,6 +95,7 @@ impl Core {
         let cancel = run
             .parent
             .as_ref()
+            .or(run.flow.as_ref())
             .and_then(|id| {
                 lock(&self.0.jobs)
                     .get(id)
@@ -122,12 +125,18 @@ impl Core {
         )?;
         lock(&self.0.jobs).insert(id, cancel);
         tokio::spawn(async move {
-            let result = job.execute().await;
+            let mut result = job.execute().await;
             if job.input.environment.remote()
                 && job.dir.join("remote-base.json").exists()
                 && let Err(err) = job.remote_end().await
             {
                 let _ = job.event("remoteError", json!({"error":format!("{err:#}")}));
+                if lock(&job.run).flow.is_some() {
+                    let _ = job.update(|r| r.remote_unconfirmed = true);
+                    result = result.and(Err(
+                        err.context("O ambiente remoto não confirmou o estado final")
+                    ));
+                }
             }
             let worker = job.clone();
             let finished = tokio::task::spawn_blocking(move || worker.finish(result)).await;
@@ -210,7 +219,10 @@ impl Job {
     pub fn event(&self, kind: &str, value: Value) -> Result<()> {
         self.core.event(&self.id, kind, value)
     }
-    pub fn spawn(&self, argv: &[String], env: BTreeMap<String, String>) -> Result<Process> {
+    pub fn spawn(&self, argv: &[String], mut env: BTreeMap<String, String>) -> Result<Process> {
+        if lock(&self.run).flow.is_some() {
+            env.insert("ADE_OPERATION_ID".into(), self.id.clone());
+        }
         let spec = self.input.environment.build(
             &self.work,
             argv,
@@ -314,6 +326,16 @@ impl Job {
             bail!("Cancelada");
         }
         let task = async {
+            if lock(&self.run).flow.is_some() {
+                let job = self.clone();
+                tokio::task::spawn_blocking(move || {
+                    let run = lock(&job.run).clone();
+                    job.core.recheck_flow_dispatch(&run, &job.input)
+                })
+                .await?
+                .map_err(|err| anyhow::anyhow!("BLOQUEADA: {err:#}"))?;
+                self.update(|r| r.dispatched = Some(true))?;
+            }
             let answer = self.runtime().await?;
             ensure!(!self.cancel.is_cancelled(), "Cancelada pelo usuário");
             fs::write(self.dir.join("result.md"), &answer)?;
@@ -434,6 +456,11 @@ impl Job {
             fingerprint.extend(error.as_bytes());
         }
         fingerprint.extend(status.as_bytes());
+        let artifact_hash = if status == "completed" && lock(&self.run).flow.is_some() {
+            Some(self.core.flow_artifact_hash(&self.id, true)?)
+        } else {
+            None
+        };
         self.event(status, json!({"error":error}))?;
         self.update(|r| {
             r.status = status.into();
@@ -441,11 +468,53 @@ impl Job {
             r.summary = summary;
             r.finished = Some(now());
             r.fingerprint = Some(sha(&fingerprint));
+            r.artifact_hash = artifact_hash;
         })
     }
 }
 
 impl Core {
+    pub(crate) fn flow_artifact_hash(&self, id: &str, sync: bool) -> Result<String> {
+        let dir = self.dir(id)?;
+        let mut manifest = BTreeMap::new();
+        for name in [
+            "input.json",
+            "result.md",
+            "base.json",
+            "changes.json",
+            "patch.diff",
+            "checks.json",
+            "remote-base.json",
+            "remote-end.json",
+        ] {
+            match fs::OpenOptions::new()
+                .read(true)
+                .write(sync)
+                .open(dir.join(name))
+            {
+                Ok(mut file) => {
+                    let mut digest = Sha256::new();
+                    std::io::copy(&mut file, &mut digest)?;
+                    if sync {
+                        file.sync_all()?;
+                    }
+                    manifest.insert(name, format!("{:x}", digest.finalize()));
+                }
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::NotFound
+                        && !matches!(name, "input.json" | "result.md") => {}
+                Err(err) => {
+                    return Err(err).with_context(|| format!("Artefato {name} da tentativa {id}"));
+                }
+            }
+        }
+        #[cfg(unix)]
+        if sync {
+            fs::File::open(&dir)?.sync_all()?;
+        }
+        Ok(sha(&serde_json::to_vec(&manifest)?))
+    }
+
     pub(crate) async fn verify_at(
         &self,
         id: &str,

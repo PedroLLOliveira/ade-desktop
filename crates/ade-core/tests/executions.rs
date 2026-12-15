@@ -383,12 +383,14 @@ async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
     let id = start["id"].as_str().unwrap();
     let waiting = flow_state(&s, id, "waiting").await?;
     assert_eq!(waiting["nodes"]["write"]["state"], "approval");
-    s.core
-        .dispatch(
-            "flowApprove",
-            json!({"workspace":s.workspace,"id":id,"step":"write","allow":true}),
-        )
-        .await?;
+    let other = Core::silent(&s.home)?;
+    let decision = json!({"workspace":s.workspace,"id":id,"step":"write",
+        "approval":waiting["nodes"]["write"]["approvalId"],"allow":true});
+    let (left, right) = tokio::join!(
+        s.core.dispatch("flowApprove", decision.clone()),
+        other.dispatch("flowApprove", decision),
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
     let done = flow_state(&s, id, "completed").await?;
     let info = s
         .core
@@ -525,7 +527,7 @@ async fn flow_contract_freezes_the_executor_and_rechecks_acp_before_prompt() -> 
     s.core
         .dispatch(
             "flowApprove",
-            json!({"workspace":workspace,"id":id,"step":"work","allow":true}),
+            json!({"workspace":workspace,"id":id,"step":"work","approval":waiting["nodes"]["work"]["approvalId"],"allow":true}),
         )
         .await?;
     let stopped = flow_state(&s, id, "failed").await?;
@@ -581,6 +583,44 @@ async fn flow_contract_freezes_the_executor_and_rechecks_acp_before_prompt() -> 
             .runtime,
         "b"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn queued_flow_approval_cannot_authorize_a_different_checkout() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let ws = &s.workspace;
+    let core = &s.core;
+    let mut cfg = core.dispatch("workspace", json!({"workspace":ws})).await?["config"].clone();
+    cfg["policy"]["concurrency"] = json!(1);
+    core.dispatch("saveConfig", json!({"workspace":ws,"config":cfg}))
+        .await?;
+    let occupying = core.start(s.request("slow"))?;
+    let spec = json!({"id":"queue","version":2,"name":"Fila","timeout":25,"steps":[
+        {"id":"work","name":"Trabalho","task":s.request("a"),"after":[],"condition":"success","approval":true,"attempts":1}
+    ]});
+    let flow = core
+        .dispatch("flowStart", json!({"workspace":ws,"spec":spec}))
+        .await?;
+    let id = flow["id"].as_str().unwrap();
+    let waiting = flow_state(&s, id, "waiting").await?;
+    let approval = &waiting["nodes"]["work"]["approvalId"];
+    core.dispatch(
+        "flowApprove",
+        json!({"workspace":ws,"id":id,"step":"work","approval":approval,"allow":true}),
+    )
+    .await?;
+    let queued = flow_state(&s, id, "running").await?;
+    assert_eq!(&queued["nodes"]["work"]["run"], approval);
+    let run = approval.as_str().unwrap();
+    assert_eq!(core.run(run)?.status, "queued");
+    fs::write(s.root.join("app.txt"), "Alteração feita após a aprovação")?;
+    core.cancel(&occupying.id)?;
+    flow_state(&s, id, "failed").await?;
+    let blocked = core.run(run)?;
+    assert_eq!(blocked.status, "blocked");
+    assert_eq!(blocked.dispatched, Some(false));
+    assert!(blocked.error.unwrap().contains("checkout mudou"));
     Ok(())
 }
 
@@ -739,6 +779,143 @@ async fn interrupted_flow_and_orphaned_run_recover_without_an_automatic_retry() 
             .len(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn checkpoints_keep_confirmed_outputs_and_require_reconciliation_before_replay() -> Result<()>
+{
+    let s = Setup::new(false).await?;
+    let core = &s.core;
+    let ws = &s.workspace;
+    let effects = s.home.join("effect");
+    let attempts = s.home.join("attempts");
+    let mut cfg = core.dispatch("workspace", json!({"workspace":ws})).await?["config"].clone();
+    cfg["adapters"].as_array_mut().unwrap().push(json!({
+        "id":"effect","name":"Efeito simulado","kind":"cli","command":[
+            "sh","-ec",
+            "cat >/dev/null; printf '%s\\n' \"$ADE_OPERATION_ID\" >> \"$2\"; (set -C; printf '%s' \"$ADE_OPERATION_ID\" > \"$1\") 2>/dev/null || true; echo Confirmado",
+            "effect",effects,attempts
+        ]
+    }));
+    core.dispatch("saveConfig", json!({"workspace":ws,"config":cfg}))
+        .await?;
+    let step = |id: &str, runtime: &str, after: Vec<&str>, approval: bool| json!({"id":id,"name":id,"task":s.request(runtime),"after":after,"condition":"success","approval":approval,"attempts":1});
+    let spec = json!({"id":"crash","version":2,"name":"Falhas de persistência","timeout":25,"steps":[
+        step("sibling","a",vec![],false),step("effect","effect",vec![],false),
+        step("before","b",vec![],true),step("consumer","a",vec!["effect","sibling"],true)
+    ]});
+    let started = core
+        .dispatch("flowStart", json!({"workspace":ws,"spec":spec}))
+        .await?;
+    let id = started["id"].as_str().unwrap();
+    let mut checkpoint = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let b = flow_state(&s, id, "waiting").await?;
+            if b["nodes"]["consumer"]["state"] == "approval" {
+                break Ok::<_, anyhow::Error>(b);
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await??;
+    let old_approval = checkpoint["nodes"]["consumer"]["approvalId"].clone();
+    let original = checkpoint["nodes"]["sibling"]["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let effect = fs::read_to_string(&effects)?;
+    assert_eq!(checkpoint["nodes"]["effect"]["run"], effect);
+    core.cancel(id)?;
+    flow_state(&s, id, "cancelled").await?;
+    core.close().await;
+
+    // Leave the three records created by a crash before dispatch, after an effect,
+    // and after the run was committed but before the graph consumed its result.
+    let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
+    let mut interrupted = core.run(&effect)?;
+    interrupted.status = "running".into();
+    interrupted.pid = None;
+    interrupted.finished = None;
+    db.execute(
+        "UPDATE runs SET data=?1,status='running' WHERE id=?2",
+        rusqlite::params![json!(interrupted).to_string(), effect],
+    )?;
+    checkpoint["nodes"]["effect"]["state"] = json!("dispatching");
+    checkpoint["nodes"]["sibling"]["state"] = json!("running");
+    let intent = ade_core::uid();
+    checkpoint["nodes"]["before"]["state"] = json!("dispatching");
+    checkpoint["nodes"]["before"]["run"] = json!(intent);
+    checkpoint["nodes"]["before"]["runs"] = json!([intent]);
+    db.execute(
+        "UPDATE state SET data=?1 WHERE workspace=?2 AND key=?3",
+        rusqlite::params![checkpoint.to_string(), ws, format!("flow:{id}")],
+    )?;
+
+    let other = Core::silent(&s.home)?;
+    let recovery = flow_state(&s, id, "interrupted").await?;
+    assert_eq!(recovery["nodes"]["effect"]["state"], "uncertain");
+    assert_eq!(recovery["nodes"]["sibling"]["state"], "completed");
+    assert_eq!(recovery["nodes"]["before"]["state"], "interrupted");
+    assert_eq!(fs::read_to_string(&attempts)?.lines().count(), 1);
+    let request = json!({"workspace":ws,"id":id});
+    assert!(core.dispatch("flowResume", request.clone()).await.is_err());
+    assert!(
+        core.dispatch(
+            "flowStart",
+            json!({"workspace":ws,"id":id,"step":"effect","spec":spec})
+        )
+        .await
+        .is_err()
+    );
+    let reviews = other.dispatch("flowReconcile", request).await?;
+    let reviewed =
+        json!({"workspace":ws,"id":id,"decisions":{"effect":reviews["effect"]["token"]}});
+    let (owner, competitor) = tokio::join!(
+        core.dispatch("flowResume", reviewed.clone()),
+        other.dispatch("flowResume", reviewed),
+    );
+    assert_ne!(owner.is_ok(), competitor.is_ok());
+    let wait = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let state = flow_state(&s, id, "waiting").await?;
+            if state["nodes"]["consumer"]["state"] == "approval" {
+                break Ok::<_, anyhow::Error>(state);
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await??;
+    assert_eq!(wait["nodes"]["sibling"]["state"], "reused");
+    assert_eq!(wait["nodes"]["sibling"]["run"], original);
+    assert_eq!(fs::read_to_string(&effects)?, effect);
+    assert_eq!(fs::read_to_string(&attempts)?.lines().count(), 2);
+    assert!(other.dispatch("flowApprove", json!({"workspace":ws,"id":id,"step":"consumer","approval":old_approval,"allow":true})).await.is_err());
+    for step in ["before", "consumer"] {
+        core.dispatch(
+            "flowApprove",
+            json!({"workspace":ws,"id":id,"step":step,
+            "approval":wait["nodes"][step]["approvalId"],"allow":true}),
+        )
+        .await?;
+    }
+    let done = flow_state(&s, id, "completed").await?;
+    assert_eq!(done["nodes"]["before"]["runs"][0], intent);
+    assert!(core.run(&intent).is_err());
+    let mut broken = done.clone();
+    broken["status"] = json!("interrupted");
+    let changed = broken["nodes"]["effect"]["run"].as_str().unwrap();
+    fs::remove_file(s.home.join("runs").join(changed).join("result.md"))?;
+    db.execute(
+        "UPDATE state SET data=?1 WHERE workspace=?2 AND key=?3",
+        rusqlite::params![broken.to_string(), ws, format!("flow:{id}")],
+    )?;
+    core.dispatch("flowResume", json!({"workspace":ws,"id":id}))
+        .await?;
+    let failed = flow_state(&s, id, "failed").await?;
+    assert_eq!(failed["nodes"]["effect"]["state"], "invalid");
+    assert_eq!(failed["nodes"]["consumer"]["state"], "invalid");
+    assert_eq!(failed["nodes"]["sibling"]["run"], original);
     Ok(())
 }
 
