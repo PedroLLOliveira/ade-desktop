@@ -9,8 +9,8 @@ from pathlib import Path
 
 import asyncssh
 from driver import CLI, Client
-from sdk import VERIFY_FILE, configure, files
 from remote_recovery import INTERRUPT, recover
+from sdk import VERIFY_FILE, configure, files, revoke
 
 
 async def main(tmp):
@@ -126,6 +126,7 @@ async def main(tmp):
                     lambda verify: verify(),
                     lambda: asyncio.run_coroutine_threadsafe(restore(), loop).result(),
                 )
+                revoke(c, destination, target)
                 print(
                     "OK cliente OpenSSH, sessão efêmera com chave exclusiva, diretório com espaços e apóstrofos"
                 )

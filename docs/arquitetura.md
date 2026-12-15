@@ -139,6 +139,8 @@ O preview serve builds estáticos locais. A extensão para ambientes remotos dep
 
 ## Dados e limites
 
+Consulte [backup e restauração](backup.md) para copiar os dados locais ou recuperar um histórico em outro diretório.
+
 A CLI informa o caminho de dados em `bootstrap.home`. No Linux o padrão usual é `~/.local/share/ade-desktop`. `ADE_HOME` escolhe outro diretório. Mantenha-o fora do projeto que será analisado. O banco `ade.sqlite3` guarda metadados e estado. A pasta `runs/<id>/` guarda os artefatos disponíveis, incluindo `input.json`, `base.json`, `result.md` e `checks.json`. O layout conserva caminhos de abas locais. Salve os buffers para preservar o texto ao encerrar.
 
 **Conteúdo sensível.** Arquivos, prompts, respostas, diffs, logs, testes, comentários e exemplos do laboratório podem conter dados privados em texto claro. Chaves do Runtime ADE são armazenadas no cofre do sistema, vinculadas à referência e à URL do provedor. CLIs externos controlam a própria autenticação e podem ler o ambiente do usuário. Evite incluir segredos em prompts, argumentos ou arquivos de configuração. Leia o conteúdo revisável antes de exportar em `ade.run/1` ou criar um caso de regressão.

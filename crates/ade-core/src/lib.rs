@@ -1,5 +1,6 @@
 //! Núcleo compartilhado pela janela Tauri e pela CLI do ADE.
 mod api;
+pub mod backup;
 mod context;
 mod evaluation;
 mod files;
@@ -81,6 +82,7 @@ pub fn default_home() -> Result<PathBuf> {
 #[derive(Clone)]
 pub struct Core(Arc<Inner>);
 struct Inner {
+    _backup_lock: std::fs::File,
     home: PathBuf,
     db: store::Store,
     emit: Emit,
@@ -110,8 +112,11 @@ impl Core {
             }
             std::fs::set_permissions(home.join("runs"), std::fs::Permissions::from_mode(0o700))?;
         }
+        let backup_lock = backup::lock_file(&home, "backup")?;
+        backup_lock.lock_shared()?;
         let db = store::Store::new(&home)?;
         let core = Self(Arc::new(Inner {
+            _backup_lock: backup_lock,
             home,
             db,
             emit,
@@ -182,6 +187,32 @@ impl Core {
         let file = self.state_lock(name)?;
         file.lock()?;
         Ok(file)
+    }
+    fn retention_lock(&self, workspace: &str) -> Result<std::fs::File> {
+        valid_id(workspace)?;
+        self.locked(&format!("retention-{workspace}"))
+    }
+
+    fn trust_lock(&self, workspace: &str) -> Result<std::fs::File> {
+        valid_id(workspace)?;
+        self.state_lock(&format!("trust-{workspace}"))
+    }
+    async fn trust_lease(&self, workspace: &str) -> Result<std::fs::File> {
+        let gate = self.trust_lock(workspace)?;
+        tokio::task::spawn_blocking(move || {
+            gate.lock_shared()?;
+            Ok(gate)
+        })
+        .await?
+    }
+    fn require_epoch(&self, workspace: &str, epoch: u64) -> Result<()> {
+        let current = self.0.db.workspace(workspace)?;
+        current.require_trust()?;
+        anyhow::ensure!(
+            current.trust_epoch == epoch,
+            "A confiança do workspace mudou. Revise a ação novamente."
+        );
+        Ok(())
     }
     fn dir(&self, id: &str) -> Result<PathBuf> {
         valid_id(id)?;

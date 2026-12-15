@@ -56,6 +56,7 @@ impl Core {
     }
 
     pub(crate) async fn compose_async(&self, request: Request) -> Result<Input> {
+        let trust_epoch = self.0.db.workspace(&request.workspace)?.trust_epoch;
         ensure!(request.sources.len() <= 64, "Máximo de 64 documentos");
         let mut documents: Vec<Document> = Vec::new();
         let mut bytes = 0;
@@ -97,8 +98,15 @@ impl Core {
             });
         }
         let core = self.clone();
-        tokio::task::spawn_blocking(move || core.compose_with_attachments(request, &documents))
-            .await?
+        tokio::task::spawn_blocking(move || {
+            let input = core.compose_with_attachments(request, &documents)?;
+            ensure!(
+                input.trust_epoch == trust_epoch,
+                "A confiança do workspace mudou. Revise a ação novamente."
+            );
+            Ok(input)
+        })
+        .await?
     }
 
     fn compose_with_attachments(
@@ -106,6 +114,8 @@ impl Core {
         request: Request,
         attachments: &[Document],
     ) -> Result<Input> {
+        let gate = self.trust_lock(&request.workspace)?;
+        gate.lock_shared()?;
         let ws = self.0.db.workspace(&request.workspace)?;
         ws.root(request.root)?;
         ensure!(
@@ -171,7 +181,10 @@ impl Core {
         if !matches!(runtime, "claude" | "codex" | "builtin" | "opencode") && adapter.is_none() {
             blocked.push(format!("Runtime não configurado: {runtime}"));
         }
-        if request.mode == Mode::Direct && !request.direct_approved {
+        if request.mode == Mode::Direct
+            && (!request.direct_approved
+                || request.direct_trust_epoch.unwrap_or_default() != ws.trust_epoch)
+        {
             blocked.push("Confirme o uso do checkout atual.".into());
         }
         if request.mode != Mode::Read && !policy.write {
@@ -357,7 +370,7 @@ impl Core {
             let (origin, document) = if let Some(id) = &source.remote {
                 let folder = ws.root(source.root)?;
                 let env = config.env(id)?;
-                let key = remote::destination_key(&ws.id, &folder, &env)?;
+                let key = remote::destination_key(&ws, &folder, &env)?;
                 ensure!(
                     source.remote_key.as_ref() == Some(&key),
                     "O destino do documento mudou"
@@ -413,6 +426,7 @@ impl Core {
                 if prev.runtime == runtime
                     && prev.environment == environment.id
                     && prev.root == request.root
+                    && self.input(&prev.id)?.trust_epoch == ws.trust_epoch
                 {
                     native_id = prev.native_id;
                 }
@@ -493,6 +507,7 @@ impl Core {
         composed.push_str(&format!("\nTarefa:\n{}\n", request.prompt));
         ensure!(composed.len() <= 2 * 1024 * 1024, "Contexto acima de 2 MiB");
         let mut input = Input {
+            trust_epoch: ws.trust_epoch,
             request,
             agent,
             environment,

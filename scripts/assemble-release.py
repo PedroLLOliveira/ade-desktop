@@ -1,97 +1,232 @@
-"""Collect the tested Linux, Windows and SDK packages in a local release directory."""
+"""Build and verify distribution assets from an exact Git tag."""
 
+import argparse
 import hashlib
+import io
 import json
-import shutil
+import platform
+import os
+import re
 import subprocess
+import tarfile
+import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "artifacts"
-RELEASE = ROOT / "target/release"
-WINDOWS = ROOT / "target/x86_64-pc-windows-gnu/release"
+PREFIX = "ade-desktop/"
+PLATFORMS = ("linux-x64", "windows-x64", "macos-arm64")
+VERSION = r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:alpha|beta|rc)\.(?:0|[1-9]\d*))?"
+BLOCKED = {".git", ".local", "artifacts", "dist", "target", "node_modules", "runs", "__pycache__"}
+SENSITIVE = {".db", ".sqlite", ".sqlite3", ".key", ".pem", ".pfx", ".p12", ".log"}
 
 
-def sources():
-    listed = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
-        cwd=ROOT,
-    )
-    for path in sorted(set(listed.decode().strip("\0").split("\0"))):
-        file = ROOT / path
-        parts = Path(path).parts
-        if not file.is_file():
+def run(*args):
+    return subprocess.check_output(args, cwd=ROOT)
+
+
+def git(*args):
+    return run("git", *args)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_tag(tag, commit):
+    require(re.fullmatch(VERSION, tag), "Tag de versão inválida")
+    actual = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").decode().strip()
+    require(actual == commit, "A tag aponta para outro commit")
+
+
+def tree(commit):
+    files = {}
+    names = set()
+    for record in git("ls-tree", "-rz", "--full-tree", commit).split(b"\0"):
+        if not record:
             continue
-        if file.is_symlink() or not file.resolve().is_relative_to(ROOT):
-            raise ValueError(f"Link inesperado em {path}")
-        if set(parts).intersection(
-            {
-                ".git",
-                "node_modules",
-                "dist",
-                "target",
-                ".local",
-                "artifacts",
-                "__pycache__",
-            }
-        ):
-            raise ValueError(f"Arquivo de trabalho inesperado em {path}")
-        if file.name.startswith(".env") or file.suffix in {
-            ".pem",
-            ".key",
-            ".sqlite3",
-            ".log",
-            ".db",
-        }:
-            raise ValueError(f"Revise o arquivo antes de empacotar {path}")
-        yield file
+        metadata, name = record.split(b"\t", 1)
+        mode, kind, oid = metadata.decode().split()
+        name = name.decode()
+        path = PurePosixPath(name.lower())
+        require(
+            kind == "blob" and mode in {"100644", "100755"}
+            and not BLOCKED.intersection(path.parts)
+            and not any(c in name for c in "\\:\n\r")
+            and not path.name.startswith((".env", "id_rsa", "id_ed25519"))
+            and path.name not in {"credentials.json", "secrets.json", ".npmrc"}
+            and path.suffix not in SENSITIVE and name.casefold() not in names,
+            f"Arquivo inesperado na tag: {name}",
+        )
+        names.add(name.casefold())
+        files[name] = (mode, oid)
+    return files
 
 
-def version(directory):
-    return json.loads((ROOT / directory / "package.json").read_text())["version"]
-
-
-def main():
-    OUT.mkdir(exist_ok=True)
-    app = version(".")
-    sdk = OUT / f"ade-exemplo-adaptadores-{version('examples/sdk')}.tgz"
-    assert sdk.is_file(), "Execute npm run package:sdk"
-    binaries = [
-        RELEASE / "ade",
-        RELEASE / "ade-desktop",
-        RELEASE / f"bundle/deb/ADE_{app}_amd64.deb",
-        WINDOWS / f"bundle/nsis/ADE_{app}_x64-setup.exe",
-    ]
-    for file in binaries:
-        assert file.is_file() and file.stat().st_size > 0, file
-        shutil.copy2(file, OUT / file.name)
-    archive = OUT / f"ADE_{app}_source.zip"
-    with zipfile.ZipFile(archive, mode="w", compression=zipfile.ZIP_DEFLATED) as zipped:
-        for file in sources():
-            zipped.write(file, Path("ade-desktop") / file.relative_to(ROOT))
+def verify_source(archive, commit):
+    files = tree(commit)
+    algorithm = git("rev-parse", "--show-object-format").decode().strip()
     with zipfile.ZipFile(archive) as zipped:
-        assert zipped.testzip() is None
-        paths = set(zipped.namelist())
-        for path in (
-            "README.md",
-            "package-lock.json",
-            "Cargo.lock",
-            "docs/plano-tecnico.md",
-            "src-tauri/src/main.rs",
-            "examples/orbita/.ade/config.json",
-            "examples/orbita/.ade/skills/revisao/SKILL.md",
-        ):
-            assert "ade-desktop/" + path in paths, path
-        print(f"Fonte verificada com {len(paths)} arquivos")
-    checksums = []
-    for file in sorted([sdk, archive] + [OUT / binary.name for binary in binaries]):
-        with file.open("rb") as stream:
-            sha = hashlib.file_digest(stream, "sha256").hexdigest()
-        print(f"{file.name} · {file.stat().st_size:,} bytes")
-        checksums.append(f"{sha}  {file.name}\n")
-    (OUT / "SHA256SUMS").write_text("".join(checksums))
+        require(sorted(zipped.namelist()) == sorted(PREFIX + name for name in files), "Lista de fontes divergente")
+        for name, (mode, oid) in files.items():
+            info = zipped.getinfo(PREFIX + name)
+            data = zipped.read(info)
+            blob = hashlib.new(algorithm, b"blob " + str(len(data)).encode() + b"\0" + data)
+            require(blob.hexdigest() == oid and info.external_attr >> 16 == int(mode, 8),
+                    f"Fonte divergente: {name}")
+
+
+def archive_source(target, commit):
+    files = tree(commit)
+    with tarfile.open(fileobj=io.BytesIO(git("archive", "--format=tar", commit))) as tar:
+        members = {entry.name: entry for entry in tar if not entry.isdir()}
+        require(members.keys() == files.keys(), "git archive diverge da árvore da tag")
+        with zipfile.ZipFile(target, "w") as zipped:
+            for name, (mode, _) in sorted(files.items()):
+                require(members[name].isfile(), f"Entrada inválida: {name}")
+                entry = zipfile.ZipInfo(PREFIX + name)
+                entry.create_system = 3
+                entry.external_attr = int(mode, 8) << 16
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                zipped.writestr(entry, tar.extractfile(members[name]).read())
+    verify_source(target, commit)
+
+
+def source(out, tag, commit):
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        first, second = (Path(temp) / name for name in ("first.zip", "second.zip"))
+        archive_source(first, commit)
+        archive_source(second, commit)
+        require(sha256(first) == sha256(second), "As duas montagens da fonte divergem")
+        with zipfile.ZipFile(first) as zipped:
+            zipped.extractall(Path(temp) / "source")
+        extracted = Path(temp) / "source" / PREFIX
+        subprocess.run(["node", "scripts/versions.mjs"], cwd=extracted, check=True)
+        actual = json.loads((extracted / "package.json").read_text())["version"]
+        require(tag == "v" + actual, "A versão das fontes diverge da tag")
+        first.replace(out / f"ADE_{actual}_source.zip")
+
+
+def record(out, name, commit, report):
+    require(git("rev-parse", "HEAD").decode().strip() == commit, "Checkout divergente")
+    npm = "npm.cmd" if os.name == "nt" else "npm"
+    tools = {tool: run(tool, flag).decode().strip() for tool, flag in (
+        ("rustc", "-Vv"), ("cargo", "--version"), ("node", "--version"), (npm, "--version"), ("git", "--version"),
+    )}
+    if name == "linux-x64":
+        tools["native"] = run("cc", "--version").decode().splitlines()[0]
+        for lib in ("webkit2gtk-4.1", "gtk+-3.0", "dbus-1", "librsvg-2.0"):
+            tools[lib] = run("pkg-config", "--modversion", lib).decode().strip()
+    elif name == "macos-arm64":
+        tools["native"] = run("clang", "--version").decode().splitlines()[0]
+        tools["sdk"] = run("xcrun", "--show-sdk-version").decode().strip()
+    else:
+        tools["native"] = run("clang-cl", "--version").decode().splitlines()[0]
+    validation = json.loads(report.read_text(encoding="utf-8"))
+    require(validation["commit"] == commit, "Relatório de extração divergente")
+    out.write_text(json.dumps({
+        "platform": name, "architecture": platform.machine(), "os": platform.system(), "commit": commit,
+        "toolchain": tools, "installer": validation["installer"], "binaries": validation["binaries"],
+    }, indent=2) + "\n", encoding="utf-8")
+
+
+def checksums(out, tag):
+    version = tag[1:]
+    sdk = json.loads(git("show", f"refs/tags/{tag}:examples/sdk/package.json"))["version"]
+    files = {}
+    for pattern in (f"ADE_{version}_*.deb", f"ADE_{version}_*-setup.exe", f"ADE_{version}_*.dmg",
+                    f"ade-exemplo-adaptadores-{sdk}.tgz", f"ADE_{version}_source.zip"):
+        paths = list(out.glob(pattern))
+        require(len(paths) == 1 and paths[0].is_file() and not paths[0].is_symlink() and paths[0].stat().st_size,
+                f"Esperado um arquivo válido para {pattern}")
+        files[paths[0].name] = sha256(paths[0])
+    return files
+
+
+def sums_text(out, sums):
+    checks = {**sums, "distribution.json": sha256(out / "distribution.json")}
+    return "".join(f"{sha}  {name}\n" for name, sha in sorted(checks.items()))
+
+
+def verify(out, tag, commit):
+    manifest = json.loads((out / "distribution.json").read_text())
+    require(manifest["format"] == 1 and manifest["tag"] == tag and manifest["commit"] == commit, "Manifesto divergente")
+    sums = checksums(out, tag)
+    require(sums == manifest["sha256"], "SHA-256 de distribuição divergente")
+    require((out / "SHA256SUMS").read_text() == sums_text(out, sums), "SHA256SUMS divergente")
+    require({path.name for path in out.iterdir()} == {*sums, "distribution.json", "SHA256SUMS"},
+            "Ativo inesperado na distribuição")
+    verify_source(out / f"ADE_{tag[1:]}_source.zip", commit)
+
+
+def assemble(out, tag, commit, repeated):
+    source(out, tag, commit)
+    source(repeated, tag, commit)
+    sums = checksums(out, tag)
+    repeated_sums = checksums(repeated, tag)
+    require(sums.keys() == repeated_sums.keys(), "A lista de ativos mudou na segunda montagem")
+    differences = {}
+    records = {}
+    for name in PLATFORMS:
+        path = out / f"build-{name}.json"
+        first = json.loads(path.read_text(encoding="utf-8"))
+        second = json.loads((repeated / path.name).read_text(encoding="utf-8"))
+        for data, hashes in ((first, sums), (second, repeated_sums)):
+            require(data["commit"] == commit and data["platform"] == name, f"Build divergente: {name}")
+            artifact = data["installer"]
+            require(hashes.get(artifact["name"]) == artifact["sha256"] and artifact["files"],
+                    f"Instalador ou inventário divergente: {name}")
+        require(first["installer"]["name"] == second["installer"]["name"]
+                and first["installer"]["files"] == second["installer"]["files"],
+                f"A lista de arquivos extraídos diverge: {name}")
+        require(first["toolchain"] == second["toolchain"] and first["architecture"] == second["architecture"],
+                f"A cadeia de compilação diverge: {name}")
+        records[name] = first
+        artifact = first["installer"]["name"]
+        if sums[artifact] != repeated_sums[artifact]:
+            differences[artifact] = {
+                "sha256": repeated_sums[artifact], "binaries": second["binaries"],
+                "comparison": "Inventário extraído idêntico. Carimbos do empacotador e assinaturas podem alterar os bytes.",
+            }
+    for name in sums.keys() - differences.keys():
+        require(sums[name] == repeated_sums[name], f"O ativo diverge na segunda montagem: {name}")
+    manifest = {
+        "format": 1, "tag": tag, "commit": commit, "builds": records, "sha256": sums,
+        "repeated": {"sha256": repeated_sums, "differences": differences},
+        "dependencies": {name: hashlib.sha256(git("show", f"{commit}:{name}")).hexdigest()
+                         for name in ("Cargo.lock", "package-lock.json")},
+    }
+    for name in PLATFORMS:
+        (out / f"build-{name}.json").unlink()
+    (out / "distribution.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out / "SHA256SUMS").write_text(sums_text(out, sums))
+    verify(out, tag, commit)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("source", "assemble", "verify", "record"))
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--tag", default="")
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--platform", choices=PLATFORMS)
+    parser.add_argument("--report", type=Path)
+    parser.add_argument("--repeated", type=Path)
+    args = parser.parse_args()
+    if args.action == "record":
+        require(args.platform and args.report, "Informe a plataforma e o relatório de extração")
+        record(args.output, args.platform, args.commit, args.report)
+    else:
+        verify_tag(args.tag, args.commit)
+        if args.action == "assemble":
+            require(args.repeated, "Informe os ativos da montagem repetida")
+            assemble(args.output, args.tag, args.commit, args.repeated)
+        else:
+            {"source": source, "verify": verify}[args.action](args.output, args.tag, args.commit)

@@ -12,6 +12,8 @@ pub struct Workspace {
     pub updated: i64,
     #[serde(default)]
     pub trusted: bool,
+    #[serde(default)]
+    pub trust_epoch: u64,
 }
 
 impl Workspace {
@@ -431,6 +433,8 @@ pub struct Request {
     pub inputs: Vec<String>,
     pub direct_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_trust_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub web_evidence: Option<crate::WebSelection>,
@@ -459,6 +463,7 @@ impl Default for Request {
             resume: false,
             inputs: vec![],
             direct_approved: false,
+            direct_trust_epoch: None,
             excerpt: None,
             web_evidence: None,
             web_approval: None,
@@ -479,6 +484,8 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
+    #[serde(default)]
+    pub trust_epoch: u64,
     pub request: Request,
     pub agent: Agent,
     pub environment: Environment,
@@ -548,6 +555,8 @@ pub struct Run {
     pub dispatched: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remote_unconfirmed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub usage_unconfirmed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_hash: Option<String>,
     pub summary: String,
