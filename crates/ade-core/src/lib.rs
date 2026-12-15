@@ -8,6 +8,7 @@ mod git;
 mod history;
 mod index;
 mod integrate;
+mod interaction;
 mod jobs;
 mod process;
 mod protocol;
@@ -20,6 +21,7 @@ mod terminal;
 mod types;
 mod watch;
 pub use remote::helper;
+pub use interaction::Reply;
 pub use types::*;
 
 use anyhow::{Context, Result};
@@ -79,7 +81,7 @@ struct Inner {
     db: store::Store,
     emit: Emit,
     jobs: Mutex<HashMap<String, CancellationToken>>,
-    approvals: Mutex<HashMap<String, (String, oneshot::Sender<bool>)>>,
+    approvals: Mutex<HashMap<String, (String, oneshot::Sender<Reply>)>>,
     watchers: Mutex<HashMap<(String, usize), watch::RootWatch>>,
     filesystem: Mutex<()>,
     index: Arc<index::Index>,

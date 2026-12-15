@@ -154,14 +154,6 @@ impl Core {
         token.cancel();
         Ok(())
     }
-    pub fn approve(&self, id: &str, allow: bool) -> Result<()> {
-        let (run, tx) = lock(&self.0.approvals)
-            .remove(id)
-            .context("Autorização expirada")?;
-        self.event(&run, "decision", json!({"id":id,"allow":allow}))?;
-        tx.send(allow)
-            .map_err(|_| anyhow::anyhow!("Pedido encerrado"))
-    }
     pub fn redirect(&self, id: &str, text: &str) -> Result<()> {
         let run = self.run(id)?;
         ensure!(
@@ -217,17 +209,6 @@ impl Job {
             json!({"operation":uid(),"argv":command,"pid":p.child.id()}),
         )?;
         Ok(p)
-    }
-    pub async fn permission(&self, title: &str, data: Value) -> Result<bool> {
-        let id = uid();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.core.0.approvals).insert(id.clone(), (self.id.clone(), tx));
-        self.update(|r| r.status = "waiting".into())?;
-        self.event("permission", json!({"id":id,"title":title,"request":data}))?;
-        let allowed =
-            tokio::select! {_ = self.cancel.cancelled()=>false,answer=rx=>answer.unwrap_or(false)};
-        self.update(|r| r.status = "running".into())?;
-        Ok(allowed)
     }
     async fn acquire(&self) -> Result<()> {
         loop {
