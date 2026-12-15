@@ -560,7 +560,6 @@ impl Core {
             }
             let hash = sha(&serde_json::to_vec(&(
                 task_key,
-                input.trust_epoch,
                 &revisions[&root],
                 &input.agent,
                 &input.profile,
