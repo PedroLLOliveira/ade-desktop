@@ -467,6 +467,8 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
       else if (details?.input) {
         const next = await startTask({
           ...details.input.request,
+          webEvidence: undefined,
+          webApproval: undefined,
           excerpt: undefined,
           prompt: text,
           previous: run.id,
@@ -540,6 +542,8 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                     if (details.input)
                       newTask({
                         ...details.input.request,
+                        webEvidence: undefined,
+                        webApproval: undefined,
                         previous: run.id,
                         resume: false,
                         directApproved: false,
@@ -557,6 +561,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                   run.runtime !== 'integrate' &&
                   run.mode !== 'direct' &&
                   !details.input?.reviewedTransfer &&
+                  !details.input?.request.webEvidence &&
                   !details.input?.nativeId &&
                   details.artifacts.includes('base.json') && (
                     <Button icon={ReplayIcon} onClick={() => void replayRun(details).catch(fail)}>

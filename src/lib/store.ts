@@ -703,6 +703,8 @@ export async function startTask(task = get().task) {
     resume: false,
     directApproved: false,
     excerpt: undefined,
+    webEvidence: undefined,
+    webApproval: undefined,
   })
   if (get().page !== 'editor') navigate('runs')
   return run
@@ -711,6 +713,8 @@ export async function continueTask(run: Run, resume = false) {
   const { input } = await call<Details>('details', { id: run.id })
   newTask({
     ...input?.request,
+    webEvidence: undefined,
+    webApproval: undefined,
     workspace: run.workspace,
     excerpt: undefined,
     sources: [],

@@ -83,6 +83,10 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
     for s in &spec.steps {
         valid_id(&s.id)?;
         ensure!(
+            s.task.web_evidence.is_none(),
+            "Revise capturas em uma nova tarefa da tentativa de origem"
+        );
+        ensure!(
             spec.version == 3 || (s.transfer.is_empty() && s.acceptance.is_empty()),
             "transfer e acceptance exigem a versão 3"
         );

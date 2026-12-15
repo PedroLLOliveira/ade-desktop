@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Globe } from 'lucide-react'
 import { call } from '../lib/bridge'
 import { basename, fail, short, useApp } from '../lib/store'
-import type { Run } from '../lib/types'
+import type { Run, WebCapture } from '../lib/types'
 import { Button, Dialog, Field, Select } from './common'
+import { EvidenceContents, evidenceItems } from './WebEvidence'
 
 type Preview = {
   previewId: string
@@ -25,6 +26,11 @@ export function WebPreview({ run, onVerified }: { run: Run; onVerified: () => vo
   const [outcome, changeOutcome] = useState('')
   const [observation, changeObservation] = useState('')
   const [busy, working] = useState(false)
+  const [captured, setCaptured] = useState<{ id: string; capture: WebCapture }>()
+  const [selector, setSelector] = useState('')
+  const [path, setPath] = useState('/')
+  const [screenshot, setScreenshot] = useState(true)
+  const [consoleErrors, setConsoleErrors] = useState(false)
 
   useEffect(() => {
     mounted.current = true
@@ -63,11 +69,21 @@ export function WebPreview({ run, onVerified }: { run: Run; onVerified: () => vo
       active.current = undefined
       setPreview(undefined)
     }
+    setCaptured(undefined)
     show(false)
+  }
+  async function capture() {
+    if (!preview) return
+    setCaptured(
+      await call('webPreviewCapture', {
+        ...preview,
+        options: { path, selector, screenshot, consoleErrors },
+      }),
+    )
   }
   async function verify() {
     if (!preview) return
-    await call('webPreviewVerify', { ...preview, observation, outcome })
+    await call('webPreviewVerify', { ...preview, observation, outcome, capture: captured?.id })
     changeObservation('')
     changeOutcome('')
     onVerified()
@@ -116,6 +132,50 @@ export function WebPreview({ run, onVerified }: { run: Run; onVerified: () => vo
               <small>
                 Recarregue no navegador. Para trocar a pasta ou a porta, feche e reabra o preview.
               </small>
+              <fieldset>
+                <legend>Capturar uma página</legend>
+                <Field label="Caminho da página">
+                  <input
+                    aria-label="Caminho da página"
+                    value={path}
+                    onChange={(event) => setPath(event.target.value)}
+                  />
+                </Field>
+                <Field label="Selecionar elemento pelo CSS">
+                  <input
+                    aria-label="Seletor CSS"
+                    placeholder="main h1"
+                    maxLength={256}
+                    value={selector}
+                    onChange={(event) => setSelector(event.target.value)}
+                  />
+                </Field>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={screenshot}
+                    onChange={(event) => setScreenshot(event.target.checked)}
+                  />
+                  Captura de tela
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={consoleErrors}
+                    onChange={(event) => setConsoleErrors(event.target.checked)}
+                  />
+                  Erros e avisos do console
+                </label>
+                <Button
+                  disabled={busy || (!screenshot && !consoleErrors && !selector.trim())}
+                  onClick={() => void perform(capture)}
+                >
+                  Capturar evidência
+                </Button>
+              </fieldset>
+              {captured && (
+                <EvidenceContents capture={captured.capture} items={evidenceItems(captured.capture)} />
+              )}
               <Field label="Resultado da navegação">
                 <Select
                   label="Resultado da navegação"

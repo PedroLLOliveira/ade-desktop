@@ -34,6 +34,7 @@ impl Core {
         self.enqueue(self.compose(req)?, Origin::default())
     }
     pub(crate) fn enqueue(&self, input: Input, origin: Origin) -> Result<Run> {
+        Self::require_web_review(&input)?;
         let req = &input.request;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
@@ -58,6 +59,12 @@ impl Core {
             .filter(|p| p.runtime == input.agent.runtime)
             .map(|p| p.session.clone())
             .unwrap_or_else(|| id.clone());
+        let mut inputs = origin.inputs.unwrap_or_else(|| req.inputs.clone());
+        if let Some(evidence) = &req.web_evidence
+            && !inputs.contains(&evidence.run)
+        {
+            inputs.push(evidence.run.clone());
+        }
         let mut run = Run {
             id: id.clone(),
             session,
@@ -82,7 +89,7 @@ impl Core {
             step: origin.step,
             replayed_from: origin.replay,
             supersedes: origin.supersedes,
-            inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
+            inputs: Some(inputs),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;

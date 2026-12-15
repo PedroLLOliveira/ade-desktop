@@ -167,7 +167,13 @@ impl Job {
         };
         let mut tools = Tools::load(self).await?;
         let (prompt, first_transfer) = self.reviewed_prompt().await?;
-        let mut messages = vec![json!({"role":"user","content":prompt})];
+        let content = match self.web_image()? {
+            Some(url) => {
+                json!([{"type":"text","text":prompt},{"type":"image_url","image_url":{"url":url}}])
+            }
+            None => json!(prompt),
+        };
+        let mut messages = vec![json!({"role":"user","content":content})];
         let prices = provider.input_price.zip(provider.output_price);
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
@@ -202,7 +208,7 @@ impl Job {
             if let Some(token) = &key {
                 request = request.bearer_auth(token);
             }
-            if turn > 1 && self.transfer.is_some() {
+            if turn > 1 && (self.transfer.is_some() || self.input.request.web_evidence.is_some()) {
                 self.reviewed_prompt().await?;
             }
             let response = request.send().await?;

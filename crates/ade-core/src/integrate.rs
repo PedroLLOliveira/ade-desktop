@@ -54,7 +54,7 @@ impl Core {
                 input.request=request.clone();
                 input.agent=Agent{id:"integration".into(),name:"Integração".into(),runtime:"integrate".into(),..Agent::default()};
                 input.environment=Environment::local();input.provider=None;input.profile=None;input.adapter=None;
-                input.reviewed_transfer=None;input.acceptance.clear();input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
+                input.reviewed_transfer=None;input.web_review=None;input.web_image_hash=None;input.acceptance.clear();input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
                 input.composed=format!("Entradas: {}",request.inputs.join(", "));
                 fs::write(dir.join("input.json"),serde_json::to_vec_pretty(&input)?)?;
                 let run=Run{id:id.clone(),session:group.clone(),workspace:ws.id.clone(),root:idx,mode:Mode::Isolated,
