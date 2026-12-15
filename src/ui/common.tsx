@@ -153,7 +153,8 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current!
-    d.showModal()
+    d.showModal() // O diálogo fechado impede que o campo receba foco.
+    d.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
     return () => d.close()
   }, [])
   return (
@@ -199,10 +200,10 @@ export function InputPrompt() {
     >
       <Field label={m.label}>
         {m.multiline ? (
-          <textarea autoFocus value={value} rows={15} onChange={(e) => setValue(e.target.value)} />
+          <textarea data-initial-focus value={value} rows={15} onChange={(e) => setValue(e.target.value)} />
         ) : (
           <input
-            autoFocus
+            data-initial-focus
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {

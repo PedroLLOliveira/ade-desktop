@@ -12,6 +12,33 @@ Se a publicação for interrompida após a criação da tag, a execução pode s
 
 A [matriz de confiança](confianca.md) descreve a revogação na janela e na CLI.
 
+## Mudança real no workspace da ADE
+
+O piloto da [#21](https://github.com/PedroLLOliveira/ade-desktop/issues/21) usou uma cópia Git descartável da própria ADE na base `7768949277de8344e0bbd41fdde428465f0ff333`. A mudança cobre um caso da [#19](https://github.com/PedroLLOliveira/ade-desktop/issues/19). Ao abrir **Exportar JSON** em **Fluxos** pelo teclado, o WebKitGTK focava **Fechar**. O campo do caminho pedia foco quando o diálogo ainda estava fechado.
+
+### Decisão e execução
+
+1. Abra a cópia da ADE em um workspace confiável. Rode duas investigações independentes em leitura. A primeira confere os dois campos de `InputPrompt` e a abertura de `Dialog` em `src/ui/common.tsx`. A segunda confere como `tests/canteiro_window.py` abre a exportação. Neste piloto, executores locais controlados leram esses arquivos e produziram as respostas.
+2. Crie duas etapas em cópias isoladas. Na transferência v3, revise e envie apenas **Resposta** da investigação de foco para a implementação. Envie apenas **Resposta** da investigação da janela para a etapa de teste. A primeira proposta buscou o atributo HTML `autofocus` depois de abrir o diálogo. A segunda passou a exigir foco no campo, retorno ao botão com Esc e confirmação com Enter.
+3. Combine as tentativas em **Revisão → Integrar**. O teste da janela falhou na espera por foco no campo. Na correção, marque explicitamente os campos de texto e foque o campo marcado depois de `showModal()`. Reexecute a etapa de implementação em **Fluxos**. O núcleo reutilizou as duas investigações e a proposta do teste. A nova combinação passou na janela.
+4. Com a revisão integrada pronta, altere manualmente a linha de `showModal()` no checkout. Feche e reabra a janela antes de aplicar. Em **Revisão**, abra a mesma tentativa, confira o conflito entre a alteração manual e a proposta e resolva com o conteúdo da combinação testada. Aprove o resultado em separado para o componente e para o teste.
+5. Use a operação Git da ADE com revisão do índice antes de confirmar o commit. A árvore aprovada coincidiu com `HEAD^{tree}`, o checkout terminou limpo e os dois arquivos aplicados coincidiram byte a byte com a combinação testada. O commit produzido neste piloto foi `b435af2437b8840976f580ade4431a9677c33e82`, com árvore `86e46f7944233f59f67e46e4d238f5e406503679`.
+
+### Repetir a verificação
+
+O piloto usou Ubuntu 26.04.1, WebKitGTK 2.52.6, Node.js 24.21.0, Rust 1.96.1 e Python 3.14.4. A preparação da cópia Git, das dependências e do build foi feita pelo terminal. Um link simbólico temporário para as dependências apareceu como arquivo novo e ocultou a lista de alterações. Remover o link restaurou a revisão. A verificação das combinações foi registrada pela ação `verify` da CLI. A janela foi usada para revisar o conflito e aplicar os arquivos. O preparo do índice, a prévia e a confirmação do commit passaram pelo núcleo compartilhado.
+
+Com as dependências de desenvolvimento instaladas, execute na raiz do projeto:
+
+```sh
+npm run build
+node scripts/cargo.mjs build --locked --workspace --features ade-desktop/custom-protocol
+ADE_BIN=target/debug/ade ADE_APP=target/debug/ade-desktop \
+  xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/canteiro_window.py
+```
+
+Para reproduzir a falha, use uma cópia da base e aplique nela apenas a alteração de `tests/canteiro_window.py` do commit do piloto. Depois aplique a alteração de `src/ui/common.tsx` e repita. A validação desta mudança usou a janela Linux e executores locais controlados, sem credenciais de provedores. O roteiro completo de leitores de tela, composição de texto e outros sistemas segue na #19.
+
 ## ADE 0.4.0
 
 A validação em Ubuntu 24.04 amd64 usou a CLI e a janela extraídas do pacote Debian. A tipagem, os 11 testes Vitest, os 17 testes Rust, o Clippy e os nove roteiros na janela Tauri passaram. A suíte incluiu as oito combinações da matriz Claude Code e OpenCode, além de Codex com servidor local, Docker, Dev Containers e OpenSSH. As respostas de IA usadas nessa suíte foram controladas localmente.
