@@ -986,3 +986,10 @@ td.positive {
 .run-lineage li {
   overflow-wrap: anywhere;
 }
+
+.web-evidence-image {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+}

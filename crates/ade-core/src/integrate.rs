@@ -13,6 +13,7 @@ impl Core {
             (2..=32).contains(&ids.len()),
             "Escolha de 2 a 32 tentativas"
         );
+        let _lease = self.trust_lease(workspace).await?;
         let ws = self.0.db.workspace(workspace)?;
         ws.require_trust()?;
         let cfg = self.0.db.config(workspace)?;
@@ -31,6 +32,10 @@ impl Core {
                 r.workspace == workspace && r.mode == Mode::Isolated && !r.active(),
                 "A integração requer cópias isoladas encerradas no mesmo workspace"
             );
+            ensure!(
+                !r.delivery_managed,
+                "Revise a entrega verificada no próprio fluxo"
+            );
             groups.entry(r.root).or_default().push(r);
         }
         let core = self.clone();
@@ -39,6 +44,7 @@ impl Core {
         fs::create_dir_all(&base)?;
         let target = base.clone();
         let batch=tokio::task::spawn_blocking(move||->Result<Vec<Run>>{
+            let _retention=core.retention_lock(&ws.id)?;
             let _guard=lock(&core.0.filesystem);
             let mut batch=vec![];
             for (idx,sources) in groups{
@@ -51,17 +57,18 @@ impl Core {
                 let mut input=core.input(&sources[0].id)?;
                 let request=Request{workspace:ws.id.clone(),root:idx,mode:Mode::Isolated,inputs:sources.iter().map(|r|r.id.clone()).collect(),
                     prompt:format!("Integração de {} tentativa(s) em {}",sources.len(),root.display()),runtime:"integrate".into(),..Request::default()};
+                input.trust_epoch=ws.trust_epoch;
                 input.request=request.clone();
                 input.agent=Agent{id:"integration".into(),name:"Integração".into(),runtime:"integrate".into(),..Agent::default()};
                 input.environment=Environment::local();input.provider=None;input.profile=None;input.adapter=None;
-                input.reviewed_transfer=None;input.acceptance.clear();input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
+                input.reviewed_transfer=None;input.web_review=None;input.web_image_hash=None;input.acceptance.clear();input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
                 input.composed=format!("Entradas: {}",request.inputs.join(", "));
                 fs::write(dir.join("input.json"),serde_json::to_vec_pretty(&input)?)?;
                 let run=Run{id:id.clone(),session:group.clone(),workspace:ws.id.clone(),root:idx,mode:Mode::Isolated,
                     status:"running".into(),runtime:"integrate".into(),agent:input.agent.name.clone(),environment:"local".into(),
                     inputs:Some(request.inputs),prompt:request.prompt,created:now(),started:Some(now()),attempt:1,base:git::head(&root),..Run::default()};
                 core.save(&run)?;
-                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,transfer:None};
+                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,max_delegation_depth:3,rate_limit_retries:0,transfer:None,verification:None};
                 let outcome=(||->Result<String>{
                     snapshot::prepare_at(&root,&dir,&work,&Mode::Isolated)?;
                     for src in &sources {

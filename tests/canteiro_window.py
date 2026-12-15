@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from contract import adapter
+from contract import adapter, git
 from desktop import cli, testing
 from driver import Client
 from flow_windows import until
@@ -19,6 +19,7 @@ def fixture(call):
     root = Path(workspace["roots"][0])
     ws = workspace["id"]
     cfg = json.loads((root / ".ade/config.json").read_text())
+    cfg["policy"] = {"commands": True}
     cfg["adapters"].append({
         "id": "revisao-com-falha",
         "name": "Revisão com falha",
@@ -35,6 +36,168 @@ def state(call, ws, id, step, status):
         lambda: (batch if (batch := call("flowState", workspace=ws, id=id))["nodes"][step]["state"] == status else None),
         f"{step} não chegou a {status}",
     )
+
+
+def rejected(action, expected):
+    try:
+        action()
+    except RuntimeError as error:
+        assert expected in str(error), error
+    else:
+        raise AssertionError("Esperava recusa: " + expected)
+
+
+def versioned_delivery(path):
+    with Client(path) as c:
+        root, ws = c.project, c.ws
+        (root / "old.txt").write_text("remover")
+        (root / "keep.txt").write_text("original")
+        (root / "check.cjs").write_text("""
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+assert(!fs.existsSync('old.txt'));
+assert.equal(fs.readFileSync('keep.txt', 'utf8'), 'alterado');
+assert.equal(fs.readFileSync('new.txt', 'utf8'), 'pronto');
+console.log('Três mudanças conferidas');
+""")
+        git(root, "init", "-q")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "base")
+        config = c.call("workspace", workspace=ws)["config"]
+        config["policy"]["commands"] = True
+        config["adapters"] = [
+            adapter("writer", """
+fs.unlinkSync('old.txt');
+fs.writeFileSync('keep.txt','alterado');
+fs.writeFileSync('new.txt', prompt.includes('corrigir') ? 'pronto' : 'incorreto');
+console.log('entrega');
+"""),
+            adapter("reader", """
+if (fs.readFileSync('new.txt','utf8') !== 'pronto') process.exit(9);
+console.log('li a entrega');
+"""),
+        ]
+        c.call("saveConfig", workspace=ws, config=config)
+        spec = {
+            "id": "entrega", "name": "Entrega verificável", "version": 3, "timeout": 120,
+            "steps": [
+                {"id": "write", "name": "Escrever", "after": [], "condition": "success",
+                 "approval": False, "attempts": 1,
+                 "task": {"runtime": "writer", "mode": "isolated", "prompt": "criar"}},
+                {"id": "check", "name": "Verificar", "after": ["write"], "condition": "success",
+                 "approval": False, "attempts": 1,
+                 "verification": {"source": "write", "command": "node check.cjs"},
+                 "task": {"runtime": "reader", "mode": "read", "prompt": "verificar"}},
+            ],
+        }
+
+        def start(previous="", step=""):
+            return c.call("flowStart", workspace=ws, id=previous, step=step, spec=spec)["id"]
+
+        def selection(id, file):
+            diff = c.call("diff", id=id, path=file)
+            return {"id": id, "path": file, "version": diff["version"],
+                    "hunks": [hunk["id"] for hunk in diff["hunks"]]}
+
+        config["policy"]["denyFlowTransfers"] = True
+        c.call("saveConfig", workspace=ws, config=config)
+        rejected(start, "políticas que permitam")
+        config["policy"]["denyFlowTransfers"] = False
+        c.call("saveConfig", workspace=ws, config=config)
+        first = start()
+        attempt = allow_check(c, "Executar verificação da entrega")
+        failed = state(c.call, ws, first, "check", "failed")
+        producer = failed["nodes"]["write"]["run"]
+        outcome = c.call("checks", id=attempt)["check"]
+        assert outcome["delivery"]["state"] == "failed" and outcome["code"] != 0
+        rejected(lambda: c.call("review", **selection(producer, "new.txt")), "obrigatória")
+
+        spec["steps"][0]["task"]["prompt"] = "corrigir"
+        fixed = start(first, "write")
+        attempt = allow_check(c, "Executar verificação da entrega")
+        verified = state(c.call, ws, fixed, "check", "completed")
+        producer = verified["nodes"]["write"]["run"]
+        run = c.call("run", id=producer)
+        assert c.call("details", id=attempt)["result"].strip() == "li a entrega"
+        outcome = c.call("checks", id=attempt)["check"]
+        assert outcome["delivery"] == {
+            "attempt": producer, "base": run["base"], "state": "passed",
+            "version": run["deliveryVersion"], "evidence": [outcome["operation"]],
+        }
+        assert "Três mudanças conferidas" in outcome["stdout"]
+        assert (root / "old.txt").exists() and not (root / "new.txt").exists()
+        plan = selection(producer, "new.txt")
+        token = c.call("review", **plan)["token"]
+        rejected(lambda: c.call("apply", **plan, resolution="diferente", token=token), "versão verificada")
+        changed = path / "state" / "runs" / producer / "work" / "keep.txt"
+        changed.write_text("modificação externa")
+        rejected(lambda: c.call("apply", **plan, token=token), "entrega mudou")
+        changed.write_text("alterado")
+        proof = path / "state" / "runs" / attempt / "checks.json"
+        original_proof = proof.read_bytes()
+        proof.unlink()
+        rejected(lambda: c.call("apply", **plan, token=token), "Evidência")
+        proof.write_bytes(original_proof)
+
+        bad_base = start(fixed, "check")
+        started = c.wait(lambda item: (
+            item.get("event") == "event" and item["data"]["kind"] == "permission"
+        ))
+        run = started["data"]["id"]
+        request = next(row["data"] for row in c.call("events", id=run) if row["kind"] == "permission")
+        (root / "keep.txt").write_text("outra base")
+        c.call("approve", id=request["id"], allow=True)
+        state(c.call, ws, bad_base, "check", "failed")
+        assert "Base incompatível" in c.call("checks", id=run)["check"]["stderr"]
+        (root / "keep.txt").write_text("original")
+
+        cancelled = start(bad_base, "check")
+        started = c.wait(lambda item: (
+            item.get("event") == "event" and item["data"]["kind"] == "permission"
+        ))
+        c.call("flowCancel", workspace=ws, id=cancelled)
+        state(c.call, ws, cancelled, "check", "cancelled")
+        assert c.call("checks", id=started["data"]["id"])["check"]["delivery"]["state"] == "cancelled"
+        rejected(lambda: c.call("apply", **plan, token=token), "obrigatória")
+        repeated = start(cancelled, "check")
+        allow_check(c, "Executar verificação da entrega")
+        done = state(c.call, ws, repeated, "check", "completed")
+        assert done["nodes"]["write"]["run"] == producer
+        rejected(lambda: c.call("apply", **plan, token=token), "Revise e aprove novamente")
+        new_token = c.call("review", **plan)["token"]
+        assert new_token != token
+
+    with Client(path) as c:
+        assert c.ws == ws
+        c.call("apply", **plan, token=new_token)
+        for file in ("keep.txt", "old.txt"):
+            diff = c.call("diff", id=producer, path=file)
+            selection = {"id": producer, "path": file, "version": diff["version"],
+                         "hunks": [hunk["id"] for hunk in diff["hunks"]]}
+            approved = c.call("review", **selection)
+            c.call("apply", **selection, token=approved["token"])
+        assert (root / "new.txt").read_text() == "pronto"
+        assert (root / "keep.txt").read_text() == "alterado"
+        assert not (root / "old.txt").exists()
+        print("OK CLI: falha, correção, cancelamento, base incompatível, evidência ausente e aprovação por versão após reinício")
+
+
+def allow_check(client, title):
+    permission = client.wait(lambda item: (
+        item.get("event") == "event" and item["data"]["kind"] == "permission"
+    ))
+    run = permission["data"]["id"]
+    request = next(row["data"] for row in client.call("events", id=run) if row["kind"] == "permission")
+    assert request["title"] == title, request
+    client.call("approve", id=request["id"], allow=True)
+    return run
+
+
+def allow_window_check(driver):
+    driver.wait("Array.from(document.querySelectorAll('.node-info .status')).some(b=>b.textContent.includes('Aguardando permissão'))")
+    driver.js("Array.from(document.querySelectorAll('.node-info .status')).find(b=>b.textContent.includes('Aguardando permissão')).click()")
+    driver.button("Permitir uma vez")
+    driver.click('nav [title="Fluxos"]')
 
 
 def cli_contract(path):
@@ -56,18 +219,16 @@ def cli_contract(path):
             return transfer
 
         assert "Plano: rejeitar altitude negativa" in send("pedreiro")["prompt"]
-        permission = client.wait(lambda item: (
-            item.get("event") == "event" and item["data"]["kind"] == "permission"
-        ))
-        run = permission["data"]["id"]
-        request = next(row["data"] for row in call("events", id=run) if row["kind"] == "permission")
-        call("approve", id=request["id"], allow=True)
+        run = allow_check(client, "Executar verificação do perfil")
         review = send("servente")
         assert OUTPUT in review["prompt"]
+        verified = allow_check(client, "Executar verificação da entrega")
         done = state(call, ws, id, "servente", "completed")
         result = call("details", id=done["nodes"]["servente"]["run"])["result"]
         assert "Patch e verificação conferidos" in result
         assert call("checks", id=run)["check"]["code"] == 0
+        outcome = call("checks", id=verified)["check"]
+        assert outcome["delivery"]["attempt"] == run and outcome["delivery"]["state"] == "passed"
         assert not (root / OUTPUT).exists()
         config = call("workspace", workspace=ws)["config"]
         config["adapters"].extend([
@@ -142,12 +303,10 @@ def window(driver):
     driver.button("Executar fluxo")
     driver.button("Revisar transferência")
     driver.button("Aprovar e enviar")
-    driver.wait("Array.from(document.querySelectorAll('.node-info .status')).some(b=>b.textContent.includes('Aguardando permissão'))")
-    driver.js("Array.from(document.querySelectorAll('.node-info .status')).find(b=>b.textContent.includes('Aguardando permissão')).click()")
-    driver.button("Permitir uma vez")
-    driver.click('nav [title="Fluxos"]')
+    allow_window_check(driver)
     driver.button("Revisar transferência")
     driver.button("Aprovar e enviar")
+    allow_window_check(driver)
     batch = driver.call("flowList", workspace=ws)[0]
     failed = state(driver.call, ws, batch["id"], "servente", "failed")
     assert failed["spec"]["id"] == spec["id"]
@@ -156,6 +315,10 @@ def window(driver):
     driver.start()
     driver.click('nav [title="Fluxos"]')
     driver.wait("!!document.querySelector('.step-node .status.failed')")
+    driver.button("Revisar entrega")
+    driver.wait("document.body.innerText.includes('Verificação obrigatória da entrega não foi concluída')")
+    driver.wait("document.querySelector('.diff-tools .primary')?.disabled")
+    driver.click('nav [title="Fluxos"]')
     driver.js("""
     Array.from(document.querySelectorAll('.step-node > button'))
       .find(button=>button.innerText.includes('Servente')).click()
@@ -165,6 +328,7 @@ def window(driver):
     driver.click(selector)
     driver.button("Revisar transferência")
     driver.button("Aprovar e enviar")
+    allow_window_check(driver)
     retry = driver.call("flowList", workspace=ws)[0]["id"]
     done = state(driver.call, ws, retry, "servente", "completed")
     for source in ("engenheiro", "pedreiro"):
@@ -173,13 +337,19 @@ def window(driver):
     driver.button("Revisar entrega")
     driver.wait("document.querySelector('.checks')?.innerText.includes('node --test')")
     driver.wait("!!document.querySelector('.diff-row.plus')")
+    driver.wait("document.body.innerText.includes('Verificações obrigatórias concluídas')")
     assert not (root / OUTPUT).exists()
+    driver.button("Revisar aplicação (1)")
+    driver.button("Aprovar e gravar")
+    until(lambda: (root / OUTPUT).is_file(), "A entrega verificada não foi aplicada")
     print("OK janela: modelo pelo teclado, exportação, reimportação, retomada, troca de runtime e diff")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ade-canteiro-cli-") as directory:
         cli_contract(Path(directory))
+    with tempfile.TemporaryDirectory(prefix="ade-entrega-cli-") as directory:
+        versioned_delivery(Path(directory))
     if "--cli-only" not in sys.argv:
         with tempfile.TemporaryDirectory(prefix="ade-canteiro-window-") as directory:
             with testing(Path(directory)) as driver:

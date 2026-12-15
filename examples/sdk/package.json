@@ -1,6 +1,7 @@
 {
   "name": "ade-exemplo-adaptadores",
   "version": "1.0.0",
+  "license": "Apache-2.0",
   "description": "Exemplos de integração de provedor e ambiente para o ADE",
   "type": "module",
   "engines": {
@@ -10,7 +11,8 @@
     "sdk.mjs",
     "provider.mjs",
     "environment.mjs",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "exports": "./sdk.mjs",
   "bin": {

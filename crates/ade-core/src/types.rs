@@ -12,6 +12,8 @@ pub struct Workspace {
     pub updated: i64,
     #[serde(default)]
     pub trusted: bool,
+    #[serde(default)]
+    pub trust_epoch: u64,
 }
 
 impl Workspace {
@@ -431,7 +433,13 @@ pub struct Request {
     pub inputs: Vec<String>,
     pub direct_approved: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_trust_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<EditorExcerpt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_evidence: Option<crate::WebSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_approval: Option<String>,
     #[serde(skip_serializing_if = "Handoff::is_full")]
     pub handoff: Handoff,
 }
@@ -455,7 +463,10 @@ impl Default for Request {
             resume: false,
             inputs: vec![],
             direct_approved: false,
+            direct_trust_epoch: None,
             excerpt: None,
+            web_evidence: None,
+            web_approval: None,
             handoff: Handoff::Full,
         }
     }
@@ -473,6 +484,8 @@ pub struct Document {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Input {
+    #[serde(default)]
+    pub trust_epoch: u64,
     pub request: Request,
     pub agent: Agent,
     pub environment: Environment,
@@ -492,6 +505,10 @@ pub struct Input {
     pub acceptance: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_transfer: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_image_hash: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -538,8 +555,16 @@ pub struct Run {
     pub dispatched: Option<bool>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub remote_unconfirmed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub usage_unconfirmed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_hash: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub delivery_managed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_result_hash: Option<String>,
     pub summary: String,
 }
 

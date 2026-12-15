@@ -16,8 +16,10 @@ impl Core {
         let data = json!({"input":string(v,"input"),"expected":expected,"response":answer});
         let result = match string(v, "kind") {
             "command" => {
+                let _lease = self.trust_lease(&run.workspace).await?;
+                self.0.db.workspace(&run.workspace)?.require_trust()?;
                 let cmd = string(v, "command");
-                let env = self.input(&run.id)?.environment;
+                let env = self.current_run_environment(&run)?;
                 let spec = env.build(
                     &self.roots(&run)?.2,
                     &shell_words::split(cmd)?,

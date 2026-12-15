@@ -28,6 +28,7 @@ const modes: Record<string, string> = {
   integration: 'Integração local',
   noSelection: 'Sem transferência selecionada',
   reviewed: 'Seleção revisada',
+  webEvidence: 'Evidência web revisada',
   native: 'Retomada nativa',
   full: 'Contexto completo',
   answer: 'Resposta',

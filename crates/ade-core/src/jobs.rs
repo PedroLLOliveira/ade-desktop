@@ -10,10 +10,14 @@ pub(crate) struct Origin {
     pub step: Option<String>,
     pub attempt: Option<u32>,
     pub depth: u8,
+    pub max_delegation_depth: Option<u8>,
+    pub rate_limit_retries: u32,
     pub replay: Option<String>,
     pub supersedes: Option<String>,
     pub inputs: Option<Vec<String>>,
     pub transfer: Option<transfer::Review>,
+    pub delivery_managed: bool,
+    pub verification: Option<(String, String)>,
 }
 #[derive(Clone)]
 pub(crate) struct Job {
@@ -27,6 +31,9 @@ pub(crate) struct Job {
     pub cancel: CancellationToken,
     pub transfer: Option<transfer::Review>,
     pub depth: u8,
+    pub verification: Option<(String, String)>,
+    pub max_delegation_depth: u8,
+    pub rate_limit_retries: u32,
 }
 
 impl Core {
@@ -34,7 +41,14 @@ impl Core {
         self.enqueue(self.compose(req)?, Origin::default())
     }
     pub(crate) fn enqueue(&self, input: Input, origin: Origin) -> Result<Run> {
+        Self::require_web_review(&input)?;
         let req = &input.request;
+        let gate = self.trust_lock(&req.workspace)?;
+        gate.lock_shared()?;
+        if input.blocked.is_empty() {
+            self.require_epoch(&req.workspace, input.trust_epoch)?;
+        }
+        let _retention = self.retention_lock(&req.workspace)?;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)
@@ -58,6 +72,12 @@ impl Core {
             .filter(|p| p.runtime == input.agent.runtime)
             .map(|p| p.session.clone())
             .unwrap_or_else(|| id.clone());
+        let mut inputs = origin.inputs.unwrap_or_else(|| req.inputs.clone());
+        if let Some(evidence) = &req.web_evidence
+            && !inputs.contains(&evidence.run)
+        {
+            inputs.push(evidence.run.clone());
+        }
         let mut run = Run {
             id: id.clone(),
             session,
@@ -80,9 +100,10 @@ impl Core {
             dispatched: origin.flow.as_ref().map(|_| false),
             flow: origin.flow,
             step: origin.step,
+            delivery_managed: origin.delivery_managed,
             replayed_from: origin.replay,
             supersedes: origin.supersedes,
-            inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
+            inputs: Some(inputs),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;
@@ -119,7 +140,10 @@ impl Core {
             work,
             cancel: cancel.clone(),
             depth: origin.depth,
+            max_delegation_depth: origin.max_delegation_depth.unwrap_or(3),
+            rate_limit_retries: origin.rate_limit_retries,
             transfer: origin.transfer,
+            verification: origin.verification,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {
@@ -292,10 +316,7 @@ impl Job {
     async fn execute(&self) -> Result<String> {
         self.acquire().await?;
         self.core
-            .0
-            .db
-            .workspace(&self.input.request.workspace)?
-            .require_trust()?;
+            .require_epoch(&self.input.request.workspace, self.input.trust_epoch)?;
         self.event(
             "context",
             json!({"hash":sha(self.input.composed.as_bytes()),"tools":self.input.tools}),
@@ -332,24 +353,23 @@ impl Job {
         if self.cancel.is_cancelled() {
             bail!("Cancelada");
         }
+        if self.verification.is_some() {
+            self.recheck_dispatch().await?;
+        }
+        let mut reviewed = self.clone();
+        let _delivery = if let Some((source, command)) = &self.verification {
+            let copy = self.verify_delivery(source, command).await?;
+            reviewed.work = copy.path().join("work");
+            Some(copy)
+        } else {
+            None
+        };
         let task = async {
             if lock(&self.run).flow.is_some() {
-                let job = self.clone();
-                tokio::task::spawn_blocking(move || {
-                    let run = lock(&job.run).clone();
-                    job.core.recheck_flow_dispatch(&run, &job.input)
-                })
-                .await?
-                .map_err(|err| {
-                    if self.transfer.is_some() {
-                        anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
-                    } else {
-                        anyhow::anyhow!("BLOQUEADA: {err:#}")
-                    }
-                })?;
+                self.recheck_dispatch().await?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
-            let answer = self.runtime().await?;
+            let answer = reviewed.runtime().await?;
             ensure!(!self.cancel.is_cancelled(), "Cancelada pelo usuário");
             fs::write(self.dir.join("result.md"), &answer)?;
             if let Some(profile) = &self.input.profile {
@@ -362,7 +382,7 @@ impl Job {
                     }
                     let result = self
                         .core
-                        .verify_at(&self.id, &self.input.environment, &self.work, check)
+                        .verify_at(&self.id, &self.input.environment, &reviewed.work, check)
                         .await?;
                     ensure!(result["code"] == 0, "Verificação falhou: {check}");
                 }
@@ -378,6 +398,21 @@ impl Job {
             }
             r=tokio::time::timeout(Duration::from_secs(self.input.agent.timeout),&mut task)=> r.context("Tempo limite excedido")?,
         }
+    }
+    async fn recheck_dispatch(&self) -> Result<()> {
+        let job = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let run = lock(&job.run).clone();
+            job.core.recheck_flow_dispatch(&run, &job.input)
+        })
+        .await?
+        .map_err(|err| {
+            if self.transfer.is_some() {
+                anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
+            } else {
+                anyhow::anyhow!("BLOQUEADA: {err:#}")
+            }
+        })
     }
     async fn remote_end(&self) -> Result<()> {
         let before = serde_json::from_slice(&fs::read(self.dir.join("remote-base.json"))?)?;
@@ -469,6 +504,16 @@ impl Job {
             fingerprint.extend(error.as_bytes());
         }
         fingerprint.extend(status.as_bytes());
+        let delivery_version = if status == "completed" && lock(&self.run).delivery_managed {
+            let revision = snapshot::delivery_version(
+                &snapshot::load(&self.dir)?.revision()?,
+                &snapshot::fingerprint(&self.work)?,
+            );
+            fingerprint.extend(revision.as_bytes());
+            Some(revision)
+        } else {
+            None
+        };
         let artifact_hash = if status == "completed" && lock(&self.run).flow.is_some() {
             Some(self.core.flow_artifact_hash(&self.id, true)?)
         } else {
@@ -482,6 +527,7 @@ impl Job {
             r.finished = Some(now());
             r.fingerprint = Some(sha(&fingerprint));
             r.artifact_hash = artifact_hash;
+            r.delivery_version = delivery_version;
         })
     }
 }
@@ -576,19 +622,30 @@ impl Core {
             "command":result["command"], "stdout":clip(api::string(&result, "stdout"), 8192),
             "stderr":clip(api::string(&result, "stderr"), 4096)
         });
-        if let Some(web) = result.get("web") {
-            event["web"] = web.clone();
+        for field in ["web", "delivery"] {
+            if let Some(data) = result.get(field) {
+                event[field] = data.clone();
+            }
         }
         self.event(id, "check", event)?;
         Ok(result)
     }
-
+    pub(super) fn current_run_environment(&self, run: &Run) -> Result<Environment> {
+        let recorded = self.input(&run.id)?.environment;
+        let current = self.0.db.config(&run.workspace)?.env(&run.environment)?;
+        ensure!(
+            json!(recorded) == json!(current),
+            "O ambiente da tentativa mudou. Revise o destino antes de executar outra tarefa."
+        );
+        Ok(current)
+    }
     pub async fn verify(&self, id: &str, command: &str) -> Result<Value> {
         let run = self.run(id)?;
+        let _lease = self.trust_lease(&run.workspace).await?;
         ensure!(!run.active(), "Aguarde a execução");
         self.0.db.workspace(&run.workspace)?.require_trust()?;
         let (_, _, work) = self.roots(&run)?;
-        let env = self.input(id)?.environment;
+        let env = self.current_run_environment(&run)?;
         self.verify_at(id, &env, &work, command).await
     }
 }

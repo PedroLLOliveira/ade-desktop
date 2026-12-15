@@ -27,6 +27,8 @@ jobs:
   prepare:
     name: Confirmar versão e commit
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.number }}
     steps:
@@ -72,7 +74,7 @@ jobs:
           fi
           echo "number=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Conferir se a tag está disponível
+      - name: Fixar a tag no commit de main
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.number }}
@@ -87,6 +89,9 @@ jobs:
             echo "::error::Já existe uma publicação ou rascunho com essa tag."
             exit 1
           fi
+          if [[ -z "$refs" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" --silent
+          fi
 
   build:
     name: Gerar e testar instaladores
@@ -94,37 +99,55 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       upload_installers: true
+      release_tag: v${{ needs.prepare.outputs.version }}
+
+  rebuild:
+    name: Repetir montagem em runners limpos
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      upload_installers: true
+      release_tag: v${{ needs.prepare.outputs.version }}
+      repeat_release: true
 
   publish:
     name: Publicar tag e release
-    needs: [prepare, build]
+    needs: [prepare, build, rebuild]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          ref: refs/tags/v${{ needs.prepare.outputs.version }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
       - uses: actions/download-artifact@v7.0.0
         with:
           pattern: ADE-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
           path: release
           merge-multiple: true
 
-      - name: Conferir arquivos e calcular SHA-256
-        shell: bash
-        run: |
-          cd release
-          shopt -s nullglob
-          deb=(*.deb)
-          nsis=(*-setup.exe)
-          dmg=(*.dmg)
-          sdk=(ade-exemplo-adaptadores-*.tgz)
-          if (( ${#deb[@]} != 1 || ${#nsis[@]} != 1 || ${#dmg[@]} != 1 || ${#sdk[@]} != 1 )); then
-            echo "::error::A publicação precisa de um DEB, um NSIS, um DMG e do pacote de exemplos do SDK."
-            exit 1
-          fi
-          sha256sum -- "${deb[@]}" "${nsis[@]}" "${dmg[@]}" "${sdk[@]}" > SHA256SUMS
+      - uses: actions/download-artifact@v7.0.0
+        with:
+          pattern: ADE-rebuild-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
+          path: repeated
+          merge-multiple: true
 
-      - name: Criar a tag do commit e publicar
+      - name: Montar e verificar a distribuição
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 scripts/assemble-release.py assemble --tag "v$VERSION" --commit "$GITHUB_SHA" --output release --repeated repeated
+
+      - name: Enviar, baixar e conferir os ativos antes de publicar
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,9 +161,7 @@ jobs:
             exit 1
           fi
           ref="$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .object.sha")"
-          if [[ -z "$ref" ]]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
-          elif [[ "$ref" != "$GITHUB_SHA" ]]; then
+          if [[ "$ref" != "$GITHUB_SHA" ]]; then
             echo "::error::A tag já está associada a outro commit."
             exit 1
           fi
@@ -150,5 +171,9 @@ jobs:
             notes="Candidato de teste. Baixe o instalador da sua plataforma e confira seu SHA-256 em SHA256SUMS. Siga o [roteiro de homologação]($validation) para registrar os resultados."
             flags+=(--prerelease --latest=false --notes "$notes")
           fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ADE Desktop $VERSION" --generate-notes "${flags[@]}" release/*
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir downloaded
+          cmp release/SHA256SUMS downloaded/SHA256SUMS
+          python3 scripts/assemble-release.py verify --tag "$tag" --commit "$GITHUB_SHA" --output downloaded
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
