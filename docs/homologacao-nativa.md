@@ -6,6 +6,8 @@ Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.3, atualiza para o
 
 ## Fluxo comum na janela
 
+Inclua a saída revisada de `ade bootstrap` na evidência de instalação.
+
 1. Crie um projeto descartável com o arquivo `teste.txt`. Abra a pasta na ADE, autorize a execução de processos e digite e salve `Órbita · Edição`. No terminal da ADE, leia o arquivo com `Get-Content -Encoding UTF8 teste.txt` no Windows ou `cat teste.txt` no macOS.
 2. Em **Configurações**, adicione um adaptador de tarefa do tipo CLI. Informe o executável e cada argumento em linhas separadas. No Windows, use `cmd.exe`, `/d`, `/c` e `echo feito>somente.txt`. No macOS, use `/bin/sh`, `-c` e `cat >/dev/null; echo feito > somente.txt`. Rode uma tarefa sintética com esse adaptador em **Cópia isolada**.
 3. Confira no diff que apenas `somente.txt` foi criado e que ainda está ausente na pasta original. Verifique o resultado com `cmd.exe /d /c type somente.txt` no Windows ou `cat somente.txt` no macOS. Aplique o diff e confirme que o conteúdo passou a existir no projeto original.
