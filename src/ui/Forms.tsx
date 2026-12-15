@@ -41,6 +41,7 @@ export function make(kind: Kind): Item {
         sources: [],
         delegates: [],
         timeout: 600,
+        interactionTimeout: 300,
         turns: 12,
         maxTokens: 4096,
         maxCost: null,
@@ -292,6 +293,18 @@ export function AgentFields({ item: a, change, config }: Props<Agent>) {
             max="86400"
             value={a.timeout}
             onChange={(e) => update({ timeout: Number(e.target.value) })}
+          />
+        </Field>
+        <Field
+          label="Espera por resposta (segundos)"
+          hint="Um pedido sem resposta expira e conta como recusa. Fica abaixo do tempo da execução."
+        >
+          <input
+            type="number"
+            min="1"
+            max="86400"
+            value={a.interactionTimeout}
+            onChange={(e) => update({ interactionTimeout: Number(e.target.value) })}
           />
         </Field>
         <Field label="Turnos (ADE e Claude)">

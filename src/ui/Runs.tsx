@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Bot,
-  Check,
   ChevronRight,
   ClipboardList,
   Clock3,
@@ -18,15 +17,13 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
-  ShieldQuestion,
   Square,
   TerminalSquare,
-  X,
 } from 'lucide-react'
 import { call, confirmAction, pickFolders } from '../lib/bridge'
 import { FileOutput, History as ReplayIcon } from 'lucide-react'
 import { exportDraft, scrub } from '../lib/privacy'
-import { liveOutput, pendingPermission } from '../lib/runs'
+import { liveOutput, pendingPermission, resolutions } from '../lib/runs'
 import {
   activeRun,
   continueTask,
@@ -51,6 +48,7 @@ import type { Details, Run, RunEvent } from '../lib/types'
 import { Composer, ContextPreview } from './Composer'
 import { SessionList, ApprovalQueue } from './Sessions'
 import { ExcerptReview } from './ExcerptReview'
+import { InteractionCard } from './Interaction'
 import { Button, Dialog, Empty, IconButton, PageTitle, Spinner, StatusBadge } from './common'
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -117,6 +115,7 @@ function EventItem({ event }: { event: RunEvent }) {
     capabilities: 'Capacidades',
     permission: 'Autorização',
     decision: 'Decisão',
+    interactionError: 'Pedido do agente não atendido',
     turn: 'Turno',
     context: 'Contexto',
     log: 'Registro',
@@ -134,7 +133,13 @@ function EventItem({ event }: { event: RunEvent }) {
       </button>
     )
   if (kind === 'redirect') return <div className="bubble user">{String(data.text)}</div>
-  const detail = data.name || data.title || data.command || (kind === 'changes' ? String(data.count) : '')
+  const detail =
+    data.name ||
+    data.title ||
+    data.command ||
+    (kind === 'decision' ? resolutions[String(data.state)] || String(data.state || '') : '') ||
+    (kind === 'interactionError' ? String(data.error || '') : '') ||
+    (kind === 'changes' ? String(data.count) : '')
   return (
     <details className="event-item">
       <summary>
@@ -160,9 +165,6 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
     pages < 2 ? full : active ? full.slice(-32000) : full.slice(page * 32000, (page + 1) * 32000)
   const permission =
     run.status === 'waiting' && details.run.status === 'waiting' && pendingPermission(events)
-  const approve = (allow: boolean) => {
-    if (permission) void call('approve', { id: permission.data.id, allow }).catch(fail)
-  }
   return (
     <div className="conversation">
       <div className="conversation-title">
@@ -189,6 +191,8 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
                 'plan',
                 'changes',
                 'log',
+                'decision',
+                'interactionError',
               ].includes(e.kind) || e.data.child,
           )
           .slice(-40)
@@ -231,21 +235,7 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
       )}
       {run.error && <div className="error-block">{run.error}</div>}
       {active && run.status === 'waiting' && permission && (
-        <div className="approval">
-          <b>
-            <ShieldQuestion size={16} />
-            {String(permission.data.title)}
-          </b>
-          <pre>{JSON.stringify(permission.data.request, null, 2)}</pre>
-          <div className="row">
-            <Button className="danger" icon={X} onClick={() => approve(false)}>
-              Recusar
-            </Button>
-            <Button className="primary" icon={Check} onClick={() => approve(true)}>
-              Permitir uma vez
-            </Button>
-          </div>
-        </div>
+        <InteractionCard key={String(permission.data.id)} event={permission} />
       )}
       {!active && !result && !run.error && (
         <p className="muted">A execução terminou sem uma mensagem de texto.</p>

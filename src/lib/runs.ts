@@ -42,3 +42,71 @@ export function mergeRun(runs: Run[], run: Run) {
     return runs
   return [run, ...runs.filter((r) => r.id !== run.id)].sort((a, b) => b.created - a.created)
 }
+
+export type InteractionKind = 'approval' | 'question' | 'elicitation' | 'authorization'
+
+export const resolutions: Record<string, string> = {
+  approved: 'Permitido',
+  denied: 'Recusado',
+  answered: 'Respondido',
+  expired: 'Expirou sem resposta',
+  cancelled: 'Cancelado',
+}
+
+// A pending request is the last `permission` event with no later `decision`.
+// Past requests keep their final state so the conversation never hides one.
+export function interactionKind(event: RunEvent): InteractionKind {
+  const kind = String(event.data.kind || 'approval')
+  return ['question', 'elicitation', 'authorization'].includes(kind)
+    ? (kind as InteractionKind)
+    : 'approval'
+}
+
+export interface FormField {
+  key: string
+  label: string
+  type: 'text' | 'number' | 'boolean' | 'choice'
+  options: string[]
+  required: boolean
+}
+
+// Reads the simple MCP elicitation schema (flat object of primitives).
+export function formFields(schema: unknown): FormField[] {
+  const root = schema as {
+    properties?: Record<string, Record<string, unknown>>
+    required?: string[]
+  } | null
+  return Object.entries(root?.properties ?? {}).map(([key, p]) => {
+    const options = Array.isArray(p.enum) ? p.enum.map(String) : []
+    const type =
+      options.length > 0
+        ? 'choice'
+        : p.type === 'boolean'
+          ? 'boolean'
+          : p.type === 'number' || p.type === 'integer'
+            ? 'number'
+            : 'text'
+    return {
+      key,
+      label: String(p.title || key),
+      type,
+      options,
+      required: !!root?.required?.includes(key),
+    }
+  })
+}
+
+// Builds the structured answer, leaving out untouched optional fields.
+export function formAnswer(fields: FormField[], values: Record<string, string | boolean>) {
+  const out: Record<string, string | number | boolean> = {}
+  for (const f of fields) {
+    const v = values[f.key]
+    if (v === undefined || v === '') continue
+    out[f.key] = f.type === 'number' ? Number(v) : f.type === 'boolean' ? v === true : String(v)
+  }
+  return out
+}
+
+export function missingFields(fields: FormField[], values: Record<string, string | boolean>) {
+  return fields.filter((f) => f.required && f.type !== 'boolean' && (values[f.key] ?? '') === '')
+}

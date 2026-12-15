@@ -931,3 +931,21 @@ td.positive {
   white-space: pre;
   line-height: 1.6;
 }
+.approval a.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+.approval input[type='text'],
+.approval input[type='password'],
+.approval input[type='number'],
+.approval select {
+  width: 100%;
+}
+.interaction-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}

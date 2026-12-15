@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { mergeRun, liveOutput, pendingPermission } from './runs'
+import {
+  formAnswer,
+  formFields,
+  interactionKind,
+  mergeRun,
+  liveOutput,
+  missingFields,
+  pendingPermission,
+} from './runs'
 import type { Run, RunEvent } from './types'
 
 const stream = (text: string, kind = 'message', child = false): RunEvent => ({
@@ -42,4 +50,31 @@ describe('eventos e resposta de start podem chegar fora de ordem', () => {
     const rows = [{ ...first, id: '2', created: 30 }, first]
     expect(mergeRun(mergeRun(rows, started), done)).toEqual([rows[0], done])
   })
+})
+
+it('lê o esquema do conector e monta só o que foi preenchido', () => {
+  const fields = formFields({
+    type: 'object',
+    required: ['titulo'],
+    properties: {
+      titulo: { type: 'string' },
+      nivel: { type: 'string', enum: ['a', 'b'] },
+      ativo: { type: 'boolean' },
+      qtd: { type: 'integer' },
+    },
+  })
+  expect(fields.map((f) => f.type)).toEqual(['text', 'choice', 'boolean', 'number'])
+  expect(missingFields(fields, {}).map((f) => f.key)).toEqual(['titulo'])
+  expect(formAnswer(fields, { titulo: 'x', qtd: '3', ativo: true, nivel: '' })).toEqual({
+    titulo: 'x',
+    qtd: 3,
+    ativo: true,
+  })
+  expect(formFields(null)).toEqual([])
+})
+it('classifica pedidos antigos sem tipo como aprovação', () => {
+  const event = (kind?: string): RunEvent => ({ seq: 1, ts: 1, kind: 'permission', data: { kind } })
+  expect(interactionKind(event())).toBe('approval')
+  expect(interactionKind(event('authorization'))).toBe('authorization')
+  expect(interactionKind(event('desconhecido'))).toBe('approval')
 })
