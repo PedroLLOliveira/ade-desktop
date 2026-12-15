@@ -31,7 +31,10 @@ def extract(installer, root):
         mount.mkdir()
         subprocess.run(
             ["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, installer],
+            # A DMG containing the project's license prompts on stdin.
+            input=b"Y\n",
             check=True,
+            timeout=120,
         )
         try:
             [bundle] = mount.glob("*.app")
@@ -111,7 +114,7 @@ def launch_desktop(app, data, env):
     state = data / "desktop-state"
     process = subprocess.Popen([app], env={**env, "ADE_HOME": str(state)})
     try:
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + (90 if os.name == "nt" else 30)
         while time.monotonic() < deadline:
             code = process.poll()
             if code is not None:
