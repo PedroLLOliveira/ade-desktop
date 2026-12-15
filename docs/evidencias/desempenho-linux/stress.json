@@ -1,0 +1,740 @@
+{
+  "metadata": {
+    "suiteCommit": "d66d0f23e8b96aac811b57f9538594f7138a9fda",
+    "buildCommit": "d66d0f23e8b96aac811b57f9538594f7138a9fda",
+    "buildProfile": "release",
+    "binaries": {
+      "desktop": {
+        "name": "ade-desktop",
+        "sha256": "1d7c0cfaea4dab032106857844bcf2a95c890053f41980731d3828cec1ad3605"
+      },
+      "cli": {
+        "name": "ade",
+        "sha256": "1cbacdcef9c5cd0f1dee47ead7dc898df60a0036a5c361946bb2d5c12b2980ba"
+      }
+    },
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "x86_64",
+    "kernel": "7.0.0-44-generic",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "logicalCpus": 12,
+    "memory": "20172480 kB",
+    "node": "v22.13.1",
+    "display": "Xvfb 1600x1000x24"
+  },
+  "journey": {
+    "seconds": 60.81,
+    "laps": 34
+  },
+  "tools": {
+    "lsp": "documentSymbol",
+    "debug": {
+      "pid": 676797,
+      "threads": 1
+    },
+    "dockerImage": "sha256:7dfa97071740a6730106eca79b14d317ab14856f0f1e0ada9e911f50f1ddfaa9",
+    "dockerTerminal": 676298,
+    "terminal": 676280
+  },
+  "resources": {
+    "before": {
+      "appPssMiB": 226.62,
+      "toolPssMiB": 0.0,
+      "containers": [],
+      "processes": [
+        {
+          "name": "ade-desktop",
+          "pid": 675988,
+          "kind": "desktop",
+          "pssKiB": 81143
+        },
+        {
+          "name": "WebKitNetworkPr",
+          "pid": 676022,
+          "kind": "webview",
+          "pssKiB": 16530
+        },
+        {
+          "name": "WebKitWebProces",
+          "pid": 676029,
+          "kind": "webview",
+          "pssKiB": 134385
+        }
+      ]
+    },
+    "during": [
+      {
+        "seconds": 2.25,
+        "appPssMiB": 249.39,
+        "toolPssMiB": 404.6,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "632KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 86083
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16544
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 152750
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 29825
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 126135
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 127405
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 44413
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49168
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5904
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31334
+          }
+        ]
+      },
+      {
+        "seconds": 14.94,
+        "appPssMiB": 285.96,
+        "toolPssMiB": 388.17,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 85349
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16584
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 190890
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 25100
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 123173
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 124305
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 38378
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49162
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5904
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31334
+          }
+        ]
+      },
+      {
+        "seconds": 24.03,
+        "appPssMiB": 314.38,
+        "toolPssMiB": 400.34,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.01%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 86221
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16614
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 219085
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 28302
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 126119
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 127389
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 41566
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49174
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5942
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31334
+          }
+        ]
+      },
+      {
+        "seconds": 32.43,
+        "appPssMiB": 337.58,
+        "toolPssMiB": 400.4,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 85572
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16625
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 243487
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 28301
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 126118
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 127388
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 41565
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49173
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5941
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31398
+          }
+        ]
+      },
+      {
+        "seconds": 40.34,
+        "appPssMiB": 334.73,
+        "toolPssMiB": 344.86,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 85479
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16634
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 240652
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 27297
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 98627
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 99805
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 40766
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49174
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5942
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31398
+          }
+        ]
+      },
+      {
+        "seconds": 48.46,
+        "appPssMiB": 346.27,
+        "toolPssMiB": 344.83,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 85002
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16635
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 252940
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 27297
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 98626
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 99808
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 40765
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49166
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 124
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5923
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31398
+          }
+        ]
+      },
+      {
+        "seconds": 56.13,
+        "appPssMiB": 359.37,
+        "toolPssMiB": 344.86,
+        "containers": [
+          {
+            "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+            "cpu": "0.00%",
+            "memory": "628KiB / 19.24GiB"
+          }
+        ],
+        "processes": [
+          {
+            "name": "ade-desktop",
+            "pid": 675988,
+            "kind": "desktop",
+            "pssKiB": 85971
+          },
+          {
+            "name": "WebKitNetworkPr",
+            "pid": 676022,
+            "kind": "webview",
+            "pssKiB": 16640
+          },
+          {
+            "name": "WebKitWebProces",
+            "pid": 676029,
+            "kind": "webview",
+            "pssKiB": 265382
+          },
+          {
+            "name": "node",
+            "pid": 676333,
+            "kind": "language/debug",
+            "pssKiB": 27297
+          },
+          {
+            "name": "node",
+            "pid": 676468,
+            "kind": "language/debug",
+            "pssKiB": 98627
+          },
+          {
+            "name": "node",
+            "pid": 676479,
+            "kind": "language/debug",
+            "pssKiB": 99809
+          },
+          {
+            "name": "node",
+            "pid": 676571,
+            "kind": "language/debug",
+            "pssKiB": 40766
+          },
+          {
+            "name": "gdb",
+            "pid": 676797,
+            "kind": "language/debug",
+            "pssKiB": 49173
+          },
+          {
+            "name": "orbit",
+            "pid": 676987,
+            "kind": "language/debug",
+            "pssKiB": 125
+          },
+          {
+            "name": "bash",
+            "pid": 676280,
+            "kind": "terminal",
+            "pssKiB": 5942
+          },
+          {
+            "name": "docker",
+            "pid": 676298,
+            "kind": "terminal",
+            "pssKiB": 31398
+          }
+        ]
+      }
+    ],
+    "review": {
+      "appPssMiB": 397.54,
+      "toolPssMiB": 344.86,
+      "containers": [
+        {
+          "name": "ade-b91d526c-afe7-4f99-9027-639c8b553a43",
+          "cpu": "0.00%",
+          "memory": "628KiB / 19.24GiB"
+        }
+      ],
+      "processes": [
+        {
+          "name": "ade-desktop",
+          "pid": 675988,
+          "kind": "desktop",
+          "pssKiB": 95561
+        },
+        {
+          "name": "WebKitNetworkPr",
+          "pid": 676022,
+          "kind": "webview",
+          "pssKiB": 16632
+        },
+        {
+          "name": "WebKitWebProces",
+          "pid": 676029,
+          "kind": "webview",
+          "pssKiB": 294884
+        },
+        {
+          "name": "node",
+          "pid": 676333,
+          "kind": "language/debug",
+          "pssKiB": 27297
+        },
+        {
+          "name": "node",
+          "pid": 676468,
+          "kind": "language/debug",
+          "pssKiB": 98627
+        },
+        {
+          "name": "node",
+          "pid": 676479,
+          "kind": "language/debug",
+          "pssKiB": 99813
+        },
+        {
+          "name": "node",
+          "pid": 676571,
+          "kind": "language/debug",
+          "pssKiB": 40766
+        },
+        {
+          "name": "gdb",
+          "pid": 676797,
+          "kind": "language/debug",
+          "pssKiB": 49173
+        },
+        {
+          "name": "orbit",
+          "pid": 676987,
+          "kind": "language/debug",
+          "pssKiB": 125
+        },
+        {
+          "name": "bash",
+          "pid": 676280,
+          "kind": "terminal",
+          "pssKiB": 5942
+        },
+        {
+          "name": "docker",
+          "pid": 676298,
+          "kind": "terminal",
+          "pssKiB": 31398
+        }
+      ]
+    },
+    "afterToolClose": {
+      "appPssMiB": 397.21,
+      "toolPssMiB": 0.0,
+      "containers": [],
+      "processes": [
+        {
+          "name": "ade-desktop",
+          "pid": 675988,
+          "kind": "desktop",
+          "pssKiB": 95618
+        },
+        {
+          "name": "WebKitNetworkPr",
+          "pid": 676022,
+          "kind": "webview",
+          "pssKiB": 16648
+        },
+        {
+          "name": "WebKitWebProces",
+          "pid": 676029,
+          "kind": "webview",
+          "pssKiB": 294478
+        }
+      ]
+    },
+    "afterWindowCloseLivePids": [],
+    "containersStillPresentAfterClose": []
+  },
+  "lines": 12000,
+  "hunks": 1000,
+  "events": 6000,
+  "executionSeconds": 1.468,
+  "reviewSeconds": 0.326,
+  "visibleRows": 37
+}
