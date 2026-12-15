@@ -2,6 +2,7 @@
 mod api;
 pub mod backup;
 mod context;
+mod delivery;
 mod evaluation;
 mod files;
 mod flow;

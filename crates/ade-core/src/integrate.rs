@@ -32,6 +32,10 @@ impl Core {
                 r.workspace == workspace && r.mode == Mode::Isolated && !r.active(),
                 "A integração requer cópias isoladas encerradas no mesmo workspace"
             );
+            ensure!(
+                !r.delivery_managed,
+                "Revise a entrega verificada no próprio fluxo"
+            );
             groups.entry(r.root).or_default().push(r);
         }
         let core = self.clone();
@@ -64,7 +68,7 @@ impl Core {
                     status:"running".into(),runtime:"integrate".into(),agent:input.agent.name.clone(),environment:"local".into(),
                     inputs:Some(request.inputs),prompt:request.prompt,created:now(),started:Some(now()),attempt:1,base:git::head(&root),..Run::default()};
                 core.save(&run)?;
-                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,max_delegation_depth:3,rate_limit_retries:0,transfer:None};
+                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,max_delegation_depth:3,rate_limit_retries:0,transfer:None,verification:None};
                 let outcome=(||->Result<String>{
                     snapshot::prepare_at(&root,&dir,&work,&Mode::Isolated)?;
                     for src in &sources {

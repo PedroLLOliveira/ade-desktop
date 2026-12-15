@@ -352,6 +352,21 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    pub fn flow_successor(&self, workspace: &str, original: &str) -> Result<String> {
+        let db = self.db();
+        Ok(db.query_row(
+            "WITH RECURSIVE successors(key) AS (
+                SELECT 'flow:' || ?2
+                UNION
+                SELECT s.key FROM state s JOIN successors p
+                ON 'flow:' || json_extract(s.data, '$.previous') = p.key
+                WHERE s.workspace = ?1 AND s.key LIKE 'flow:%'
+             ) SELECT substr(s.key,6) FROM state s JOIN successors p ON s.key = p.key
+             WHERE s.workspace = ?1 ORDER BY json_extract(s.data, '$.started') DESC, s.rowid DESC LIMIT 1",
+            params![workspace, original],
+            |r| r.get(0),
+        )?)
+    }
     pub fn flow_attempts(&self, ws: &str, id: &str) -> Result<Vec<Run>> {
         let db = self.db();
         let mut q = db.prepare("SELECT data FROM runs WHERE workspace=?1 AND json_extract(data,'$.flow')=?2 ORDER BY created,rowid")?;

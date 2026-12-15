@@ -560,6 +560,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                 {!compact &&
                   run.runtime !== 'integrate' &&
                   run.mode !== 'direct' &&
+                  !run.deliveryManaged &&
                   !details.input?.reviewedTransfer &&
                   !details.input?.request.webEvidence &&
                   !details.input?.nativeId &&

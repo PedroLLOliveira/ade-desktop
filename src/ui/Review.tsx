@@ -335,8 +335,22 @@ function Apply({
         </div>
       )}
       <Versions base={result.base} current={result.current} proposed={result.proposed} />
-      <Field label={result.delete ? 'O arquivo será excluído' : 'Resultado editável'}>
-        <textarea className="code-input" rows={11} value={edited} onChange={(e) => edit(e.target.value)} />
+      <Field
+        label={
+          result.delete
+            ? 'O arquivo será excluído'
+            : run.deliveryManaged
+              ? 'Resultado verificado'
+              : 'Resultado editável'
+        }
+      >
+        <textarea
+          className="code-input"
+          rows={11}
+          value={edited}
+          readOnly={run.deliveryManaged}
+          onChange={(e) => edit(e.target.value)}
+        />
       </Field>
       <small>Versão da aprovação · {short(result.token)}</small>
     </Dialog>
@@ -460,6 +474,49 @@ export function Verification({ run }: { run: Run }) {
     </div>
   )
 }
+type DeliveryStatus = {
+  error: string | null
+  checks: { command: string; attempt: string | null; state: string; result: CheckResult | null }[]
+}
+
+function DeliveryVerification({ status, run }: { status?: DeliveryStatus; run: Run }) {
+  return (
+    <section className="stack">
+      <h3>Verificação da entrega · {short(run.deliveryVersion)}</h3>
+      <small className={status?.error ? 'negative' : undefined}>
+        {status?.error || (status ? 'Verificações obrigatórias concluídas' : 'Consultando verificações…')}
+      </small>
+      {status?.checks.map(({ command, attempt, result }, index) => (
+        <details key={attempt || index}>
+          <summary>
+            {command} ·{' '}
+            {result?.delivery?.state === 'passed'
+              ? 'Passou'
+              : result?.delivery?.state === 'cancelled'
+                ? 'Cancelada'
+                : result
+                  ? 'Falhou'
+                  : 'Sem resultado'}
+          </summary>
+          {attempt && (
+            <Button className="flat small" onClick={() => selectRun(attempt, true)}>
+              Tentativa de verificação {short(attempt)}
+            </Button>
+          )}
+          {result && (
+            <>
+              <small>
+                Saída {result.code} · {timestamp(result.started)} · Evidência {short(result.operation)}
+              </small>
+              <pre className="scroll">{result.stdout + result.stderr}</pre>
+            </>
+          )}
+        </details>
+      ))}
+    </section>
+  )
+}
+
 function FilesReview({ run }: { run: Run }) {
   const [changes, load] = useState<ChangedFile[]>()
   const [path, select] = useState('')
@@ -468,6 +525,22 @@ function FilesReview({ run }: { run: Run }) {
   const [chosen, choose] = useState<number[]>([])
   const [rev, refresh] = useState(0)
   const [loading, busy] = useState(false)
+  const [delivery, showDelivery] = useState<DeliveryStatus>()
+  const runList = useApp((s) => s.runs)
+  useEffect(() => {
+    if (!run.deliveryManaged) return
+    let current = true
+    void call<DeliveryStatus>('deliveryStatus', { id: run.id })
+      .then((value) => {
+        if (current) showDelivery(value)
+      })
+      .catch((error) => {
+        if (current) showDelivery({ error: describe(error), checks: [] })
+      })
+    return () => {
+      current = false
+    }
+  }, [run.id, run.deliveryManaged, runList, rev])
   const [preview, review] = useState<{ selection: Selection; initial: Preview; tab?: Tab }>()
   const ws = useApp((s) => s.workspace!)
   useEffect(() => {
@@ -596,6 +669,8 @@ function FilesReview({ run }: { run: Run }) {
                 icon={Check}
                 disabled={
                   loading ||
+                  (run.deliveryManaged &&
+                    (!delivery || !!delivery.error || chosen.length !== diff.hunks.length)) ||
                   (!chosen.length && !!diff.hunks.length) ||
                   (run.runtime === 'integrate' && run.status !== 'completed')
                 }
@@ -624,6 +699,7 @@ function FilesReview({ run }: { run: Run }) {
             )}
           </>
         )}
+        {run.deliveryManaged && <DeliveryVerification status={delivery} run={run} />}
         <Verification run={run} />
       </div>
       {preview && (
@@ -650,7 +726,9 @@ export function Combine({
   close: () => void
   initial?: string[]
 }) {
-  const [chosen, choose] = useState(initial)
+  const [chosen, choose] = useState(() =>
+    initial.filter((id) => runs.some((run) => run.id === id && !run.deliveryManaged)),
+  )
   const [command, change] = useState('')
   const [busy, working] = useState(false)
   const [result, show] = useState<{ runs: Run[]; check?: CheckResult }>()
@@ -684,18 +762,20 @@ export function Combine({
     >
       <p>Selecione as tentativas para mesclar em novas cópias. O checkout atual será preservado.</p>
       <div className="integration-list">
-        {runs.map((r) => (
-          <label className="check" key={r.id}>
-            <input
-              type="checkbox"
-              checked={chosen.includes(r.id)}
-              onChange={(e) =>
-                choose(e.target.checked ? [...chosen, r.id] : chosen.filter((i) => i !== r.id))
-              }
-            />
-            {short(r.id)} · {r.prompt}
-          </label>
-        ))}
+        {runs
+          .filter((r) => !r.deliveryManaged)
+          .map((r) => (
+            <label className="check" key={r.id}>
+              <input
+                type="checkbox"
+                checked={chosen.includes(r.id)}
+                onChange={(e) =>
+                  choose(e.target.checked ? [...chosen, r.id] : chosen.filter((i) => i !== r.id))
+                }
+              />
+              {short(r.id)} · {r.prompt}
+            </label>
+          ))}
       </div>
       <Field
         label="Verificação local opcional"
@@ -761,7 +841,11 @@ export default function ReviewPage() {
                 onChange={(selection) => layout({ selection })}
               />
             )}
-            <Button icon={GitMerge} disabled={runs.length < 2} onClick={() => open(true)}>
+            <Button
+              icon={GitMerge}
+              disabled={runs.filter((r) => !r.deliveryManaged).length < 2}
+              onClick={() => open(true)}
+            >
               Integrar
             </Button>
           </>

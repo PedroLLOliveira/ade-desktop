@@ -559,6 +559,12 @@ pub struct Run {
     pub usage_unconfirmed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub artifact_hash: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub delivery_managed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_result_hash: Option<String>,
     pub summary: String,
 }
 
