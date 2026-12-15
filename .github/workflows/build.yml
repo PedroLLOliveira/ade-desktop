@@ -107,7 +107,7 @@ jobs:
         run: npm run ${{ matrix.command }}
 
       - name: Download the reference Windows installer
-        if: github.event_name == 'pull_request' && runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'pull_request' || inputs.upload_installers)
         shell: pwsh
         run: |
           $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.3_x64-setup.exe
