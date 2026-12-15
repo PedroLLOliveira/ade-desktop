@@ -266,7 +266,10 @@ impl Core {
         );
         put("attachments", Some(true));
         put("structuredOutput", Some(false));
-        put("interaction", Some(builtin || acp));
+        put(
+            "interaction",
+            Some(builtin || acp || matches!(runtime, "claude" | "codex")),
+        );
         put("delegation", Some(tools.iter().any(|t| t == "delegate")));
         put(
             "model",
@@ -289,7 +292,10 @@ impl Core {
                     .any(|t| matches!(t.as_str(), "read" | "search" | "write")),
             ),
         );
-        put("approval", Some(builtin || acp));
+        put(
+            "approval",
+            Some(builtin || acp || matches!(runtime, "claude" | "codex")),
+        );
         put(
             "usage",
             if acp || provider_ext {

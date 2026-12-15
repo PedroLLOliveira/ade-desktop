@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { mergeRun, liveOutput, pendingPermission } from './runs'
+import {
+  questionReady,
+  questionValue,
+  togglePick,
+  describeApproval,
+  unwrapShell,
+  formAnswer,
+  formFields,
+  interactionKind,
+  mergeRun,
+  liveOutput,
+  missingFields,
+  pendingPermission,
+} from './runs'
 import type { Run, RunEvent } from './types'
 
 const stream = (text: string, kind = 'message', child = false): RunEvent => ({
@@ -42,4 +55,62 @@ describe('eventos e resposta de start podem chegar fora de ordem', () => {
     const rows = [{ ...first, id: '2', created: 30 }, first]
     expect(mergeRun(mergeRun(rows, started), done)).toEqual([rows[0], done])
   })
+})
+
+it('lê o esquema do conector e monta só o que foi preenchido', () => {
+  const fields = formFields({
+    type: 'object',
+    required: ['titulo'],
+    properties: {
+      titulo: { type: 'string' },
+      nivel: { type: 'string', enum: ['a', 'b'] },
+      ativo: { type: 'boolean' },
+      qtd: { type: 'integer' },
+    },
+  })
+  expect(fields.map((f) => f.type)).toEqual(['text', 'choice', 'boolean', 'number'])
+  expect(missingFields(fields, {}).map((f) => f.key)).toEqual(['titulo'])
+  expect(formAnswer(fields, { titulo: 'x', qtd: '3', ativo: true, nivel: '' })).toEqual({
+    titulo: 'x',
+    qtd: 3,
+    ativo: true,
+  })
+  expect(formFields(null)).toEqual([])
+})
+it('classifica pedidos antigos sem tipo como aprovação', () => {
+  const event = (kind?: string): RunEvent => ({ seq: 1, ts: 1, kind: 'permission', data: { kind } })
+  expect(interactionKind(event())).toBe('approval')
+  expect(interactionKind(event('authorization'))).toBe('authorization')
+  expect(interactionKind(event('desconhecido'))).toBe('approval')
+})
+
+it('mostra o comando sem o invólucro do shell e os fatos principais', () => {
+  expect(unwrapShell("/usr/bin/zsh -lc 'mkdir ~/x'")).toBe('mkdir ~/x')
+  expect(unwrapShell("bash -c 'echo '\\''oi'\\'''")).toBe("echo 'oi'")
+  expect(unwrapShell('ls -la')).toBe('ls -la')
+  const view = describeApproval({
+    command: "/usr/bin/zsh -lc 'mkdir ~/x'",
+    cwd: '/repo',
+    network: null,
+    reason: 'Você autoriza?',
+  })
+  expect(view).toEqual({ reason: 'Você autoriza?', code: 'mkdir ~/x', facts: [['Diretório', '/repo']] })
+  expect(describeApproval({ tool: 'Bash', input: { command: 'gh issue create' } })).toMatchObject({
+    code: 'gh issue create',
+    facts: [['Ferramenta', 'Bash']],
+  })
+  expect(describeApproval({ argv: ['git', 'push'] }).code).toBe('git push')
+  expect(describeApproval({}).facts).toEqual([])
+})
+
+it('combina escolhas e texto livre conforme o tipo de pergunta', () => {
+  expect(togglePick(false, ['a'], 'b')).toEqual(['b'])
+  expect(togglePick(true, ['a'], 'b')).toEqual(['a', 'b'])
+  expect(togglePick(true, ['a', 'b'], 'a')).toEqual(['b'])
+  expect(questionValue(false, { picked: ['a'], other: '' })).toBe('a')
+  expect(questionValue(false, { picked: ['a'], other: ' outra ' })).toBe('outra')
+  expect(questionValue(true, { picked: ['a', 'b'], other: 'c' })).toEqual(['a', 'b', 'c'])
+  expect(questionReady(true, { picked: [], other: '' })).toBe(false)
+  expect(questionReady(false, { picked: [], other: '' })).toBe(false)
+  expect(questionReady(false, { picked: [], other: 'x' })).toBe(true)
 })

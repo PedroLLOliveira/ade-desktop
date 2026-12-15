@@ -1,6 +1,7 @@
 mod acp;
 mod builtin;
 mod cli;
+mod codex;
 mod mcp;
 mod tools;
 use crate::jobs::Job;
@@ -13,6 +14,8 @@ impl Job {
             self.acp().await?
         } else if self.input.agent.runtime == "builtin" {
             self.builtin().await?
+        } else if self.input.agent.runtime == "codex" {
+            self.codex().await?
         } else {
             self.cli().await?
         };

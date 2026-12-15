@@ -84,6 +84,16 @@ impl Core {
                 self.approve(string(&v, "id"), flag(&v, "allow"))?;
                 return Ok(Value::Null);
             }
+            "respond" => {
+                let reply = match (flag(&v, "allow"), v.get("answer")) {
+                    (_, Some(answer)) if !answer.is_null() => Reply::Answer(answer.clone()),
+                    (true, _) if string(&v, "scope") == "session" => Reply::AllowSession,
+                    (true, _) => Reply::Allow,
+                    _ => Reply::Deny,
+                };
+                self.respond(string(&v, "id"), reply)?;
+                return Ok(Value::Null);
+            }
             "redirect" => {
                 self.redirect(string(&v, "id"), string(&v, "text"))?;
                 return Ok(Value::Null);

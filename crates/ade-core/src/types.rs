@@ -73,6 +73,8 @@ pub struct Agent {
     pub sources: Vec<Source>,
     pub delegates: Vec<String>,
     pub timeout: u64,
+    /// Segundos até um pedido ao usuário expirar e contar como recusa.
+    pub interaction_timeout: u64,
     pub turns: u32,
     pub max_tokens: u32,
     pub max_cost: Option<f64>,
@@ -93,6 +95,7 @@ impl Default for Agent {
             sources: vec![],
             delegates: vec![],
             timeout: 600,
+            interaction_timeout: 300,
             turns: 12,
             max_tokens: 4096,
             max_cost: None,
@@ -302,6 +305,7 @@ impl Config {
         for agent in &self.agents {
             ensure!(
                 (1..=86400).contains(&agent.timeout)
+                    && (1..=86400).contains(&agent.interaction_timeout)
                     && (1..=200).contains(&agent.turns)
                     && (1..=1_000_000).contains(&agent.max_tokens),
                 "Limites inválidos no agente {}",

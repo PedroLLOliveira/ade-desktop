@@ -142,7 +142,27 @@ impl Core {
                 });
             }
             lock(&job.core.0.jobs).remove(&job.id);
-            lock(&job.core.0.approvals).retain(|_, (run, _)| run != &job.id);
+            // Pedidos que a execução deixou pendentes (ex.: cancelada enquanto
+            // esperava) ficam registrados como cancelados, nunca em aberto.
+            let orphaned: Vec<String> = {
+                let mut approvals = lock(&job.core.0.approvals);
+                let ids = approvals
+                    .iter()
+                    .filter(|(_, (run, _))| run == &job.id)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                for id in &ids {
+                    approvals.remove(id);
+                }
+                ids
+            };
+            for id in orphaned {
+                let reply = Reply::Cancelled;
+                let _ = job.event(
+                    "decision",
+                    json!({"id":id,"allow":false,"state":reply.state(),"reason":reply.refusal()}),
+                );
+            }
             lock(&job.core.0.redirects).remove(&job.id);
             drop(owner);
         });
@@ -156,20 +176,6 @@ impl Core {
         self.event(id, "cancelRequested", json!({}))?;
         token.cancel();
         Ok(())
-    }
-    pub fn approve(&self, id: &str, allow: bool) -> Result<()> {
-        let (run, tx) = lock(&self.0.approvals)
-            .remove(id)
-            .context("Pedido já resolvido ou indisponível nesta instância. Use a janela ou CLI que iniciou a tentativa.")?;
-        ensure!(
-            lock(&self.0.jobs)
-                .get(&run)
-                .is_some_and(|token| !token.is_cancelled()),
-            "A tentativa está sendo encerrada"
-        );
-        self.event(&run, "decision", json!({"id":id,"allow":allow}))?;
-        tx.send(allow)
-            .map_err(|_| anyhow::anyhow!("Pedido encerrado"))
     }
     pub fn redirect(&self, id: &str, text: &str) -> Result<()> {
         let run = self.run(id)?;
@@ -229,20 +235,6 @@ impl Job {
             json!({"operation":uid(),"argv":command,"pid":p.child.id()}),
         )?;
         Ok(p)
-    }
-    pub async fn permission(&self, title: &str, data: Value) -> Result<bool> {
-        let id = uid();
-        let (tx, rx) = oneshot::channel();
-        lock(&self.core.0.approvals).insert(id.clone(), (self.id.clone(), tx));
-        self.update(|r| r.status = "waiting".into())?;
-        self.event(
-            "permission",
-            json!({"id":id,"title":title,"request":data,"ownerPid":std::process::id()}),
-        )?;
-        let allowed = tokio::select! {biased; _ = self.cancel.cancelled()=>false,answer=rx=>answer.unwrap_or(false)};
-        lock(&self.core.0.approvals).remove(&id);
-        self.update(|r| r.status = "running".into())?;
-        Ok(allowed)
     }
     async fn acquire(&self) -> Result<()> {
         loop {
