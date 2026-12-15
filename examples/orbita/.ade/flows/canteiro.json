@@ -1,0 +1,57 @@
+{
+  "id": "canteiro-orbita",
+  "name": "Canteiro de Obras · Órbita",
+  "version": 3,
+  "timeout": 900,
+  "maxCost": null,
+  "steps": [
+    {
+      "id": "engenheiro",
+      "name": "Engenheiro · Planejamento",
+      "after": [],
+      "condition": "success",
+      "approval": false,
+      "attempts": 1,
+      "acceptance": ["Cobrir altitude negativa e altitude zero sem mudar a API."],
+      "task": {
+        "runtime": "canteiro-engenheiro",
+        "root": 0,
+        "mode": "read",
+        "prompt": "Leia docs/contrato.md e planeje os testes de altitude negativa e altitude zero."
+      }
+    },
+    {
+      "id": "pedreiro",
+      "name": "Pedreiro · Implementação",
+      "after": ["engenheiro"],
+      "condition": "success",
+      "approval": false,
+      "attempts": 1,
+      "acceptance": ["Criar os testes em cópia isolada e executar node --test."],
+      "transfer": { "engenheiro": ["answer", "acceptance"] },
+      "task": {
+        "runtime": "canteiro-pedreiro",
+        "profile": "canteiro-testes",
+        "root": 0,
+        "mode": "isolated",
+        "prompt": "Implemente o plano para testar altitude negativa e altitude zero. Preserve a API."
+      }
+    },
+    {
+      "id": "servente",
+      "name": "Servente · Revisão",
+      "after": ["pedreiro"],
+      "condition": "success",
+      "approval": false,
+      "attempts": 1,
+      "acceptance": ["Vincular as verificações ao patch e resumir o que conferir antes de aplicar."],
+      "transfer": { "pedreiro": ["patch", "checks"] },
+      "task": {
+        "runtime": "canteiro-servente",
+        "root": 0,
+        "mode": "read",
+        "prompt": "Revise o patch e as verificações recebidas. A aplicação das mudanças requer revisão humana."
+      }
+    }
+  ]
+}

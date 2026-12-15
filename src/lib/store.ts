@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { mergeRun } from './runs'
 import { call, confirmAction, describe, pickFolders } from './bridge'
+import { discardDraft, draftKey, loadDrafts, saveDraft, useDrafts, type DraftInput } from './drafts'
 import type {
   Bootstrap,
   Config,
@@ -311,6 +312,11 @@ export async function reload() {
 }
 export async function init() {
   try {
+    loadDrafts()
+  } catch (error) {
+    draftError(error)
+  }
+  try {
     const boot = await reload()
     if (boot.active) await activate(boot.active)
   } catch (error) {
@@ -339,7 +345,10 @@ export async function canLeave() {
     return false
   if (
     get().tabs.some((tab) => tab.dirty) &&
-    !(await confirmAction('Existem alterações sem salvar. Descartar os buffers abertos?', 'Descartar'))
+    !(await confirmAction(
+      'Existem alterações sem salvar. Os rascunhos locais ficam disponíveis por 7 dias.',
+      'Continuar',
+    ))
   )
     return false
   for (const key of unsaved) settingsDrafts.delete(key)
@@ -404,11 +413,10 @@ export async function activate(id: string, sample = false) {
     if (runs.length === 150) {
       const active = await call<Run[]>('runs', { workspace: id, active: true, limit: 500 })
       for (const run of active) if (!runs.some((row) => row.id === run.id)) runs.push(run)
-      if (options.selection && !runs.some((r) => r.id === options.selection)) {
-        const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
-        if (previous?.workspace === id) runs.push(previous)
-        else options.selection = ''
-      }
+    }
+    if (options.selection && !runs.some((r) => r.id === options.selection)) {
+      const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
+      if (previous?.workspace === id) runs.push(previous)
     }
     if (!runs.some((r) => r.id === options.selection)) options.selection = ''
     set({
@@ -516,6 +524,7 @@ export function currentTab() {
   return s.tabs.find((t) => t.id === s.layout[s.focused])
 }
 export function editTab(id: string, patch: Partial<Tab>) {
+  const wasDirty = get().tabs.find((tab) => tab.id === id)?.dirty
   set((s) => ({
     tabs: s.tabs.map((t) => {
       if (t.id !== id) return t
@@ -524,6 +533,13 @@ export function editTab(id: string, patch: Partial<Tab>) {
       return next
     }),
   }))
+  const tab = get().tabs.find((item) => item.id === id)
+  if (!tab || tab.remoteUnloaded || (patch.content === undefined && patch.base === undefined)) return
+  const draft = fileDraft(tab)
+  if (!draft) return
+  const previous = useDrafts.getState().entries.find((entry) => draftKey(entry) === draftKey(draft))
+  if (tab.dirty) storeDraft(draft)
+  else if (wasDirty && previous) storeDraft(draft, true)
 }
 export async function saveTab(tab = currentTab()) {
   const workspace = get().workspace?.id
@@ -581,6 +597,8 @@ export async function closeTab(id: string) {
   const active = s.layout.active === id ? fallback : s.layout.active
   const second = s.layout.second === id ? '' : s.layout.second
   const { root, path, remote, remoteKey } = s.tabs[index]
+  const draft = fileDraft(s.tabs[index])
+  if (s.tabs[index].dirty && draft) storeDraft(draft, true)
   set({
     tabs,
     focused: 'active',
@@ -651,7 +669,65 @@ export function toggleSplit() {
   layout({ split, second })
 }
 export function setTask(patch: Partial<TaskRequest>) {
-  set((s) => ({ task: { ...s.task, ...patch } }))
+  const previous = get().task
+  const task = { ...previous, ...patch }
+  const before = taskDraft(previous)
+  const after = taskDraft(task)
+  if (patch.prompt === undefined && before && after && draftKey(before) !== draftKey(after))
+    task.prompt = ''
+  set({ task })
+  if (patch.prompt !== undefined && after) storeDraft(after, !task.prompt)
+}
+
+function scope(root: number, destination: string) {
+  const { workspace, boot } = get()
+  const folder = workspace?.roots[root]
+  if (workspace && boot && folder)
+    return { home: boot.home, workspace: workspace.id, root, folder, destination }
+}
+
+function fileDraft(tab: Tab): DraftInput | undefined {
+  const address = scope(tab.root, tab.remote || 'local')
+  if (!address) return
+  const { root, path, remote, remoteKey } = tab
+  return {
+    ...address,
+    kind: 'file',
+    source: { root, path, remote, remoteKey },
+    text: tab.content,
+    base: tab.base,
+    hash: tab.hash,
+  }
+}
+
+function taskDraft(task: TaskRequest): DraftInput | undefined {
+  const address = scope(task.root, task.environment || 'local')
+  if (address && address.workspace === task.workspace)
+    return { ...address, kind: 'task', attempt: task.previous || '', text: task.prompt }
+}
+
+let draftStorageFailed = false
+function draftError(error: unknown) {
+  if (draftStorageFailed) return
+  draftStorageFailed = true
+  fail('Rascunhos locais indisponíveis: ' + describe(error))
+}
+
+function storeDraft(draft: DraftInput, clear = false) {
+  try {
+    if (clear) discardDraft(draft)
+    else saveDraft(draft)
+    draftStorageFailed = false
+  } catch (error) {
+    draftError(error)
+  }
+}
+
+export function setReply(run: Run, text: string) {
+  const address = scope(run.root, run.environment || 'local')
+  if (address?.workspace !== run.workspace) return
+  set((s) => ({ replies: { ...s.replies, [run.id]: text } }))
+  storeDraft({ ...address, kind: 'reply', attempt: run.id, text }, !text)
 }
 export function newTask(patch: Partial<TaskRequest> = {}) {
   const s = get()
@@ -679,6 +755,7 @@ export function updateRun(run: Run) {
   set((s) => ({ runs: mergeRun(s.runs, run) }))
 }
 export async function startTask(task = get().task) {
+  const fromComposer = task === get().task
   if (task.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
   if (!(await trust())) return
   if (
@@ -695,16 +772,17 @@ export async function startTask(task = get().task) {
   layout({ defaults: { agent, profile, runtime, provider, model } })
   updateRun(run)
   selectRun(run.id)
-  setTask({
-    prompt: '',
-    sources: [],
-    inputs: [],
-    previous: '',
-    handoff: 'full',
-    resume: false,
-    directApproved: false,
-    excerpt: undefined,
-  })
+  if (fromComposer && task === get().task)
+    setTask({
+      prompt: '',
+      sources: [],
+      inputs: [],
+      previous: '',
+      handoff: 'full',
+      resume: false,
+      directApproved: false,
+      excerpt: undefined,
+    })
   if (get().page !== 'editor') navigate('runs')
   return run
 }

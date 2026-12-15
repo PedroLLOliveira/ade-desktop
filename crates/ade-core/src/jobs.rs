@@ -11,6 +11,9 @@ pub(crate) struct Origin {
     pub attempt: Option<u32>,
     pub depth: u8,
     pub replay: Option<String>,
+    pub supersedes: Option<String>,
+    pub inputs: Option<Vec<String>>,
+    pub transfer: Option<transfer::Review>,
 }
 #[derive(Clone)]
 pub(crate) struct Job {
@@ -22,6 +25,7 @@ pub(crate) struct Job {
     pub dir: PathBuf,
     pub work: PathBuf,
     pub cancel: CancellationToken,
+    pub transfer: Option<transfer::Review>,
     pub depth: u8,
 }
 
@@ -77,6 +81,8 @@ impl Core {
             flow: origin.flow,
             step: origin.step,
             replayed_from: origin.replay,
+            supersedes: origin.supersedes,
+            inputs: origin.inputs.or_else(|| Some(req.inputs.clone())),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;
@@ -113,6 +119,7 @@ impl Core {
             work,
             cancel: cancel.clone(),
             depth: origin.depth,
+            transfer: origin.transfer,
         };
         self.save(&run)?;
         if let Some(state) = reconciliation {
@@ -333,7 +340,13 @@ impl Job {
                     job.core.recheck_flow_dispatch(&run, &job.input)
                 })
                 .await?
-                .map_err(|err| anyhow::anyhow!("BLOQUEADA: {err:#}"))?;
+                .map_err(|err| {
+                    if self.transfer.is_some() {
+                        anyhow::anyhow!("{} {err:#}", transfer::REVIEW_CHANGED)
+                    } else {
+                        anyhow::anyhow!("BLOQUEADA: {err:#}")
+                    }
+                })?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
             let answer = self.runtime().await?;
@@ -542,18 +555,34 @@ impl Core {
             Err(error) => (-1, String::new(), format!("{error:#}"), true),
         };
         let result = json!({"operation":operation,"command":command,"started":started,"duration":now()-started,"code":code,"stdout":out,"stderr":err,"uncertain":uncertain});
-        let path = self.dir(id)?.join("checks.json");
+        self.save_check(id, result)
+    }
+    pub(crate) fn save_check(&self, id: &str, result: Value) -> Result<Value> {
+        let dir = self.dir(id)?;
+        let path = dir.join("checks.json");
         let _guard = lock(&self.0.filesystem);
+        let _process = self.locked(&format!("checks-{id}"))?;
         let mut history: Vec<Value> = if path.exists() {
             serde_json::from_slice(&fs::read(&path)?)?
         } else {
             vec![]
         };
         history.push(result.clone());
-        fs::write(path, serde_json::to_vec_pretty(&history)?)?;
-        self.event(id,"check",json!({"operation":operation,"code":code,"uncertain":uncertain,"command":command,"stdout":clip(&out,8192),"stderr":clip(&err,4096)}))?;
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(&mut temp, &history)?;
+        temp.persist(path)?;
+        let mut event = json!({
+            "operation":result["operation"], "code":result["code"], "uncertain":result["uncertain"],
+            "command":result["command"], "stdout":clip(api::string(&result, "stdout"), 8192),
+            "stderr":clip(api::string(&result, "stderr"), 4096)
+        });
+        if let Some(web) = result.get("web") {
+            event["web"] = web.clone();
+        }
+        self.event(id, "check", event)?;
         Ok(result)
     }
+
     pub async fn verify(&self, id: &str, command: &str) -> Result<Value> {
         let run = self.run(id)?;
         ensure!(!run.active(), "Aguarde a execução");

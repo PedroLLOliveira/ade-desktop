@@ -1,15 +1,79 @@
 """Linux/GTK measurements on a warmed cache. No network or installed agents needed."""
 
+import hashlib
 import json
 import math
 import os
 import platform
 import statistics
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from desktop import ROOT, cli, testing
+from desktop import APP, CLI, ROOT, cli, testing
+
+
+def metadata():
+    def command(*args):
+        return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+    def first_value(path, key):
+        return next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in path.read_text().splitlines()
+                if line.startswith(key) and ":" in line
+            ),
+            None,
+        )
+
+    def binary(path):
+        with path.open("rb") as stream:
+            return {
+                "name": path.name,
+                "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+            }
+
+    return {
+        "suiteCommit": command("git", "rev-parse", "HEAD"),
+        "buildCommit": os.environ.get("ADE_BUILD_COMMIT"),
+        "buildProfile": os.environ.get("ADE_BUILD_PROFILE"),
+        "binaries": {"desktop": binary(APP), "cli": binary(CLI)},
+        "os": dict(platform.freedesktop_os_release()).get("PRETTY_NAME"),
+        "architecture": platform.machine(),
+        "kernel": platform.release(),
+        "cpu": first_value(Path("/proc/cpuinfo"), "model name"),
+        "logicalCpus": len(os.sched_getaffinity(0)),
+        "memory": first_value(Path("/proc/meminfo"), "MemTotal"),
+        "node": command("node", "--version"),
+        "display": os.environ.get("ADE_BENCH_DISPLAY"),
+    }
+
+
+def resources(driver):
+    raw = driver.call("resources")
+    app = [
+        p for p in raw["processes"] if p["kind"] in ("desktop", "webview", "auxiliary")
+    ]
+    tools = [p for p in raw["processes"] if p not in app]
+
+    def pss(rows):
+        values = [p["pssKiB"] for p in rows]
+        return None if None in values else round(sum(values) / 1024, 2)
+
+    return {
+        "appPssMiB": pss(app) if app else None,
+        "toolPssMiB": pss(tools),
+        "containers": raw["containers"],
+        "processes": raw["processes"],
+    }
+
+
+def save_report(name, report):
+    directory = Path(os.environ.get("ADE_BENCH_OUTPUT", ROOT / ".local"))
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(json.dumps(report, indent=2) + "\n")
 
 
 def p95(values):
@@ -65,20 +129,14 @@ def limits_for_test(driver):
             driver.close()
         print(f"{i + 1}/{count} · {opens[-1]} ms", flush=True)
     report = {
-        "arch": platform.machine(),
-        "kernel": platform.release(),
+        "metadata": metadata(),
         "startup": {"ms": opens, "median": statistics.median(opens), "p95": p95(opens)},
-        "stress": bool(os.environ.get("ADE_STRESS")),
+        "fixture": {"extraFiles": 6000 if os.environ.get("ADE_STRESS") else 0},
     }
     print("P95 de abertura", report["startup"]["p95"], flush=True)
     idle = int(os.environ.get("ADE_IDLE", "60"))
     time.sleep(idle)
-    info = driver.call("resources")
-    report["idle"] = {
-        "seconds": idle,
-        "mib": round(info["appKiB"] / 1024, 2),
-        "processes": info["processes"],
-    }
+    report["idle"] = {"seconds": idle, **resources(driver)}
     print("PSS", report["idle"], flush=True)
     ids = [
         driver.call(
@@ -125,7 +183,7 @@ def limits_for_test(driver):
         "return document.querySelector('.assistant .answer pre')?.textContent || ''"
     )
     assert "Evento " in preview and 0 < len(preview) <= 4096, len(preview)
-    sample = driver.call("resources")
+    sample = resources(driver)
     for id in ids:
         if not driver.call("run", id=id)["finished"]:
             driver.call("cancel", id=id)
@@ -144,12 +202,18 @@ def limits_for_test(driver):
         event_counts,
         flush=True,
     )
-    destination = (
-        ROOT
-        / ".local"
-        / ("performance-large.json" if report["stress"] else "performance.json")
+    idle_pss = report["idle"]["appPssMiB"]
+    report["targetsMet"] = {
+        "startup": report["startup"]["p95"] <= 2000 if count == 30 else None,
+        "idle": idle_pss <= 300 if idle == 60 and idle_pss is not None else None,
+        "typing": report["typing"]["p95"] <= 50,
+    }
+    save_report(
+        "performance-large.json"
+        if os.environ.get("ADE_STRESS")
+        else "performance.json",
+        report,
     )
-    destination.write_text(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

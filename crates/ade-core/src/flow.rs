@@ -1,6 +1,7 @@
 use crate::{
     api::{flag, parse, string},
     jobs::Origin,
+    transfer::{self, SourceSelection},
     *,
 };
 use anyhow::{bail, ensure};
@@ -22,6 +23,27 @@ struct Step {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_tools: Vec<String>,
     task: Request,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    acceptance: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    transfer: BTreeMap<String, Vec<transfer::Kind>>,
+}
+impl Step {
+    fn reviews_transfer(&self) -> bool {
+        self.transfer.values().any(|items| !items.is_empty())
+    }
+
+    fn selections(&self, nodes: &BTreeMap<String, Node>) -> Vec<SourceSelection> {
+        self.transfer
+            .iter()
+            .filter(|(_, items)| !items.is_empty())
+            .map(|(step, items)| SourceSelection {
+                step: step.clone(),
+                run: nodes[step].run.clone(),
+                items: items.clone(),
+            })
+            .collect()
+    }
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -40,8 +62,8 @@ fn parse_spec(value: &Value) -> Result<Spec> {
 
 fn order(spec: &Spec) -> Result<Vec<String>> {
     ensure!(
-        matches!(spec.version, 1 | 2),
-        "Versão de fluxo {} incompatível. Use uma especificação v1 ou v2",
+        matches!(spec.version, 1..=3),
+        "Versão de fluxo {} incompatível. Use uma especificação v1, v2 ou v3",
         spec.version
     );
     valid_id(&spec.id)?;
@@ -60,10 +82,36 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
     let mut ids = HashSet::new();
     for s in &spec.steps {
         valid_id(&s.id)?;
+        ensure!(
+            spec.version == 3 || (s.transfer.is_empty() && s.acceptance.is_empty()),
+            "transfer e acceptance exigem a versão 3"
+        );
+        if spec.version == 3 {
+            ensure!(
+                s.task.inputs.is_empty()
+                    && s.task.previous.is_empty()
+                    && !s.task.resume
+                    && s.task.handoff == Handoff::Full,
+                "Configure entradas pelo campo transfer na etapa {}",
+                s.id
+            );
+            ensure!(
+                s.acceptance.join("\n").len() <= 64 * 1024,
+                "Critérios acima de 64 KiB"
+            );
+            ensure!(
+                s.transfer.iter().all(|(id, items)| {
+                    s.after.contains(id)
+                        && items.iter().collect::<HashSet<_>>().len() == items.len()
+                }),
+                "Seleção de transferência inválida na etapa {}",
+                s.id
+            );
+        }
         ensure!(ids.insert(&s.id), "Etapa duplicada: {}", s.id);
         ensure!(
-            spec.version == 2 || s.required_tools.is_empty(),
-            "requiredTools exige version: 2 na etapa {}",
+            spec.version >= 2 || s.required_tools.is_empty(),
+            "requiredTools exige v2 ou posterior na etapa {}",
             s.id
         );
         ensure!(
@@ -115,8 +163,8 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
-struct Executor {
-    fingerprint: String,
+pub(crate) struct Executor {
+    pub(crate) fingerprint: String,
     agent: String,
     runtime: String,
     model: String,
@@ -135,6 +183,8 @@ struct Executor {
     required: Vec<String>,
     capabilities: BTreeMap<String, Option<bool>>,
     blocked: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sharing: Option<BTreeMap<String, Vec<transfer::Kind>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -164,8 +214,20 @@ struct Node {
     decisions: BTreeMap<String, Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     reconciliations: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transfer_key: Option<String>,
 }
 impl Node {
+    fn request_transfer_review(&mut self, inputs: &[String], error: Option<String>) {
+        self.approval_id = Some(uid());
+        self.approval_hash.clear();
+        self.approval_inputs = inputs.to_vec();
+        self.approved = false;
+        self.transfer_key = None;
+        self.state = "approval".into();
+        self.error = error;
+    }
+
     fn done(&self) -> bool {
         matches!(
             self.state.as_str(),
@@ -206,9 +268,13 @@ impl Batch {
     }
 }
 impl Core {
-    fn flow_input(&self, step: &Step, req: Request, timeout: u64) -> Result<Input> {
+    fn flow_input(&self, step: &Step, req: Request, spec: &Spec) -> Result<Input> {
         let mut input = self.compose(req)?;
-        input.agent.timeout = input.agent.timeout.min(timeout);
+        input.set_flow_context(
+            &step.acceptance,
+            (spec.version == 3).then(|| step.reviews_transfer()),
+        )?;
+        input.agent.timeout = input.agent.timeout.min(spec.timeout);
         for tool in &step.required_tools {
             if !input.has(tool) {
                 input
@@ -219,7 +285,7 @@ impl Core {
         Ok(input)
     }
 
-    fn flow_executor(&self, input: &Input) -> Result<Executor> {
+    pub(crate) fn flow_executor(&self, input: &Input) -> Result<Executor> {
         let root = self
             .0
             .db
@@ -256,6 +322,7 @@ impl Core {
             required: input.requirements(),
             capabilities: input.capabilities.clone(),
             blocked: input.blocked.clone(),
+            sharing: None,
         })
     }
 
@@ -273,7 +340,7 @@ impl Core {
             b.active() && !b.cancel_requested && node.run.as_deref() == Some(&run.id),
             "A tentativa deixou de estar ativa nesta etapa"
         );
-        let current = self.flow_input(step, input.request.clone(), b.spec.timeout)?;
+        let current = self.flow_input(step, input.request.clone(), &b.spec)?;
         ensure!(current.blocked.is_empty(), "{}", current.blocked.join("; "));
         ensure!(
             current.composed == input.composed
@@ -281,7 +348,7 @@ impl Core {
                     == self.flow_executor(input)?.fingerprint,
             "O contexto ou o executor mudou enquanto a etapa aguardava na fila. Revise a etapa."
         );
-        if step.approval {
+        if step.approval || step.reviews_transfer() {
             ensure!(
                 node.decisions
                     .get(&run.id)
@@ -306,13 +373,30 @@ impl Core {
             .map(|step| {
                 let mut req = step.task.clone();
                 req.workspace = ws.into();
-                let executor = self
-                    .flow_input(step, req, spec.timeout)
+                let mut executor = self
+                    .flow_input(step, req, spec)
                     .and_then(|input| self.flow_executor(&input))
                     .with_context(|| format!("Etapa {}", step.id))?;
+                executor.sharing = (spec.version == 3).then(|| step.transfer.clone());
                 Ok((step.id.clone(), executor))
             })
             .collect()
+    }
+
+    fn review_transfer(&self, batch: &Batch, step: &Step) -> Result<transfer::Preview> {
+        let mut request = step.task.clone();
+        request.workspace.clone_from(&batch.workspace);
+        let input = self.flow_input(step, request, &batch.spec)?;
+        let approval = batch.nodes[&step.id]
+            .approval_id
+            .as_deref()
+            .context("A etapa não aguarda aprovação")?;
+        self.transfer_preview(
+            &input,
+            &step.selections(&batch.nodes),
+            (&batch.id, &step.id, approval),
+            None,
+        )
     }
 
     pub(super) fn recover_flows(&self) -> Result<()> {
@@ -430,7 +514,18 @@ impl Core {
             return Ok(false);
         }
         let saved = self.input(&run.id)?;
-        let current = self.flow_input(step, saved.request.clone(), b.spec.timeout)?;
+        let current = self.flow_input(step, saved.request.clone(), &b.spec)?;
+        if step.reviews_transfer() {
+            let preview = self.transfer_preview(
+                &current,
+                &step.selections(&b.nodes),
+                (&b.id, &step.id, ""),
+                None,
+            )?;
+            if node.transfer_key.as_ref() != Some(&preview.content_key) {
+                return Ok(false);
+            }
+        }
         Ok(current.blocked.is_empty()
             && saved.composed == current.composed
             && self.flow_executor(&saved)?.fingerprint == self.flow_executor(&current)?.fingerprint)
@@ -443,6 +538,18 @@ impl Core {
         if let Some(amount) = run.cost {
             node.cost += amount;
             *cost += amount;
+        }
+        if run.transfer.is_none()
+            && run
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with(transfer::REVIEW_CHANGED))
+        {
+            node.request_transfer_review(
+                run.inputs.as_deref().unwrap_or_default(),
+                run.error.clone(),
+            );
+            return;
         }
         let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
         node.state = if run.remote_unconfirmed && possible_effect {
@@ -634,6 +741,27 @@ impl Core {
                 self.save_batch(&b)?;
                 Ok(json!(b))
             }
+            "flowTransferPreview" => {
+                let b = self.refresh_batch(ws, id)?;
+                let step = string(v, "step");
+                ensure!(
+                    b.active()
+                        && !b.cancel_requested
+                        && b.nodes.get(step).is_some_and(|n| n.state == "approval"),
+                    "A etapa não aguarda revisão"
+                );
+                let spec = b
+                    .spec
+                    .steps
+                    .iter()
+                    .find(|s| s.id == step)
+                    .context("Etapa inválida")?;
+                ensure!(
+                    spec.reviews_transfer(),
+                    "A etapa não tem transferência selecionada"
+                );
+                Ok(json!(self.review_transfer(&b, spec)?))
+            }
             "flowApprove" => {
                 let _guard = lock(&self.0.flow_guard);
                 let _process = self.locked("flows")?;
@@ -642,10 +770,8 @@ impl Core {
                     b.active() && !b.cancel_requested,
                     "O fluxo já terminou ou está sendo cancelado"
                 );
-                let node = b
-                    .nodes
-                    .get_mut(string(v, "step"))
-                    .context("Etapa inválida")?;
+                let step = string(v, "step");
+                let node = b.nodes.get(step).context("Etapa inválida")?;
                 ensure!(node.state == "approval", "A etapa não aguarda aprovação");
                 let approval = string(v, "approval");
                 ensure!(
@@ -653,6 +779,26 @@ impl Core {
                     "A aprovação mudou. Revise a tentativa atual."
                 );
                 let allow = flag(v, "allow");
+                let spec = b
+                    .spec
+                    .steps
+                    .iter()
+                    .find(|s| s.id == step)
+                    .context("Etapa inválida")?;
+                let hash = if allow && spec.reviews_transfer() {
+                    let token = string(v, "token");
+                    ensure!(!token.is_empty(), "Revise a transferência antes de aprovar");
+                    let preview = self.review_transfer(&b, spec)?;
+                    ensure!(
+                        preview.token == token,
+                        "O destino, conteúdo ou política mudou. Revise a transferência novamente"
+                    );
+                    preview.token
+                } else {
+                    node.approval_hash.clone()
+                };
+                let node = b.nodes.get_mut(step).unwrap();
+                node.approval_hash = hash;
                 node.decisions.insert(
                     approval.into(),
                     json!({"hash":node.approval_hash,"allow":allow,"at":now()}),
@@ -660,6 +806,7 @@ impl Core {
                 if allow {
                     node.approved = true;
                     node.state = "pending".into();
+                    node.error = None;
                 } else {
                     node.state = "failed".into();
                     node.error = Some("Aprovação recusada".into());
@@ -688,7 +835,7 @@ impl Core {
                     );
                     Some(last)
                 };
-                let mut executors = if spec.version == 2 {
+                let mut executors = if spec.version >= 2 {
                     let executors = self.flow_executors(ws, &spec)?;
                     for (id, executor) in &executors {
                         ensure!(
@@ -894,7 +1041,8 @@ impl Core {
                 .any(|d| matches!(d.state.as_str(), "uncertain" | "interrupted"));
             let invalid = deps.iter().any(|d| {
                 d.state == "invalid"
-                    || matches!(d.state.as_str(), "completed" | "reused")
+                    // In v3, only the reviewed selection reads upstream artifacts.
+                    || b.spec.version < 3 && matches!(d.state.as_str(), "completed" | "reused")
                         && !d.run.as_ref().is_some_and(|id| {
                             *artifacts.entry(id.clone()).or_insert_with(|| {
                                 self.run(id)
@@ -915,12 +1063,21 @@ impl Core {
                 .collect::<Vec<_>>();
             let mut req = step.task.clone();
             req.workspace = b.workspace.clone();
-            let task_key = sha(&if let Some(executor) = &b.nodes[&step.id].executor {
+            let task_key = sha(&if let Some(executor) = &b.nodes[&step.id].executor
+                && !step.reviews_transfer()
+            {
                 serde_json::to_vec(&(step, &upstream, &executor.fingerprint))?
             } else {
                 serde_json::to_vec(&(step, &upstream))?
             });
-            req.inputs.extend(deps.iter().filter_map(|d| d.run.clone()));
+            let inputs = deps
+                .iter()
+                .filter_map(|d| d.run.clone())
+                .collect::<Vec<_>>();
+            let selections = step.selections(&b.nodes);
+            if b.spec.version < 3 {
+                req.inputs.extend(inputs.clone());
+            }
             let node = b.nodes.get_mut(&step.id).unwrap();
             changed = true;
             if invalid || interrupted {
@@ -941,11 +1098,21 @@ impl Core {
             }
             if let Some(failed) = &node.run {
                 self.before_retry(&self.run(failed)?)?;
-                req.inputs.push(failed.clone());
+                if b.spec.version < 3 {
+                    req.inputs.push(failed.clone());
+                }
             }
-            let mut input = if let Some(frozen) = &node.executor {
+            let mut input = if step.reviews_transfer() {
+                match self.flow_input(step, req, &b.spec) {
+                    Ok(input) => input,
+                    Err(e) => {
+                        node.request_transfer_review(&inputs, Some(format!("{e:#}")));
+                        continue;
+                    }
+                }
+            } else if let Some(frozen) = &node.executor {
                 let input = self
-                    .flow_input(step, req, b.spec.timeout)
+                    .flow_input(step, req, &b.spec)
                     .with_context(|| format!("Etapa {}", step.id))?;
                 ensure!(
                     self.flow_executor(&input)?.fingerprint == frozen.fingerprint,
@@ -967,7 +1134,28 @@ impl Core {
                 let path = self.0.db.workspace(&b.workspace)?.root(root)?;
                 e.insert(snapshot::fingerprint(&path)?);
             }
-            let hash = sha(&serde_json::to_vec(&(
+            let transfer = if step.reviews_transfer() {
+                let approval = node.approval_id.as_deref().unwrap_or_default();
+                match self.transfer_preview(&input, &selections, (&b.id, &step.id, approval), None)
+                {
+                    Ok(preview) => Some(transfer::Review {
+                        sources: selections,
+                        timeout: b.spec.timeout,
+                        token: preview.token,
+                        content_key: preview.content_key,
+                        batch: b.id.clone(),
+                        step: step.id.clone(),
+                        approval: approval.into(),
+                    }),
+                    Err(e) => {
+                        node.request_transfer_review(&inputs, Some(format!("{e:#}")));
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            let material = (
                 task_key,
                 &revisions[&root],
                 &input.agent,
@@ -978,9 +1166,14 @@ impl Core {
                 &input.adapter,
                 &input.documents,
                 &input.mcp,
-            ))?);
+            );
+            let hash = sha(&if let Some(transfer) = &transfer {
+                serde_json::to_vec(&(material, &transfer.content_key))?
+            } else {
+                serde_json::to_vec(&material)?
+            });
             node.root_revision.clone_from(&revisions[&root]);
-            if hash != node.input_hash {
+            if hash != node.input_hash && !step.reviews_transfer() {
                 node.approved = false;
             }
             node.input_hash = hash;
@@ -997,9 +1190,23 @@ impl Core {
                 node.state = "reused".into();
                 node.run = old.run.clone();
                 node.fingerprint = old.fingerprint.clone();
+                node.transfer_key = old.transfer_key.clone();
                 continue;
             }
-            if step.approval {
+            if let Some(review) = &transfer {
+                if node.approval_id.is_none()
+                    || !node.approved
+                    || node.approval_hash != review.token
+                {
+                    let error = node.approved.then(|| {
+                        "Destino, conteúdo ou política mudou. Revise a transferência.".into()
+                    });
+                    node.request_transfer_review(&inputs, error);
+                    continue;
+                }
+                node.executor = Some(self.flow_executor(&input)?);
+                node.transfer_key = Some(review.content_key.clone());
+            } else if step.approval {
                 let approval_hash = sha(&serde_json::to_vec(&(
                     &node.input_hash,
                     &input.composed,
@@ -1043,6 +1250,15 @@ impl Core {
                 reserved += allocation;
             }
             input.agent.timeout = input.agent.timeout.min(b.spec.timeout);
+            let supersedes = node
+                .run
+                .clone()
+                .or_else(|| node.runs.last().cloned())
+                .or_else(|| {
+                    previous
+                        .and_then(|p| p.nodes.get(&step.id))
+                        .and_then(|n| n.run.clone())
+                });
             let attempt = node.approval_id.take().unwrap_or_else(uid);
             node.approved = false;
             node.runs.push(attempt.clone());
@@ -1057,6 +1273,9 @@ impl Core {
                     flow: Some(b.id.clone()),
                     step: Some(step.id.clone()),
                     attempt: Some(ordinal),
+                    inputs: (b.spec.version == 3).then_some(inputs),
+                    supersedes,
+                    transfer,
                     ..Origin::default()
                 },
             )?;

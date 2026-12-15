@@ -1,5 +1,6 @@
 //! Núcleo compartilhado pela janela Tauri e pela CLI do ADE.
 mod api;
+pub mod backup;
 mod context;
 mod evaluation;
 mod files;
@@ -18,8 +19,10 @@ mod runtime;
 mod snapshot;
 mod store;
 mod terminal;
+mod transfer;
 mod types;
 mod watch;
+mod web_preview;
 pub use interaction::Reply;
 pub use remote::helper;
 pub use types::*;
@@ -77,6 +80,7 @@ pub fn default_home() -> Result<PathBuf> {
 #[derive(Clone)]
 pub struct Core(Arc<Inner>);
 struct Inner {
+    _backup_lock: std::fs::File,
     home: PathBuf,
     db: store::Store,
     emit: Emit,
@@ -90,6 +94,7 @@ struct Inner {
     flow_guard: Mutex<()>,
     redirects: Mutex<HashMap<String, Vec<String>>>,
     protocols: Mutex<HashMap<String, Arc<protocol::Server>>>,
+    web_previews: Mutex<HashMap<String, web_preview::Preview>>,
 }
 impl Core {
     pub fn new(home: &Path, emit: Emit) -> Result<Self> {
@@ -105,8 +110,11 @@ impl Core {
             }
             std::fs::set_permissions(home.join("runs"), std::fs::Permissions::from_mode(0o700))?;
         }
+        let backup_lock = backup::lock_file(&home, "backup")?;
+        backup_lock.lock_shared()?;
         let db = store::Store::new(&home)?;
         let core = Self(Arc::new(Inner {
+            _backup_lock: backup_lock,
             home,
             db,
             emit,
@@ -119,6 +127,7 @@ impl Core {
             scheduling: Mutex::default(),
             redirects: Mutex::default(),
             protocols: Mutex::default(),
+            web_previews: Mutex::default(),
             flow_guard: Mutex::default(),
         }));
         core.recover()?;
@@ -198,6 +207,7 @@ impl Core {
         lock(&self.0.approvals).clear();
         lock(&self.0.watchers).clear();
         self.close_terminals();
+        lock(&self.0.web_previews).clear();
         lock(&self.0.protocols).clear();
     }
     pub async fn close(&self) {

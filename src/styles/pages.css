@@ -978,3 +978,11 @@ td.positive {
   font-size: 11px;
   color: var(--muted);
 }
+
+.transfer-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-lineage li {
+  overflow-wrap: anywhere;
+}
