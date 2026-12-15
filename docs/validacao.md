@@ -10,6 +10,8 @@ Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Se
 
 Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
 
+Para relatar um problema, siga o [roteiro de revisão de relatórios e casos](relatos-de-suporte.md).
+
 ## ADE 0.4.0
 
 A validação em Ubuntu 24.04 amd64 usou a CLI e a janela extraídas do pacote Debian. A tipagem, os 11 testes Vitest, os 17 testes Rust, o Clippy e os nove roteiros na janela Tauri passaram. A suíte incluiu as oito combinações da matriz Claude Code e OpenCode, além de Codex com servidor local, Docker, Dev Containers e OpenSSH. As respostas de IA usadas nessa suíte foram controladas localmente.

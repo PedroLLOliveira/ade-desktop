@@ -1,0 +1,138 @@
+"""Exercise report and Lab review with disposable data from two workspaces."""
+
+import json
+import tempfile
+from pathlib import Path
+
+from desktop import cli, testing
+
+
+def markers(label):
+    return {
+        field: f"SYNTHETIC_{label}_{field.upper()}"
+        for field in ("document", "answer", "tool", "title", "error", "prompt")
+    }
+
+
+def create_run(root, marker):
+    root.mkdir()
+    (root / "context.txt").write_text(marker["document"])
+    (root / "fixture.cjs").write_text(
+        "const values = " + json.dumps(marker) + "\n"
+        "if (process.argv[2] === 'check') {\n"
+        "  console.log(values.tool); console.error(values.error); process.exit(7)\n"
+        "}\n"
+        "require('node:fs').readFileSync(0, 'utf8');\n"
+        "console.log('token=synthetic_fixture_token ' + values.answer);\n"
+    )
+    workspace = cli("open", roots=[str(root)])["id"]
+    cli("trust", workspace=workspace, trusted=True)
+    config = cli("workspace", workspace=workspace)["config"]
+    config["adapters"] = [
+        {
+            "id": "fixture",
+            "kind": "cli",
+            "name": "Fixture",
+            "command": ["node", "fixture.cjs"],
+        }
+    ]
+    cli("saveConfig", workspace=workspace, config=config)
+    run = cli(
+        "start",
+        workspace=workspace,
+        runtime="fixture",
+        mode="read",
+        prompt=f"senha=synthetic_fixture_password {marker['prompt']}",
+        sources=[{"root": 0, "path": "context.txt"}],
+    )["run"]
+    assert run["status"] == "completed", run
+    cli(
+        "sessionEdit",
+        workspace=workspace,
+        id=run["id"],
+        patch={"title": marker["title"]},
+    )
+    check = cli("verify", id=run["id"], command="node fixture.cjs check")
+    assert check["code"] == 7 and marker["tool"] in check["stdout"]
+    assert marker["error"] in check["stderr"]
+    details = cli("details", id=run["id"])
+    assert details["input"]["documents"][0]["text"] == marker["document"]
+    assert marker["answer"] in details["result"]
+    return workspace, run
+
+
+def preview(driver, label):
+    driver.wait(
+        "document.querySelector('dialog h2')?.textContent === " + json.dumps(label)
+    )
+    return driver.js("return document.querySelector('dialog textarea').value")
+
+
+def exercise(driver, data):
+    first, second = markers("FIRST"), markers("SECOND")
+    workspace, run = create_run(data / "first", first)
+    other, other_run = create_run(data / "second", second)
+    cli("workspace", workspace=workspace)
+
+    driver.start()
+    driver.click('nav [title="Execuções"]')
+    driver.click(f'.session-item[data-session="{run["session"]}"] > .run-row')
+    driver.wait(
+        "document.querySelector('.session-item.current b')?.textContent === "
+        + json.dumps(first["title"])
+    )
+    driver.button("Exportar")
+    draft = preview(driver, "Revisar exportação")
+    report = json.loads(draft)
+    assert report["run"]["id"] == run["id"]
+    assert first["prompt"] in report["prompt"] and first["answer"] in report["result"]
+    assert "[REMOVIDO]" in report["prompt"] and "[REMOVIDO]" in report["result"]
+    assert "synthetic_fixture_" not in draft
+    for marker in (
+        first["document"],
+        first["tool"],
+        first["title"],
+        first["error"],
+        *second.values(),
+    ):
+        assert marker not in draft, marker
+    assert any(
+        event["kind"] == "check" and event["code"] == 7 for event in report["events"]
+    )
+    driver.button("Cancelar")
+    assert not any(event["kind"] == "exported" for event in cli("events", id=run["id"]))
+
+    driver.button("Criar caso")
+    entry = preview(driver, "Revisar entrada do caso")
+    assert first["prompt"] in entry and "[REMOVIDO]" in entry
+    driver.text("dialog textarea", "Entrada revisada")
+    driver.button("Confirmar")
+    expected = preview(driver, "Revisar resultado esperado")
+    assert first["answer"] in expected and "[REMOVIDO]" in expected
+    driver.button("Cancelar")
+    assert not (cli("workspace", workspace=workspace).get("lab") or {}).get("cases")
+
+    driver.button("Criar caso")
+    preview(driver, "Revisar entrada do caso")
+    driver.text("dialog textarea", "Entrada revisada")
+    driver.button("Confirmar")
+    preview(driver, "Revisar resultado esperado")
+    driver.text("dialog textarea", "Resultado revisado")
+    driver.button("Confirmar")
+    driver.wait("document.querySelectorAll('.lab-case').length === 1")
+    (case,) = cli("workspace", workspace=workspace)["lab"]["cases"]
+    assert (case["input"], case["expected"]) == (
+        "Entrada revisada",
+        "Resultado revisado",
+    )
+    assert not (cli("workspace", workspace=other).get("lab") or {}).get("cases")
+    assert second["answer"] in cli("details", id=other_run["id"])["result"]
+    print("OK prévias revisáveis, descarte e isolamento entre workspaces", flush=True)
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory(prefix="ade-privacy-") as tmp,
+        testing(Path(tmp)) as driver,
+    ):
+        exercise(driver, Path(tmp))

@@ -2,6 +2,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env.sh
-for test in desktop tutorial_window daily edits watch_window sessions agents lab remote_window adapters_window stress; do
+for test in desktop tutorial_window daily edits watch_window sessions agents lab privacy_window remote_window adapters_window stress; do
   xvfb-run -a -s "-screen 0 1600x1000x24" python3 "tests/$test.py"
 done
