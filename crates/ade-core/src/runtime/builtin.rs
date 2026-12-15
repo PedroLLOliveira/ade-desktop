@@ -166,7 +166,8 @@ impl Job {
             None
         };
         let mut tools = Tools::load(self).await?;
-        let mut messages = vec![json!({"role":"user","content":self.input.composed})];
+        let (prompt, first_transfer) = self.reviewed_prompt().await?;
+        let mut messages = vec![json!({"role":"user","content":prompt})];
         let prices = provider.input_price.zip(provider.output_price);
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
@@ -201,7 +202,14 @@ impl Job {
             if let Some(token) = &key {
                 request = request.bearer_auth(token);
             }
-            let response = self.completion(request.send().await?).await?;
+            if turn > 1 && self.transfer.is_some() {
+                self.reviewed_prompt().await?;
+            }
+            let response = request.send().await?;
+            if turn == 1 {
+                self.record_transfer(first_transfer.clone())?;
+            }
+            let response = self.completion(response).await?;
             match response.usage {
                 Some((input, output)) => {
                     tokens = tokens.map(|t| t.saturating_add(input).saturating_add(output));

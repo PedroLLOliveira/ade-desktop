@@ -365,7 +365,7 @@ export function Rail() {
     </nav>
   )
 }
-export function Header() {
+export function Header({ drafts }: { drafts?: React.ReactNode }) {
   const ws = useApp((s) => s.workspace)
   const opts = useApp((s) => s.layout)
   const page = useApp((s) => s.page)
@@ -390,6 +390,7 @@ export function Header() {
       <div className="title-right">
         {ws && (
           <>
+            {drafts}
             <IconButton
               title="Barra lateral (Ctrl B)"
               icon={PanelLeft}

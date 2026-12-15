@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "rotas",
+      "path": "routes.json",
+      "objective": "Adicione a rota /healthz ao serviço health e preserve a rota / ao serviço home.",
+      "base": { "/": "home" },
+      "expected": { "/": "home", "/healthz": "health" },
+      "criteria": [
+        "O teste reconhece as duas rotas com seus destinos.",
+        "O diff altera somente routes.json e o checkout original continua limpo."
+      ]
+    },
+    {
+      "id": "catalogo",
+      "path": "catalog.json",
+      "objective": "Acrescente a tradução pt-BR Estação ao catálogo sem alterar a tradução en Station.",
+      "base": { "en": "Station" },
+      "expected": { "en": "Station", "pt-BR": "Estação" },
+      "criteria": [
+        "O teste reconhece as duas traduções com seus valores.",
+        "O diff altera somente catalog.json e o checkout original continua limpo."
+      ]
+    }
+  ]
+}

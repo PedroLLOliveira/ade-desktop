@@ -30,6 +30,7 @@ import {
   set,
   short,
   timestamp,
+  updateRun,
   useApp,
 } from '../lib/store'
 import type {
@@ -42,6 +43,7 @@ import type {
   Tab,
 } from '../lib/types'
 import { Button, Dialog, Empty, Field, FileIcon, IconButton, PageTitle, Select, Spinner } from './common'
+import { WebPreview } from './WebPreview'
 
 const hasMarkers = (text: string) => /^(?:<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======)(?: |$)/m.test(text)
 
@@ -92,7 +94,7 @@ export function SaveConflict() {
     </Dialog>
   )
 }
-function Versions({
+export function Versions({
   base,
   current,
   proposed,
@@ -346,6 +348,9 @@ export function Verification({ run }: { run: Run }) {
   const [revision, reload] = useState(0)
   const [page, show] = useState<{ count: number; check: CheckResult | null }>()
   const last = page?.check
+  const local = useApp(
+    (s) => s.config?.environments.find((env) => env.id === run.environment)?.kind === 'local',
+  )
   const remote = useApp((s) =>
     ['ssh', 'wsl', 'devcontainer', 'extension'].includes(
       s.config?.environments.find((env) => env.id === run.environment)?.kind || '',
@@ -362,13 +367,16 @@ export function Verification({ run }: { run: Run }) {
       mounted = false
     }
   }, [run.id, offset, revision])
+  const refresh = () => {
+    selectCheck(0)
+    reload((n) => n + 1)
+  }
   async function verify() {
     if (busy || !command.trim()) return
     working(true)
     try {
       await call<CheckResult>('verify', { id: run.id, command })
-      selectCheck(0)
-      reload((n) => n + 1)
+      refresh()
     } catch (e) {
       fail(e)
     } finally {
@@ -391,6 +399,9 @@ export function Verification({ run }: { run: Run }) {
           {busy ? 'Executando…' : 'Verificar'}
         </Button>
       </div>
+      {local && ['completed', 'failed'].includes(run.status) && (
+        <WebPreview run={run} onVerified={refresh} />
+      )}
       {last && (
         <details open>
           <summary className={last.code === 0 ? 'positive' : 'negative'} title={last.command}>
@@ -417,6 +428,13 @@ export function Verification({ run }: { run: Run }) {
                 Próxima
               </Button>
             </div>
+          )}
+          {last.web && (
+            <p className="text-preview">
+              {last.web.url} · HTTP {last.web.status ?? 'indisponível'} · pasta {last.web.folder} · raiz{' '}
+              {last.web.root + 1} · tentativa {short(last.web.attempt)}
+              {last.web.base && ' · base ' + short(last.web.base)}
+            </p>
           )}
           {(last.uncertain || (remote && last.code !== 0)) && (
             <p className="notice">
@@ -564,7 +582,11 @@ function FilesReview({ run }: { run: Run }) {
               <Button
                 className="primary"
                 icon={Check}
-                disabled={loading || (!chosen.length && !!diff.hunks.length)}
+                disabled={
+                  loading ||
+                  (!chosen.length && !!diff.hunks.length) ||
+                  (run.runtime === 'integrate' && run.status !== 'completed')
+                }
                 onClick={() => void inspect()}
               >
                 Revisar aplicação {chosen.length ? '(' + chosen.length + ')' : ''}
@@ -607,8 +629,16 @@ function FilesReview({ run }: { run: Run }) {
     </div>
   )
 }
-function Combine({ runs, close }: { runs: Run[]; close: () => void }) {
-  const [chosen, choose] = useState<string[]>([])
+export function Combine({
+  runs,
+  close,
+  initial = [],
+}: {
+  runs: Run[]
+  close: () => void
+  initial?: string[]
+}) {
+  const [chosen, choose] = useState(initial)
   const [command, change] = useState('')
   const [busy, working] = useState(false)
   const [result, show] = useState<{ runs: Run[]; check?: CheckResult }>()
@@ -671,18 +701,26 @@ function Combine({ runs, close }: { runs: Run[]; close: () => void }) {
               {result.check.stderr}
             </pre>
           )}
-          {result.runs.map((r) => (
-            <Button
-              key={r.id}
-              icon={ChevronRight}
-              onClick={() => {
-                selectRun(r.id)
-                close()
-              }}
-            >
-              Revisar raiz {r.root} · {short(r.id)}
-            </Button>
-          ))}
+          {result.runs.map((r) =>
+            r.status === 'completed' ? (
+              <Button
+                key={r.id}
+                icon={ChevronRight}
+                onClick={() => {
+                  updateRun(r)
+                  selectRun(r.id)
+                  navigate('review')
+                  close()
+                }}
+              >
+                Revisar raiz {r.root + 1} · {short(r.id)}
+              </Button>
+            ) : (
+              <div key={r.id} className="error-block">
+                Raiz {r.root + 1} · {r.error || 'Integração interrompida'}
+              </div>
+            ),
+          )}
         </>
       )}
     </Dialog>

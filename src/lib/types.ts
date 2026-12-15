@@ -100,6 +100,7 @@ export interface Policy {
   requireSandbox: boolean
   offline: boolean
   retentionDays: number
+  denyFlowTransfers?: boolean
 }
 export interface Config {
   version: 1
@@ -139,6 +140,7 @@ export interface TaskRequest {
   directApproved: boolean
 }
 export interface Composed {
+  reviewedTransfer?: boolean
   request: TaskRequest
   agent: Agent
   environment: Environment
@@ -256,6 +258,15 @@ export interface Review {
 }
 export interface CheckResult {
   uncertain?: boolean
+  web?: {
+    url: string
+    status: number | null
+    root: number
+    attempt: string
+    base: string | null
+    folder: string
+    outcome: 'passed' | 'failed'
+  }
   code: number
   command: string
   duration: number
@@ -294,6 +305,7 @@ export interface Layout {
   wrap: boolean
   explorer: string[]
   selection: string
+  flowSelection?: { spec: string; batch?: string }
   defaults: Partial<TaskRequest>
 }
 export interface TestCase extends Named {
@@ -328,6 +340,19 @@ export interface Lab {
   cases: TestCase[]
   evaluations: Evaluation[]
 }
+export type TransferKind =
+  'objective' | 'acceptance' | 'decisions' | 'base' | 'documents' | 'answer' | 'patch' | 'checks'
+export interface TransferItem {
+  step: string
+  run: string | null
+  kind: TransferKind
+  version: string | null
+  reference: string | null
+  revision: string | null
+  availability: 'available' | 'notProduced' | 'removed'
+  redacted: boolean
+  truncated: boolean
+}
 export interface Step {
   id: string
   name: string
@@ -336,10 +361,12 @@ export interface Step {
   approval: boolean
   attempts: number
   requiredTools?: string[]
+  acceptance?: string[]
+  transfer?: Partial<Record<string, TransferKind[]>>
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {
-  version: 1 | 2
+  version: 1 | 2 | 3
   steps: Step[]
   timeout: number
   maxCost: number | null

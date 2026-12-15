@@ -103,6 +103,8 @@ def answer(body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    answer = staticmethod(answer)
+
     def log_message(self, *_):
         pass
 
@@ -116,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        result = answer(body)
+        result = self.answer(body)
         usage = {"prompt_tokens": 120, "completion_tokens": 20}
         if body["model"] == "luna":
             payload = json.dumps(

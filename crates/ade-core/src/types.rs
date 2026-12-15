@@ -167,6 +167,8 @@ pub struct Policy {
     pub require_sandbox: bool,
     pub offline: bool,
     pub retention_days: u32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deny_flow_transfers: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -177,6 +179,7 @@ impl Default for Policy {
             require_sandbox: false,
             offline: false,
             retention_days: 30,
+            deny_flow_transfers: false,
         }
     }
 }
@@ -492,6 +495,10 @@ pub struct Input {
     pub native_id: Option<String>,
     #[serde(default)]
     pub mcp: Vec<Adapter>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acceptance: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_transfer: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -517,6 +524,12 @@ pub struct Run {
     pub parent: Option<String>,
     pub previous: Option<String>,
     pub replayed_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<crate::transfer::Record>,
     pub native_id: Option<String>,
     pub base: Option<String>,
     pub error: Option<String>,

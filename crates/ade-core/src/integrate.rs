@@ -56,14 +56,14 @@ impl Core {
                 input.request=request.clone();
                 input.agent=Agent{id:"integration".into(),name:"Integração".into(),runtime:"integrate".into(),..Agent::default()};
                 input.environment=Environment::local();input.provider=None;input.profile=None;input.adapter=None;
-                input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
+                input.reviewed_transfer=None;input.acceptance.clear();input.documents.clear();input.mcp.clear();input.tools.clear();input.capabilities.clear();input.native_id=None;
                 input.composed=format!("Entradas: {}",request.inputs.join(", "));
                 fs::write(dir.join("input.json"),serde_json::to_vec_pretty(&input)?)?;
                 let run=Run{id:id.clone(),session:group.clone(),workspace:ws.id.clone(),root:idx,mode:Mode::Isolated,
                     status:"running".into(),runtime:"integrate".into(),agent:input.agent.name.clone(),environment:"local".into(),
-                    prompt:request.prompt,created:now(),started:Some(now()),attempt:1,base:git::head(&root),..Run::default()};
+                    inputs:Some(request.inputs),prompt:request.prompt,created:now(),started:Some(now()),attempt:1,base:git::head(&root),..Run::default()};
                 core.save(&run)?;
-                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0};
+                let job=Job{core:core.clone(),id:id.clone(),input,run:Arc::new(Mutex::new(run)),root:root.clone(),dir:dir.clone(),work:work.clone(),cancel:CancellationToken::new(),depth:0,transfer:None};
                 let outcome=(||->Result<String>{
                     snapshot::prepare_at(&root,&dir,&work,&Mode::Isolated)?;
                     for src in &sources {
