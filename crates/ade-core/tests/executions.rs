@@ -868,7 +868,18 @@ async fn checkpoints_keep_confirmed_outputs_and_require_reconciliation_before_re
         .await
         .is_err()
     );
+    let before = other.dispatch("flowReconcile", request.clone()).await?;
+    let stale = json!({"workspace":ws,"id":id,"decisions":{"effect":before["effect"]["token"]}});
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+        .await?;
+    assert!(core.dispatch("flowResume", stale.clone()).await.is_err());
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":true}))
+        .await?;
+    assert!(core.dispatch("flowResume", stale).await.is_err());
     let reviews = other.dispatch("flowReconcile", request).await?;
+    assert_ne!(before["effect"]["token"], reviews["effect"]["token"]);
     let reviewed =
         json!({"workspace":ws,"id":id,"decisions":{"effect":reviews["effect"]["token"]}});
     let (owner, competitor) = tokio::join!(
