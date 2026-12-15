@@ -126,3 +126,7 @@ Os testes Rust injetam falhas nos registros do SQLite. No Linux, `tests/flow_win
 | Janela e CLI retomam simultaneamente                               | Uma instância detém a propriedade. Há um único despacho para a tentativa.                                     |
 | Aprovação pendente após reinício ou após troca de artefato         | Reapresentar a solicitação persistida. A revisão antiga deixa de autorizar conteúdo alterado.                 |
 | Falta um artefato ou o destino perde a confirmação de cancelamento | Impedir consumo de artefato inválido, preservar irmãos válidos e expor o efeito incerto.                      |
+
+## Regressões de qualidade e operação
+
+A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)

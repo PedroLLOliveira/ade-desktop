@@ -169,6 +169,10 @@ jobs:
           python -u tests/wsl_transport.py
           SKIP_DAP=1 python -u tests/protocols.py
 
+      - name: Compare agent and flow with the regression suite
+        if: runner.os == 'Linux'
+        run: python -u tests/flow_regression.py --report .local/validation/flow-regression.json
+
       - name: Test GDB with the system Python
         id: dap
         if: runner.os == 'Linux'
@@ -209,6 +213,15 @@ jobs:
           name: validation-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
           path: .local/validation/distribution.json
           if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Upload flow regression report
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/flow-regression.json') != '' }}
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: flow-regression-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/validation/flow-regression.json
           include-hidden-files: true
           retention-days: 14
 
