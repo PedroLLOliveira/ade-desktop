@@ -469,7 +469,16 @@ const {createInterface}=require('readline');
         flow_wait(c.call, ws, incompatible, "review", "cancelled")
         with sqlite3.connect(path / "state" / "ade.sqlite3") as db:
             db.execute("UPDATE runs SET data=json_set(data,'$.finished',1) WHERE id=?", (a,))
-        assert a in c.call("purge", workspace=ws, confirm=True)
+        protected = c.call("purgePreview", workspace=ws)
+        assert protected["flowAttempts"] == 1 and a not in protected["attempts"]
+        assert a not in c.call("purge", workspace=ws, confirm=True, token=protected["token"])
+
+        # Drop only this fixture's flow checkpoints, keeping its run history for the lineage check.
+        with sqlite3.connect(path / "state" / "ade.sqlite3") as db:
+            db.execute("DELETE FROM state WHERE workspace=? AND key GLOB 'flow:*'", (ws,))
+        eligible = c.call("purgePreview", workspace=ws)
+        assert a in eligible["attempts"]
+        assert a in c.call("purge", workspace=ws, confirm=True, token=eligible["token"])
         lineage = c.call("runLineage", workspace=ws, id=run)
         assert any(link["id"] == a and link["run"] is None for link in lineage["links"])
         assert all(row["availability"] == "removed" for row in lineage["items"] if row["item"]["run"] == a)
