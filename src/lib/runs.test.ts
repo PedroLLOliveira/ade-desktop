@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  describeApproval,
+  unwrapShell,
   formAnswer,
   formFields,
   interactionKind,
@@ -77,4 +79,23 @@ it('classifica pedidos antigos sem tipo como aprovação', () => {
   expect(interactionKind(event())).toBe('approval')
   expect(interactionKind(event('authorization'))).toBe('authorization')
   expect(interactionKind(event('desconhecido'))).toBe('approval')
+})
+
+it('mostra o comando sem o invólucro do shell e os fatos principais', () => {
+  expect(unwrapShell("/usr/bin/zsh -lc 'mkdir ~/x'")).toBe('mkdir ~/x')
+  expect(unwrapShell("bash -c 'echo '\\''oi'\\'''")).toBe("echo 'oi'")
+  expect(unwrapShell('ls -la')).toBe('ls -la')
+  const view = describeApproval({
+    command: "/usr/bin/zsh -lc 'mkdir ~/x'",
+    cwd: '/repo',
+    network: null,
+    reason: 'Você autoriza?',
+  })
+  expect(view).toEqual({ reason: 'Você autoriza?', code: 'mkdir ~/x', facts: [['Diretório', '/repo']] })
+  expect(describeApproval({ tool: 'Bash', input: { command: 'gh issue create' } })).toMatchObject({
+    code: 'gh issue create',
+    facts: [['Ferramenta', 'Bash']],
+  })
+  expect(describeApproval({ argv: ['git', 'push'] }).code).toBe('git push')
+  expect(describeApproval({}).facts).toEqual([])
 })

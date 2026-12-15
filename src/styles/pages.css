@@ -949,3 +949,32 @@ td.positive {
   gap: 6px;
   font-size: 12px;
 }
+.approval-code {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.approval-facts {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 11.5px;
+}
+.approval-facts div {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+}
+.approval-facts dt {
+  color: var(--muted);
+}
+.approval-facts dd {
+  margin: 0;
+  word-break: break-word;
+}
+.approval-raw summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+}

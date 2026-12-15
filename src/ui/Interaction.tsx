@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, ExternalLink, ShieldQuestion, X } from 'lucide-react'
 import { call } from '../lib/bridge'
-import { formAnswer, formFields, interactionKind, missingFields } from '../lib/runs'
+import { describeApproval, formAnswer, formFields, interactionKind, missingFields } from '../lib/runs'
 import { fail } from '../lib/store'
 import type { RunEvent } from '../lib/types'
 import { Button, Copyable } from './common'
@@ -31,6 +31,30 @@ function Remaining({ until }: { until: number }) {
   )
 }
 
+function ApprovalBody({ request }: { request: Record<string, unknown> }) {
+  const view = describeApproval(request)
+  return (
+    <>
+      {view.reason && <span>{view.reason}</span>}
+      {view.code && <pre className="approval-code">{view.code}</pre>}
+      {view.facts.length > 0 && (
+        <dl className="approval-facts">
+          {view.facts.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <details className="approval-raw">
+        <summary>Detalhes técnicos</summary>
+        <pre>{JSON.stringify(request, null, 2)}</pre>
+      </details>
+    </>
+  )
+}
+
 // One pending request from an agent, rendered in the conversation. Every kind
 // answers through the same `respond` action; nothing is decided on its own.
 export function InteractionCard({ event }: { event: RunEvent }) {
@@ -53,7 +77,7 @@ export function InteractionCard({ event }: { event: RunEvent }) {
         <ShieldQuestion size={16} />
         {String(data.title)}
       </b>
-      {kind === 'approval' && <pre>{JSON.stringify(request, null, 2)}</pre>}
+      {kind === 'approval' && <ApprovalBody request={request} />}
       {kind === 'question' &&
         questions.map((q) => (
           <div key={q.id} className="interaction-question">

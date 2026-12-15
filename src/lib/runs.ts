@@ -110,3 +110,45 @@ export function formAnswer(fields: FormField[], values: Record<string, string | 
 export function missingFields(fields: FormField[], values: Record<string, string | boolean>) {
   return fields.filter((f) => f.required && f.type !== 'boolean' && (values[f.key] ?? '') === '')
 }
+
+// Removes the `zsh -lc '...'` wrapper agents add, so the user reads the command itself.
+export function unwrapShell(command: string) {
+  const match = /^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/.exec(command.trim())
+  if (!match) return command
+  return match[1] === "'" ? match[2].replace(/'\\''/g, "'") : match[2].replace(/\\(["\\$`])/g, '$1')
+}
+
+export interface ApprovalView {
+  reason: string
+  code: string
+  facts: [string, string][]
+}
+
+const text = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : JSON.stringify(v))
+
+// Turns the provider payload of an approval into something readable. Unknown
+// shapes simply show fewer lines; the raw payload stays available.
+export function describeApproval(request: Record<string, unknown>): ApprovalView {
+  const input = (request.input ?? {}) as Record<string, unknown>
+  const argv = Array.isArray(request.argv) ? request.argv.map(String).join(' ') : ''
+  const code = unwrapShell(text(request.command) || argv || text(input.command))
+  const facts: [string, string][] = []
+  const add = (label: string, value: unknown) => {
+    const v = text(value)
+    if (v && v !== '{}' && v !== '[]') facts.push([label, v])
+  }
+  add('Ferramenta', request.tool && !request.server ? request.tool : '')
+  add(
+    'Conector',
+    request.server ? `${text(request.server)}${request.tool ? ' · ' + text(request.tool) : ''}` : '',
+  )
+  add('Diretório', request.cwd)
+  add('Arquivo', request.path ?? input.file_path ?? input.path)
+  add('Pasta liberada', request.grantRoot)
+  if (Array.isArray(request.changes))
+    add('Arquivos', request.changes.map((c) => text((c as Record<string, unknown>)?.path ?? c)).join(', '))
+  add('Rede', request.network)
+  add('Permissões pedidas', request.permissions)
+  add('Agente', request.agent)
+  return { reason: text(request.reason), code, facts }
+}
