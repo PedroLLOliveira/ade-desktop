@@ -8,6 +8,8 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 
 pub(super) struct Terminal {
+    workspace: String,
+    epoch: u64,
     master: Box<dyn MasterPty + Send>,
     input: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Sync + Send>,
@@ -40,10 +42,44 @@ impl Core {
             terminal.stop();
         }
     }
+    pub(super) fn close_workspace_terminals(&self, workspace: &str) {
+        lock(&self.0.terminals).retain(|_, terminal| {
+            if terminal.workspace == workspace {
+                terminal.stop();
+                false
+            } else {
+                true
+            }
+        });
+    }
     pub(super) fn terminal(&self, action: &str, v: &Value) -> Result<Value> {
         let id = string(v, "id").to_string();
         valid_id(&id)?;
+        let lease = match action {
+            "ptyStart" => Some((string(v, "workspace").to_owned(), None)),
+            "ptyWrite" | "ptyResize" => {
+                let list = lock(&self.0.terminals);
+                let terminal = list.get(&id).context("Terminal encerrado")?;
+                Some((terminal.workspace.clone(), Some(terminal.epoch)))
+            }
+            _ => None,
+        };
+        let gate = lease
+            .as_ref()
+            .map(|(ws, _)| self.trust_lock(ws))
+            .transpose()?;
+        if let Some(gate) = &gate {
+            gate.lock_shared()?;
+        }
         let mut list = lock(&self.0.terminals);
+        if let Some((workspace, Some(epoch))) = &lease {
+            let terminal = list.get(&id).context("Terminal encerrado")?;
+            ensure!(
+                terminal.workspace == *workspace && terminal.epoch == *epoch,
+                "Terminal substituído"
+            );
+            self.require_epoch(workspace, *epoch)?;
+        }
         match action {
             "ptyStart" => {
                 ensure!(
@@ -70,6 +106,8 @@ impl Core {
                 list.insert(
                     id.clone(),
                     Terminal {
+                        workspace: w.id.clone(),
+                        epoch: w.trust_epoch,
                         input: pair.master.take_writer()?,
                         master: pair.master,
                         killer: child.clone_killer(),
@@ -78,6 +116,26 @@ impl Core {
                     },
                 );
                 let weak = Arc::downgrade(&self.0);
+                let monitor = weak.clone();
+                let terminal_id = id.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                        let Some(core) = monitor.upgrade().map(Core) else {
+                            break;
+                        };
+                        let mut terminals = lock(&core.0.terminals);
+                        if !terminals.get(&terminal_id).is_some_and(|t| t.pid == pid) {
+                            break;
+                        }
+                        if core.require_epoch(&w.id, w.trust_epoch).is_err() {
+                            let mut terminal = terminals.remove(&terminal_id).unwrap();
+                            drop(terminals);
+                            terminal.stop();
+                            break;
+                        }
+                    }
+                });
                 let output_id = id.clone();
                 let emit = self.0.emit.clone();
                 std::thread::spawn(move || {

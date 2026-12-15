@@ -311,7 +311,14 @@ impl Core {
                 let _guard = lock(&self.0.flow_guard);
                 let _process = self.locked("flows")?;
                 let mut b = self.batch(ws, id)?;
-                ensure!(b.active(), "O fluxo já terminou");
+                self.0.db.workspace(ws)?.require_trust()?;
+                ensure!(
+                    b.active()
+                        && !lock(&self.0.jobs)
+                            .get(id)
+                            .is_some_and(CancellationToken::is_cancelled),
+                    "O fluxo já terminou ou está sendo cancelado"
+                );
                 let node = b
                     .nodes
                     .get_mut(string(v, "step"))
@@ -329,6 +336,8 @@ impl Core {
             }
             "flowStart" => {
                 let _guard = lock(&self.0.flow_guard);
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;
@@ -551,6 +560,7 @@ impl Core {
             }
             let hash = sha(&serde_json::to_vec(&(
                 task_key,
+                input.trust_epoch,
                 &revisions[&root],
                 &input.agent,
                 &input.profile,

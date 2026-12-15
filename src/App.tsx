@@ -16,6 +16,7 @@ import {
   refreshGit,
   selectRun,
   set,
+  syncWorkspaceTrust,
   updateRun,
   useApp,
 } from './lib/store'
@@ -199,7 +200,7 @@ function useEvents() {
     // A run can complete before the response to "start" reaches the WebView.
     // Reconcile open jobs if IPC notifications were missed or another process owns the run.
     const reconcile = setInterval(() => {
-      void pollOpenFiles().catch(fail)
+      void syncWorkspaceTrust().then(pollOpenFiles).catch(fail)
       const { workspace, runs } = get()
       if (workspace && runs.some(activeRun)) {
         void call<Run[]>('runs', { workspace: workspace.id, limit: 150 })

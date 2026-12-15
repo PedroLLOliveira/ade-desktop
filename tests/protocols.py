@@ -1,11 +1,15 @@
 """Optional real LSP and GDB DAP checks. All input code lives in a temporary folder."""
 
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+import time
+from pathlib import Path
 
-from driver import ROOT, Client
+from driver import CLI, ROOT, Client
+from sdk import reject
 
 server = os.environ.get(
     "LSP_BIN", str(ROOT / ".local/tools/node_modules/.bin/typescript-language-server")
@@ -30,6 +34,8 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
     ]
     client.call("saveConfig", workspace=client.ws, config={"adapters": adapters})
     ctx = {"workspace": client.ws, "root": 0, "environment": "local"}
+    pids = []
+    debug = None
     if os.environ.get("SKIP_LSP") != "1":
         code = "export function double(n: number) { return 2 * n }\nconst value = double(3)\n"
         (client.project / "main.ts").write_text(code)
@@ -44,7 +50,7 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
         )
         assert definition["line"] == 1 and definition["path"] == "main.ts", definition
         doc["content"] = code + "const other: string = double(1)\n"
-        client.call("lsp", **ctx, **doc, method="sync")
+        pids.append(client.call("lsp", **ctx, **doc, method="sync")["pid"])
         diagnostic = client.wait(
             lambda m: m.get("event") == "diagnostics" and m["data"]["rows"], 12
         )
@@ -73,6 +79,7 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
             program="example",
             breakpoints=[3],
         )
+        pids.append(debug["pid"])
         ctx["id"] = debug["id"]
         stopped = client.wait(
             lambda r: r.get("event") == "dap" and r["data"]["event"] == "stopped", 8
@@ -88,11 +95,46 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
         client.wait(
             lambda r: r.get("event") == "dap" and r["data"]["event"] == "stopped", 8
         )
-        client.call(
-            "dap", **ctx, method="disconnect", params={"terminateDebuggee": True}
-        )
         print(
             "DAP OK",
             "main" if stop_at_main else "linha 3",
-            "avanço de linha e encerramento",
+            "avanço de linha",
+        )
+
+    if pids:
+        subprocess.run(
+            [str(CLI), "trust", "-"],
+            input=json.dumps({"workspace": client.ws, "trusted": False}),
+            text=True,
+            env={**os.environ, "ADE_HOME": str(client.data / "state")},
+            check=True,
+            capture_output=True,
+        )
+        for pid in pids:
+            proc = Path("/proc") / str(pid)
+            deadline = time.monotonic() + 5
+            while proc.exists():
+                assert time.monotonic() < deadline, (
+                    f"Servidor ativo após revogar: {pid}"
+                )
+                time.sleep(0.05)
+        if os.environ.get("SKIP_LSP") != "1":
+            reject(
+                lambda: client.call(
+                    "lsp",
+                    workspace=client.ws,
+                    environment="local",
+                    **doc,
+                    method="sync",
+                ),
+                "Autorize",
+            )
+        client.call("trust", workspace=client.ws, trusted=True)
+        if debug:
+            reject(
+                lambda: client.call("dap", **ctx, method="threads", params={}),
+                "Depurador encerrado",
+            )
+        print(
+            "OK revogação por outra instância encerra os servidores e bloqueia o DAP anterior"
         )

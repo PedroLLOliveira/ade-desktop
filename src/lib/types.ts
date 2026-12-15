@@ -3,6 +3,7 @@ export interface Workspace {
   name: string
   roots: string[]
   trusted: boolean
+  trustEpoch: number
   updated: number
 }
 export interface Bootstrap {

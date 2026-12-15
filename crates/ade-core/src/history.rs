@@ -3,6 +3,8 @@ use anyhow::ensure;
 
 impl Core {
     pub(super) fn reconcile(&self, run: &Run) -> Result<Value> {
+        let gate = self.trust_lock(&run.workspace)?;
+        gate.lock_shared()?;
         let (root, dir, work) = self.roots(run)?;
         self.0.db.workspace(&run.workspace)?.require_trust()?;
         #[cfg(unix)]

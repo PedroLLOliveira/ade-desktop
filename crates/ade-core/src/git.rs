@@ -58,7 +58,7 @@ pub fn is_root(dir: &Path) -> bool {
     dir.join(".git").exists()
         && run(dir, &["rev-parse", "--show-prefix"]).is_ok_and(|s| s.trim().is_empty())
 }
-pub fn preview(root: &Path, message: &str) -> Result<Value> {
+pub fn preview(root: &Path, message: &str, epoch: u64) -> Result<Value> {
     ensure!(is_root(root), "Abra a raiz do repositório");
     let tree = run(root, &["write-tree"])?;
     let tree = tree.trim();
@@ -87,7 +87,7 @@ pub fn preview(root: &Path, message: &str) -> Result<Value> {
         "Diff muito grande para aprovação"
     );
     Ok(
-        json!({"text":diff,"token":commit_token(tree,head.as_deref(),message),"tree":tree,"head":head}),
+        json!({"text":diff,"token":commit_token(tree,head.as_deref(),message,epoch),"tree":tree,"head":head}),
     )
 }
 pub fn status(dir: &Path) -> Result<Value> {
@@ -125,6 +125,7 @@ pub fn operation(
     path: &str,
     message: &str,
     approved: &str,
+    epoch: u64,
 ) -> Result<Value> {
     ensure!(is_root(root), "Abra a raiz do repositório");
     if op != "commit" {
@@ -167,7 +168,7 @@ pub fn operation(
             let tree = tree.trim();
             let previous = head(root);
             ensure!(
-                approved == commit_token(tree, previous.as_deref(), message),
+                approved == commit_token(tree, previous.as_deref(), message, epoch),
                 "O índice ou a mensagem mudou. Revise e aprove novamente."
             );
             let mut args = vec!["commit-tree", tree, "-m", message];
@@ -195,6 +196,6 @@ pub fn operation(
     }
     status(root)
 }
-pub fn commit_token(tree: &str, head: Option<&str>, message: &str) -> String {
-    sha(format!("{tree}\0{}\0{message}", head.unwrap_or("")).as_bytes())
+pub fn commit_token(tree: &str, head: Option<&str>, message: &str, epoch: u64) -> String {
+    sha(format!("{epoch}\0{tree}\0{}\0{message}", head.unwrap_or("")).as_bytes())
 }

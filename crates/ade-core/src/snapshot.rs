@@ -380,6 +380,7 @@ pub fn review(
     root: &Path,
     s: &Selection,
     approval: Option<&str>,
+    epoch: u64,
 ) -> Result<Value> {
     let base = base_text(dir, &s.path)?;
     let after = current_text(work, &s.path)?;
@@ -411,7 +412,9 @@ pub fn review(
         conflict = false;
     }
     let delete = after.is_none() && merged.is_empty() && s.resolution.is_none();
-    let token = sha(&serde_json::to_vec(&(s, &disk_hash, &merged, delete))?);
+    let token = sha(&serde_json::to_vec(&(
+        epoch, s, &disk_hash, &merged, delete,
+    ))?);
     let mut hash = disk_hash.clone();
     if let Some(approved) = approval {
         ensure!(

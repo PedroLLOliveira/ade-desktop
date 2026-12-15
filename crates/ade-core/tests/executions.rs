@@ -812,3 +812,228 @@ async fn retention_never_removes_a_direct_linked_worktree() -> Result<()> {
     assert!(checkout.join("a.txt").is_file());
     Ok(())
 }
+
+#[tokio::test]
+async fn revocation_waits_for_pending_approval_and_the_shared_queue() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let ws = &s.workspace;
+    let other = Core::silent(&s.home)?;
+    let mut cfg = s
+        .core
+        .dispatch("workspace", json!({"workspace":ws}))
+        .await?["config"]
+        .clone();
+    cfg["policy"]["concurrency"] = json!(1);
+    s.core
+        .dispatch("saveConfig", json!({"workspace":ws,"config":cfg}))
+        .await?;
+    let request = Request {
+        runtime: "acp".into(),
+        model: "example".into(),
+        ..s.request("acp")
+    };
+    let first = s.core.start(request.clone())?;
+    let approval = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let events = other.dispatch("events", json!({"id":first.id})).await?;
+            if let Some(event) = events
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["kind"] == "permission")
+            {
+                return Ok::<_, anyhow::Error>(event["data"]["id"].as_str().unwrap().to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await??;
+    let next = other.start(s.request("slow"))?;
+    assert_eq!(other.run(&next.id)?.status, "queued");
+    assert!(
+        other
+            .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+            .await
+            .is_err()
+    );
+    assert!(other.approve(&approval, true).is_err());
+    s.core.cancel(&first.id)?;
+    assert!(s.core.approve(&approval, true).is_err());
+    assert_eq!(s.wait(&first.id).await?.status, "cancelled");
+    assert!(
+        other
+            .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+            .await
+            .is_err()
+    );
+    other.cancel(&next.id)?;
+    assert_eq!(s.wait(&next.id).await?.status, "cancelled");
+
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+        .await?;
+    let blocked = s.core.start(request.clone())?;
+    assert_eq!(blocked.status, "blocked");
+    assert_eq!(blocked.pid, None);
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":true}))
+        .await?;
+    let fresh = s.core.start(request)?;
+    assert!(s.core.approve(&approval, true).is_err());
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let events = other.dispatch("events", json!({"id":fresh.id})).await?;
+            if let Some(event) = events
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|v| v["kind"] == "permission")
+            {
+                assert_ne!(event["data"]["id"], approval);
+                break Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await??;
+    s.core.cancel(&fresh.id)?;
+    assert_eq!(s.wait(&fresh.id).await?.status, "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_retires_terminal_and_invalidates_checkout_approvals() -> Result<()> {
+    let s = Setup::new(true).await?;
+    let other = Core::silent(&s.home)?;
+    let ws = &s.workspace;
+    let term = s
+        .core
+        .dispatch(
+            "ptyStart",
+            json!({"workspace":ws,"id":"before","environment":"local","cols":80,"rows":24}),
+        )
+        .await?;
+    let pid = term["pid"].as_u64().context("PID do terminal")? as i32;
+    fs::write(s.root.join("staged.txt"), "alteração de teste")?;
+    git(&s.root, &["add", "staged.txt"])?;
+    let old = s
+        .core
+        .dispatch(
+            "git",
+            json!({"workspace":ws,"op":"preview","message":"teste"}),
+        )
+        .await?;
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+        .await?;
+    assert_eq!(
+        s.core
+            .dispatch("workspace", json!({"workspace":ws}))
+            .await?["workspace"]["trusted"],
+        false
+    );
+    assert!(
+        s.core
+            .dispatch("git", json!({"workspace":ws,"op":"status"}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        s.core
+            .dispatch("read", json!({"workspace":ws,"path":"staged.txt"}))
+            .await?["content"],
+        "alteração de teste"
+    );
+    assert!(
+        s.core
+            .dispatch("ptyWrite", json!({"id":"before","data":"echo stale\n"}))
+            .await
+            .is_err()
+    );
+    let trusted = other
+        .dispatch("trust", json!({"workspace":ws,"trusted":true}))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await?;
+    assert!(
+        s.core
+            .dispatch(
+                "git",
+                json!({"workspace":ws,"op":"commit","message":"teste","token":old["token"]})
+            )
+            .await
+            .is_err()
+    );
+    let fresh = s
+        .core
+        .dispatch(
+            "git",
+            json!({"workspace":ws,"op":"preview","message":"teste"}),
+        )
+        .await?;
+    assert_ne!(old["token"], fresh["token"]);
+
+    let mut request = Request {
+        mode: Mode::Direct,
+        direct_approved: true,
+        ..s.request("b")
+    };
+    assert_eq!(s.core.start(request.clone())?.status, "blocked");
+    request.direct_trust_epoch = trusted["trustEpoch"].as_u64();
+    let run = s.core.start(request)?;
+    assert_eq!(s.wait(&run.id).await?.status, "completed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn revocation_waits_for_a_workflow_approval() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let ws = &s.workspace;
+    let other = Core::silent(&s.home)?;
+    let spec = json!({
+        "id":"trust-test","version":1,"name":"Confiança","timeout":20,
+        "steps":[{"id":"first","name":"Primeira","after":[],"condition":"success","attempts":1,"approval":true,"task":s.request("a")}]
+    });
+    let flow = s
+        .core
+        .dispatch("flowStart", json!({"workspace":ws,"spec":spec}))
+        .await?;
+    let id = flow["id"].as_str().unwrap();
+    flow_state(&s, id, "waiting").await?;
+    assert!(
+        other
+            .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+            .await
+            .is_err()
+    );
+    s.core.cancel(id)?;
+    flow_state(&s, id, "cancelled").await?;
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":false}))
+        .await?;
+    other
+        .dispatch("trust", json!({"workspace":ws,"trusted":true}))
+        .await?;
+    assert!(
+        s.core
+            .dispatch(
+                "flowApprove",
+                json!({"workspace":ws,"id":id,"step":"first","allow":true})
+            )
+            .await
+            .is_err()
+    );
+    let flow = s
+        .core
+        .dispatch("flowStart", json!({"workspace":ws,"spec":spec}))
+        .await?;
+    let fresh = flow["id"].as_str().unwrap();
+    flow_state(&s, fresh, "waiting").await?;
+    s.core.cancel(fresh)?;
+    flow_state(&s, fresh, "cancelled").await?;
+    Ok(())
+}

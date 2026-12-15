@@ -239,8 +239,22 @@ useApp.subscribe((s, old) => {
   window.clearTimeout(saveTimer)
   saveTimer = window.setTimeout(() => void persist().catch(fail), 320)
 })
+export async function syncWorkspaceTrust() {
+  const current = get().workspace
+  if (!current) return
+  const workspace = await call<Workspace>('trustStatus', { workspace: current.id })
+  const latest = get().workspace
+  if (latest !== current && latest !== undefined) return latest.id === current.id ? latest : undefined
+  if (!latest) return
+  if (workspace.trustEpoch !== current.trustEpoch) {
+    set({ workspace, git: undefined, terminals: [], diagnostics: [] })
+  } else if (workspace.trusted !== current.trusted) {
+    set({ workspace })
+  }
+  return workspace
+}
 export async function trust() {
-  const ws = get().workspace
+  const ws = await syncWorkspaceTrust()
   if (!ws) return false
   if (ws.trusted) return true
   if (
@@ -252,7 +266,14 @@ export async function trust() {
     ))
   )
     return false
-  set({ workspace: await call<Workspace>('trust', { workspace: ws.id, trusted: true }) })
+  if (get().workspace?.id !== ws.id) return false
+  const workspace = await call<Workspace>('trust', {
+    workspace: ws.id,
+    trusted: true,
+    trustEpoch: ws.trustEpoch,
+  })
+  if (get().workspace?.id !== ws.id) return false
+  set({ workspace })
   await refreshGit()
   return true
 }
@@ -681,6 +702,7 @@ export function updateRun(run: Run) {
 export async function startTask(task = get().task) {
   if (task.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
   if (!(await trust())) return
+  const directTrustEpoch = get().workspace?.trustEpoch
   if (
     task.mode === 'direct' &&
     !(await confirmAction(
@@ -689,7 +711,11 @@ export async function startTask(task = get().task) {
     ))
   )
     return
-  const run = await call<Run>('start', { ...task, directApproved: task.mode === 'direct' })
+  const run = await call<Run>('start', {
+    ...task,
+    directApproved: task.mode === 'direct',
+    directTrustEpoch,
+  })
   if (run.workspace !== get().workspace?.id) return run
   const { agent, profile, runtime, provider, model } = task
   layout({ defaults: { agent, profile, runtime, provider, model } })
