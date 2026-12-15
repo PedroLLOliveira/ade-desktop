@@ -161,6 +161,7 @@ jobs:
         run: |
           npm run prepare:tests
           python -u tests/contract.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/web_preview.py
           python -u tests/orbita.py
           python -u tests/models.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py

@@ -14,9 +14,33 @@ async fn dispatch(
     action: String,
     payload: Value,
 ) -> Result<Value, String> {
-    core.dispatch(&action, payload)
+    let result = core
+        .dispatch(&action, payload)
         .await
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| format!("{e:#}"))?;
+    if action == "webPreviewOpen" {
+        let url = result["url"]
+            .as_str()
+            .ok_or("URL do preview indisponível")?;
+        #[cfg(target_os = "windows")]
+        let mut opener = {
+            let mut command = tokio::process::Command::new("rundll32.exe");
+            command.arg("url.dll,FileProtocolHandler");
+            command
+        };
+        #[cfg(target_os = "macos")]
+        let mut opener = tokio::process::Command::new("open");
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut opener = tokio::process::Command::new("xdg-open");
+        let mut child = opener
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Falha ao abrir navegador: {e}"))?;
+        tauri::async_runtime::spawn(async move {
+            let _ = child.wait().await;
+        });
+    }
+    Ok(result)
 }
 
 fn main() {

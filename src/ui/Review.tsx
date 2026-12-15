@@ -42,6 +42,7 @@ import type {
   Tab,
 } from '../lib/types'
 import { Button, Dialog, Empty, Field, FileIcon, IconButton, PageTitle, Select, Spinner } from './common'
+import { WebPreview } from './WebPreview'
 
 const hasMarkers = (text: string) => /^(?:<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======)(?: |$)/m.test(text)
 
@@ -346,6 +347,9 @@ export function Verification({ run }: { run: Run }) {
   const [revision, reload] = useState(0)
   const [page, show] = useState<{ count: number; check: CheckResult | null }>()
   const last = page?.check
+  const local = useApp(
+    (s) => s.config?.environments.find((env) => env.id === run.environment)?.kind === 'local',
+  )
   const remote = useApp((s) =>
     ['ssh', 'wsl', 'devcontainer', 'extension'].includes(
       s.config?.environments.find((env) => env.id === run.environment)?.kind || '',
@@ -362,13 +366,16 @@ export function Verification({ run }: { run: Run }) {
       mounted = false
     }
   }, [run.id, offset, revision])
+  const refresh = () => {
+    selectCheck(0)
+    reload((n) => n + 1)
+  }
   async function verify() {
     if (busy || !command.trim()) return
     working(true)
     try {
       await call<CheckResult>('verify', { id: run.id, command })
-      selectCheck(0)
-      reload((n) => n + 1)
+      refresh()
     } catch (e) {
       fail(e)
     } finally {
@@ -391,6 +398,9 @@ export function Verification({ run }: { run: Run }) {
           {busy ? 'Executando…' : 'Verificar'}
         </Button>
       </div>
+      {local && ['completed', 'failed'].includes(run.status) && (
+        <WebPreview run={run} onVerified={refresh} />
+      )}
       {last && (
         <details open>
           <summary className={last.code === 0 ? 'positive' : 'negative'} title={last.command}>
@@ -417,6 +427,13 @@ export function Verification({ run }: { run: Run }) {
                 Próxima
               </Button>
             </div>
+          )}
+          {last.web && (
+            <p className="text-preview">
+              {last.web.url} · HTTP {last.web.status ?? 'indisponível'} · pasta {last.web.folder} · raiz{' '}
+              {last.web.root + 1} · tentativa {short(last.web.attempt)}
+              {last.web.base && ' · base ' + short(last.web.base)}
+            </p>
           )}
           {(last.uncertain || (remote && last.code !== 0)) && (
             <p className="notice">

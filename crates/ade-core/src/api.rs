@@ -75,6 +75,7 @@ impl Core {
                     .await;
             }
             "lsp" | "debugStart" | "dap" | "stopServers" => return self.protocol(action, &v).await,
+            "webPreviewVerify" => return self.verify_web_preview(&v).await,
             "verify" => return self.verify(string(&v, "id"), string(&v, "command")).await,
             "cancel" => {
                 self.cancel(string(&v, "id"))?;
@@ -153,6 +154,7 @@ impl Core {
             "validateFlow" | "flowPreview" | "flowStart" | "flowApprove" | "flowList"
             | "flowState" | "flowResume" | "flowReconcile" | "flowCancel" => self.flow(a, v)?,
             "ptyStart" | "ptyWrite" | "ptyResize" | "ptyClose" => self.terminal(a, v)?,
+            "webPreviewStart" | "webPreviewStop" | "webPreviewOpen" => self.web_preview(a, v)?,
             "bootstrap" => {
                 let tools = [
                     "git",
@@ -471,6 +473,7 @@ impl Core {
                     }
                     expired.push(run.id.clone());
                     if flag(v, "confirm") {
+                        lock(&data.web_previews).remove(&run.id);
                         snapshot::remove(
                             &w.root(run.root)?,
                             &self.dir(&run.id)?,

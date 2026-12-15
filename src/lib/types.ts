@@ -255,6 +255,15 @@ export interface Review {
 }
 export interface CheckResult {
   uncertain?: boolean
+  web?: {
+    url: string
+    status: number | null
+    root: number
+    attempt: string
+    base: string | null
+    folder: string
+    outcome: 'passed' | 'failed'
+  }
   code: number
   command: string
   duration: number
