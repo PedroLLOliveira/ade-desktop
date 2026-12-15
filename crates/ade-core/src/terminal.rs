@@ -125,7 +125,7 @@ impl Core {
                             break;
                         };
                         let mut terminals = lock(&core.0.terminals);
-                        if !terminals.get(&terminal_id).is_some_and(|t| t.pid == pid) {
+                        if terminals.get(&terminal_id).is_none_or(|t| t.pid != pid) {
                             break;
                         }
                         if core.require_epoch(&w.id, w.trust_epoch).is_err() {
