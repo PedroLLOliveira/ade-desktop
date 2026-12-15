@@ -223,11 +223,14 @@ def window(driver, path):
         time.sleep(0.03)
     assert (path / "opened-url").read_text() == url
     assert "Preview da cópia isolada" in inspect(url)
-    driver.text('dialog input[aria-label="Seletor CSS"]', "#title")
+    selector = 'dialog input[aria-label="Seletor CSS"]'
+    driver.js("document.querySelector(arguments[0]).focus()", selector)
+    driver.type_keys("h1")
     driver.js("Array.from(document.querySelectorAll('dialog label')).find(x=>x.textContent.trim()==='Erros e avisos do console').querySelector('input').click()")
     driver.button("Capturar evidência")
     driver.wait("document.querySelector('dialog img[alt=\"Captura do preview web\"]')?.naturalWidth > 0", 25)
     driver.wait("document.querySelector('dialog')?.innerText.includes('Erro de exemplo')")
+    driver.wait("document.querySelector('dialog .text-preview')?.textContent.includes('<h1')")
     driver.text('dialog select[aria-label="Resultado da navegação"]', "passed")
     driver.text("dialog textarea", "Conferi a página")
     driver.button("Registrar verificação web")
