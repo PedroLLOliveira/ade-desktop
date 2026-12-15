@@ -78,6 +78,7 @@ type NodeState = {
   approvalId?: string
   approvalHash?: string
   approvalInputs?: string[]
+  reserved?: number
 }
 type Reconciliation = {
   attempt: string
@@ -529,6 +530,11 @@ export default function Flows() {
               <small>
                 {batch.spec.maxCost ? 'Teto de US$ ' + batch.spec.maxCost + ' · ' : ''}Gasto informado{' '}
                 {batch.cost > 0 ? 'US$ ' + batch.cost.toFixed(5) : '—'}
+                {batch.spec.maxCost &&
+                  ' · Reservado US$ ' +
+                    Object.values(batch.nodes)
+                      .reduce((sum, node) => sum + (node.reserved ?? 0), 0)
+                      .toFixed(5)}
               </small>
               <Select
                 options={batches
@@ -565,6 +571,36 @@ export default function Flows() {
                   type="number"
                   value={spec.timeout}
                   onChange={(e) => change({ ...spec, timeout: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Máximo de etapas simultâneas">
+                <input
+                  type="number"
+                  min={1}
+                  max={64}
+                  placeholder="Limite do workspace"
+                  value={spec.maxConcurrentSteps ?? ''}
+                  onChange={(e) =>
+                    change({
+                      ...spec,
+                      maxConcurrentSteps: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                />
+              </Field>
+              <Field label="Profundidade de delegação">
+                <input
+                  type="number"
+                  min={0}
+                  max={3}
+                  placeholder="3"
+                  value={spec.maxDelegationDepth ?? ''}
+                  onChange={(e) =>
+                    change({
+                      ...spec,
+                      maxDelegationDepth: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
                 />
               </Field>
               <Field label="Orçamento total em US$">
@@ -773,6 +809,18 @@ export default function Flows() {
                     { id: 'always', name: 'Sempre' },
                   ]}
                   onChange={(c) => update({ condition: c as Step['condition'] })}
+                />
+              </Field>
+              <Field label="Tempo máximo da etapa em segundos">
+                <input
+                  type="number"
+                  min={1}
+                  max={spec.timeout}
+                  placeholder="Limite do fluxo e do agente"
+                  value={current.timeout ?? ''}
+                  onChange={(e) =>
+                    update({ timeout: e.target.value === '' ? undefined : Number(e.target.value) })
+                  }
                 />
               </Field>
               <Field label="Tentativas (máx. 8)">

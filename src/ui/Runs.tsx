@@ -37,7 +37,7 @@ import {
   requestText,
   saveLab,
   selectRun,
-  set,
+  setReply,
   short,
   startTask,
   timestamp,
@@ -443,7 +443,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
   const details = useDetails(run.id)
   const [info, inspect] = useState(false)
   const text = useApp((s) => s.replies[run.id] || '')
-  const change = (value: string) => set((s) => ({ replies: { ...s.replies, [run.id]: value } }))
+  const change = (value: string) => setReply(run, value)
   const [sending, busy] = useState(false)
   const [history, showHistory] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -467,6 +467,8 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
       else if (details?.input) {
         const next = await startTask({
           ...details.input.request,
+          webEvidence: undefined,
+          webApproval: undefined,
           excerpt: undefined,
           prompt: text,
           previous: run.id,
@@ -540,6 +542,8 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                     if (details.input)
                       newTask({
                         ...details.input.request,
+                        webEvidence: undefined,
+                        webApproval: undefined,
                         previous: run.id,
                         resume: false,
                         directApproved: false,
@@ -558,6 +562,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                   run.mode !== 'direct' &&
                   !run.deliveryManaged &&
                   !details.input?.reviewedTransfer &&
+                  !details.input?.request.webEvidence &&
                   !details.input?.nativeId &&
                   details.artifacts.includes('base.json') && (
                     <Button icon={ReplayIcon} onClick={() => void replayRun(details).catch(fail)}>

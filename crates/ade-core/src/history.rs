@@ -96,6 +96,11 @@ impl Core {
             "reviewed"
         } else if input.as_ref().and_then(|i| i.reviewed_transfer) == Some(false) {
             "noSelection"
+        } else if input
+            .as_ref()
+            .is_some_and(|i| i.request.web_evidence.is_some())
+        {
+            "webEvidence"
         } else if input.as_ref().is_some_and(|i| i.request.resume) {
             "native"
         } else if run.previous.is_some() || !inputs.is_empty() {
@@ -134,6 +139,8 @@ impl Core {
     }
 
     pub(super) fn reconcile(&self, run: &Run) -> Result<Value> {
+        let gate = self.trust_lock(&run.workspace)?;
+        gate.lock_shared()?;
         let (root, dir, work) = self.roots(run)?;
         self.0.db.workspace(&run.workspace)?.require_trust()?;
         let live = pid_exists(run.pid);
@@ -199,8 +206,10 @@ impl Core {
             "Uma sessão nativa ou bloqueada requer uma nova tarefa"
         );
         ensure!(
-            input.reviewed_transfer != Some(true) && !run.delivery_managed,
-            "Reexecute a etapa do fluxo para revisar a transferência ou a entrega novamente"
+            input.reviewed_transfer != Some(true)
+                && input.request.web_evidence.is_none()
+                && !run.delivery_managed,
+            "Revise o contexto em uma nova tarefa ou reexecute a etapa do fluxo para revisar a transferência ou a entrega"
         );
         let ws = self.0.db.workspace(&run.workspace)?;
         ws.require_trust()?;

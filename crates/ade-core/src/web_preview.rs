@@ -87,6 +87,10 @@ async fn respond(
     request: HttpRequest<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
     let method = request.method();
+    let capture = request
+        .headers()
+        .get("x-ade-capture")
+        .is_some_and(|value| value == "1");
     let trusted_host = request
         .headers()
         .get(header::HOST)
@@ -129,13 +133,18 @@ async fn respond(
             ),
         }
     };
-    let response = Response::builder()
+    let mut response = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CONTENT_LENGTH, bytes.len())
         .header(header::CACHE_CONTROL, "no-store")
         .header("x-content-type-options", "nosniff")
-        .header("cross-origin-resource-policy", "same-origin")
+        .header("cross-origin-resource-policy", "same-origin");
+    if capture {
+        response = response.header("content-security-policy",
+            "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'");
+    }
+    let response = response
         .body(Full::new(if method == Method::HEAD {
             Bytes::new()
         } else {
@@ -146,7 +155,7 @@ async fn respond(
 }
 
 impl Core {
-    fn web_preview_run(&self, workspace: &str, id: &str) -> Result<Run> {
+    pub(crate) fn web_preview_run(&self, workspace: &str, id: &str) -> Result<Run> {
         self.0.db.workspace(workspace)?.require_trust()?;
         let run = self.run(id)?;
         ensure!(
@@ -296,7 +305,23 @@ impl Core {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(3))
             .build()?;
-        let requested = string(&summary, "url");
+        let capture_id = value["capture"].as_str();
+        let capture = capture_id
+            .map(|capture| {
+                self.saved_web_capture(string(value, "workspace"), string(value, "id"), capture)
+            })
+            .transpose()?;
+        if let Some(capture) = &capture {
+            ensure!(
+                capture.preview == string(value, "previewId")
+                    && reqwest::Url::parse(&capture.url)?.origin()
+                        == reqwest::Url::parse(string(&summary, "url"))?.origin(),
+                "A captura pertence a outro preview"
+            );
+        }
+        let requested = capture
+            .as_ref()
+            .map_or_else(|| string(&summary, "url"), |c| c.url.as_str());
         let (status, error) = match client.get(requested).send().await {
             Ok(response) => (Some(response.status().as_u16()), None),
             Err(err) => (
@@ -316,15 +341,24 @@ impl Core {
                 .is_some_and(|p| p.id == string(value, "previewId")),
             "O destino mudou durante a verificação. Reabra o preview."
         );
-        let code = u8::from(status != Some(200) || outcome == "failed");
+        let code = u8::from(
+            status != Some(200)
+                || outcome == "failed"
+                || capture
+                    .as_ref()
+                    .is_some_and(|c| !(200..300).contains(&c.status)),
+        );
+        let mut web = json!({"url":requested,"status":status,"root":run.root,"attempt":run.id,
+            "base":run.base,"folder":summary["folder"],"outcome":outcome});
+        if let Some(id) = capture_id {
+            web["capture"] = json!(id);
+        }
         self.save_check(
             id,
             json!({
                 "operation":uid(), "command":"Verificação web", "started":started,
                 "duration":now()-started, "code":code, "uncertain":false,
-                "stdout":observation, "stderr":error.unwrap_or_default(),
-                "web":{"url":requested,"status":status,"root":run.root,"attempt":run.id,
-                    "base":run.base,"folder":summary["folder"],"outcome":outcome}
+                "stdout":observation, "stderr":error.unwrap_or_default(), "web":web
             }),
         )
     }

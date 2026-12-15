@@ -435,8 +435,9 @@ pub fn review(
     root: &Path,
     s: &Selection,
     approval: Option<&str>,
+    epoch: u64,
 ) -> Result<Value> {
-    review_delivery(dir, work, root, s, approval, None)
+    review_delivery(dir, work, root, s, approval, epoch, None)
 }
 
 pub(crate) fn review_delivery(
@@ -445,6 +446,7 @@ pub(crate) fn review_delivery(
     root: &Path,
     s: &Selection,
     approval: Option<&str>,
+    epoch: u64,
     delivery: Option<&str>,
 ) -> Result<Value> {
     let base = base_text(dir, &s.path)?;
@@ -487,9 +489,9 @@ pub(crate) fn review_delivery(
         );
     }
     let token = sha(&if let Some(delivery) = delivery {
-        serde_json::to_vec(&(s, &disk_hash, &merged, delete, delivery))?
+        serde_json::to_vec(&(epoch, s, &disk_hash, &merged, delete, delivery))?
     } else {
-        serde_json::to_vec(&(s, &disk_hash, &merged, delete))?
+        serde_json::to_vec(&(epoch, s, &disk_hash, &merged, delete))?
     });
     let mut hash = disk_hash.clone();
     if let Some(approved) = approval {

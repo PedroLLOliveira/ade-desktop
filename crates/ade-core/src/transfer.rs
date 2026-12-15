@@ -89,7 +89,7 @@ pub(crate) struct Preview {
     pub record: Record,
 }
 
-fn redact(text: &str) -> String {
+pub(crate) fn redact(text: &str) -> String {
     static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?is)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)|\b(?:sk-|gh[pousr]_|github_pat_|AKIA|bearer\s+)[\w.-]{6,}|[\w.+-]+@[\w.-]+\.\w+|["']?\b(?:[A-Z0-9]+[_-])*(?:password|senha|(?:api|access|private)[_-]?key|token|secret|authorization)\b["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|bearer\s+[^\s,;}]+|[^\s,;}]+)"#,
@@ -415,6 +415,7 @@ pub(crate) const REVIEW_CHANGED: &str = "Revisão da transferência necessária:
 impl Job {
     pub(crate) async fn reviewed_prompt(&self) -> Result<(String, Option<Record>)> {
         let Some(review) = &self.transfer else {
+            self.recheck_web_evidence().await?;
             return Ok((self.input.composed.clone(), None));
         };
         let job = self.clone();

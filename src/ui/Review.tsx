@@ -44,6 +44,7 @@ import type {
 } from '../lib/types'
 import { Button, Dialog, Empty, Field, FileIcon, IconButton, PageTitle, Select, Spinner } from './common'
 import { WebPreview } from './WebPreview'
+import { SavedEvidence } from './WebEvidence'
 
 const hasMarkers = (text: string) => /^(?:<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======)(?: |$)/m.test(text)
 
@@ -94,7 +95,7 @@ export function SaveConflict() {
     </Dialog>
   )
 }
-function Versions({
+export function Versions({
   base,
   current,
   proposed,
@@ -457,6 +458,17 @@ export function Verification({ run }: { run: Run }) {
             </p>
           )}
           <pre className="scroll">{last.stdout + last.stderr}</pre>
+          {last.web?.capture && (
+            <details>
+              <summary>Ver evidência capturada</summary>
+              <SavedEvidence
+                key={last.web.capture}
+                workspace={run.workspace}
+                selection={{ run: run.id, capture: last.web.capture, items: [] }}
+                run={run}
+              />
+            </details>
+          )}
         </details>
       )}
     </div>

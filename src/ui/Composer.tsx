@@ -42,6 +42,7 @@ import {
 } from '../lib/store'
 import type { Composed, Source, TaskRequest } from '../lib/types'
 import { Button, CheckList, Chip, Dialog, Field, IconButton, Select } from './common'
+import { SavedEvidence } from './WebEvidence'
 
 export const capabilities = [
   { id: 'cancel', name: 'Cancelar' },
@@ -132,6 +133,23 @@ export function ContextPreview({ input }: { input: Composed }) {
             </div>
           ))}
         </>
+      )}
+      {input.request.webEvidence && (
+        <section>
+          <h3>Evidência web · tentativa {short(input.request.webEvidence.run)}</h3>
+          <p>
+            {[
+              input.agent.name,
+              input.agent.runtime,
+              input.agent.model,
+              input.provider?.url,
+              input.environment.name,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+          <SavedEvidence workspace={input.request.workspace} selection={input.request.webEvidence} />
+        </section>
       )}
       <h3>Contexto composto</h3>
       <pre className="text-preview">{input.composed}</pre>
@@ -231,10 +249,18 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     if (!task.prompt.trim() || busy) return
     working(true)
     try {
-      if (simulate) show(await call<Composed>('compose', { ...task, directApproved: false }))
-      else {
+      if (simulate || (task.webEvidence && !preview?.webReview)) {
+        if (task.webEvidence && !(await trust())) return
+        show(
+          await call<Composed>('compose', {
+            ...task,
+            directApproved: !!task.webEvidence && task.mode === 'direct',
+            webApproval: undefined,
+          }),
+        )
+      } else {
         show(undefined)
-        await startTask(task)
+        await startTask({ ...task, webApproval: preview?.webReview })
       }
     } catch (e) {
       fail(e)
@@ -495,6 +521,11 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void run()
           }}
         />
+        {task.webEvidence && (
+          <Chip onRemove={() => setTask({ webEvidence: undefined, webApproval: undefined })}>
+            Evidência web · {short(task.webEvidence.run)}
+          </Chip>
+        )}
         <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />
         <div className="row">
           <Button

@@ -20,6 +20,8 @@ struct Step {
     condition: String,
     approval: bool,
     attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_tools: Vec<String>,
     task: Request,
@@ -61,6 +63,10 @@ struct Spec {
     version: u8,
     timeout: u64,
     max_cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_concurrent_steps: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_delegation_depth: Option<u8>,
     steps: Vec<Step>,
 }
 
@@ -87,9 +93,22 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         spec.max_cost.is_none_or(|c| c.is_finite() && c > 0.),
         "Orçamento inválido"
     );
+    ensure!(
+        spec.max_concurrent_steps
+            .is_none_or(|n| (1..=64).contains(&n)),
+        "Limite de etapas simultâneas entre 1 e 64"
+    );
+    ensure!(
+        spec.max_delegation_depth.is_none_or(|n| n <= 3),
+        "Limite de profundidade da delegação entre 0 e 3"
+    );
     let mut ids = HashSet::new();
     for s in &spec.steps {
         valid_id(&s.id)?;
+        ensure!(
+            s.task.web_evidence.is_none(),
+            "Revise capturas em uma nova tarefa da tentativa de origem"
+        );
         ensure!(
             spec.version == 3 || (s.transfer.is_empty() && s.acceptance.is_empty()),
             "transfer e acceptance exigem a versão 3"
@@ -150,6 +169,12 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         ensure!(
             (1..=8).contains(&s.attempts),
             "Limite de tentativas entre 1 e 8"
+        );
+        ensure!(
+            s.timeout
+                .is_none_or(|seconds| (1..=spec.timeout).contains(&seconds)),
+            "O tempo limite da etapa {} deve caber no tempo do fluxo",
+            s.id
         );
         ensure!(
             s.attempts == 1 || spec.max_cost.is_some(),
@@ -327,7 +352,13 @@ impl Core {
                 .blocked
                 .push("A etapa que produz a entrega deve usar o ambiente Local.".into());
         }
-        input.agent.timeout = input.agent.timeout.min(spec.timeout);
+        input.agent.timeout = input
+            .agent
+            .timeout
+            .min(step.timeout.unwrap_or(spec.timeout).min(spec.timeout));
+        if input.agent.max_cost.is_some() && input.has("delegate") {
+            input.blocked.push("Este executor não consegue repartir o teto de custo entre agentes filhos. Remova a delegação ou use uma etapa separada.".into());
+        }
         for tool in &step.required_tools {
             if !input.has(tool) {
                 input
@@ -587,8 +618,14 @@ impl Core {
     fn settle(&self, node: &mut Node, run: &Run, attempts: u32, cost: &mut f64, budgeted: bool) {
         node.error = run.error.clone();
         node.fingerprint = run.fingerprint.clone();
-        node.reserved = 0.;
+        let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
+        let unresolved_usage =
+            budgeted && possible_effect && (run.usage_unconfirmed || run.cost.is_none());
+        if !unresolved_usage {
+            node.reserved = 0.;
+        }
         if let Some(amount) = run.cost {
+            node.reserved = (node.reserved - amount).max(0.);
             node.cost += amount;
             *cost += amount;
         }
@@ -604,16 +641,16 @@ impl Core {
             );
             return;
         }
-        let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
         node.state = if run.remote_unconfirmed && possible_effect {
             node.error = Some(format!(
                 "O ambiente remoto não confirmou o estado final. {}",
                 run.error.as_deref().unwrap_or_default()
             ));
             "uncertain"
-        } else if budgeted && run.cost.is_none() && possible_effect {
-            node.error =
-                Some("Uso desconhecido. Repetição suspensa no fluxo com orçamento.".into());
+        } else if unresolved_usage {
+            node.error = Some(
+                "Uso incompleto ou desconhecido. Repetição suspensa no fluxo com orçamento.".into(),
+            );
             "uncertain"
         } else if run.status == "completed" {
             if self.valid_flow_artifacts(run) {
@@ -694,6 +731,7 @@ impl Core {
     }
     fn flow_reconciliation(&self, b: &Batch) -> Result<BTreeMap<String, Value>> {
         let mut reviews = BTreeMap::new();
+        let trust_epoch = self.0.db.workspace(&b.workspace)?.trust_epoch;
         for (step, node) in &b.nodes {
             if node.state != "uncertain" {
                 continue;
@@ -707,6 +745,7 @@ impl Core {
             });
             let token = sha(&serde_json::to_vec(&(
                 &b.id,
+                trust_epoch,
                 step,
                 &run.id,
                 run.revision,
@@ -720,7 +759,7 @@ impl Core {
                     "evidence": evidence,
                     "token": token,
                     "canRetry": !run.active() && evidence["pidExists"] != true && !children_running
-                        && (b.spec.max_cost.is_none() || run.cost.is_some())
+                        && (b.spec.max_cost.is_none() || (run.cost.is_some() && !run.usage_unconfirmed))
                 }),
             );
         }
@@ -805,12 +844,16 @@ impl Core {
             }
             "flowState" => Ok(json!(self.refresh_batch(ws, id)?)),
             "flowReconcile" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 Ok(json!(
                     self.flow_reconciliation(&self.refresh_batch(ws, id)?)?
                 ))
             }
             "flowResume" => {
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 self.refresh_batch(ws, id)?;
                 let owner = self.state_lock(&format!("flow-{id}"))?;
@@ -818,6 +861,7 @@ impl Core {
                     .try_lock()
                     .context("Outra instância controla este fluxo")?;
                 let _guard = self.locked("flows")?;
+                let _retention = self.retention_lock(ws)?;
                 self.resume_flow(self.batch(ws, id)?, &v["decisions"], owner)
             }
             "flowCancel" => {
@@ -853,8 +897,13 @@ impl Core {
                 let _guard = lock(&self.0.flow_guard);
                 let _process = self.locked("flows")?;
                 let mut b = self.batch(ws, id)?;
+                self.0.db.workspace(ws)?.require_trust()?;
                 ensure!(
-                    b.active() && !b.cancel_requested,
+                    b.active()
+                        && !b.cancel_requested
+                        && !lock(&self.0.jobs)
+                            .get(id)
+                            .is_some_and(CancellationToken::is_cancelled),
                     "O fluxo já terminou ou está sendo cancelado"
                 );
                 let step = string(v, "step");
@@ -903,6 +952,9 @@ impl Core {
             }
             "flowStart" => {
                 let _guard = lock(&self.0.flow_guard);
+                let gate = self.trust_lock(ws)?;
+                gate.lock_shared()?;
+                let _retention = self.retention_lock(ws)?;
                 self.0.db.workspace(ws)?.require_trust()?;
                 let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;
@@ -1129,6 +1181,11 @@ impl Core {
         }
         let budget_unconfirmed =
             b.spec.max_cost.is_some() && b.nodes.values().any(|n| n.state == "uncertain");
+        let mut dispatched = b
+            .nodes
+            .values()
+            .filter(|node| matches!(node.state.as_str(), "dispatching" | "running"))
+            .count();
         let mut revisions = BTreeMap::new();
         let delivery_sources = b
             .spec
@@ -1221,7 +1278,7 @@ impl Core {
                     req.inputs.push(failed.clone());
                 }
             }
-            let mut input = if step.reviews_transfer() {
+            let input = if step.reviews_transfer() {
                 match self.flow_input(step, req, &b.spec) {
                     Ok(input) => input,
                     Err(e) => {
@@ -1246,7 +1303,7 @@ impl Core {
                 );
                 input
             } else {
-                self.compose(req)?
+                self.flow_input(step, req, &b.spec)?
             };
             let root = input.request.root;
             if let std::collections::btree_map::Entry::Vacant(e) = revisions.entry(root) {
@@ -1259,7 +1316,7 @@ impl Core {
                 {
                     Ok(preview) => Some(transfer::Review {
                         sources: selections,
-                        timeout: b.spec.timeout,
+                        timeout: step.timeout.unwrap_or(b.spec.timeout).min(b.spec.timeout),
                         token: preview.token,
                         content_key: preview.content_key,
                         batch: b.id.clone(),
@@ -1332,6 +1389,7 @@ impl Core {
             } else if step.approval {
                 let approval_hash = sha(&serde_json::to_vec(&(
                     &node.input_hash,
+                    input.trust_epoch,
                     &input.composed,
                     &input.request.inputs,
                 ))?);
@@ -1347,7 +1405,11 @@ impl Core {
                     continue;
                 }
             }
-            if budget_unconfirmed {
+            if budget_unconfirmed
+                || b.spec
+                    .max_concurrent_steps
+                    .is_some_and(|limit| dispatched >= limit)
+            {
                 continue;
             }
             if let Some(id) = previous
@@ -1372,7 +1434,6 @@ impl Core {
                 node.reserved = allocation;
                 reserved += allocation;
             }
-            input.agent.timeout = input.agent.timeout.min(b.spec.timeout);
             let supersedes = node
                 .run
                 .clone()
@@ -1396,6 +1457,8 @@ impl Core {
                     flow: Some(b.id.clone()),
                     step: Some(step.id.clone()),
                     attempt: Some(ordinal),
+                    max_delegation_depth: b.spec.max_delegation_depth,
+                    rate_limit_retries: step.attempts - 1,
                     inputs: (b.spec.version == 3).then_some(inputs),
                     supersedes,
                     transfer,
@@ -1405,6 +1468,7 @@ impl Core {
                 },
             )?;
             b.nodes.get_mut(&step.id).unwrap().state = "running".into();
+            dispatched += 1;
             self.save_batch(b)?;
         }
         let uncertain = b.nodes.values().any(|n| n.state == "uncertain");
