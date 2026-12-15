@@ -90,8 +90,10 @@ impl Core {
             .remove(id)
             .context("Autorização expirada")?;
         let mut data = json!({"id":id,"allow":reply.allowed(),"state":reply.state()});
-        if let Reply::Answer(answer) = &reply {
-            data["answer"] = answer.clone();
+        // Só os campos respondidos vão para o registro: o valor pode ser um
+        // segredo e já segue ao agente pelo protocolo nativo.
+        if let Reply::Answer(Value::Object(answer)) = &reply {
+            data["fields"] = json!(answer.keys().collect::<Vec<_>>());
         }
         self.event(&run, "decision", data)?;
         tx.send(reply)
@@ -154,5 +156,32 @@ impl Job {
             bail!("{}", reply.refusal());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_outcome_has_one_state_and_only_user_answers_allow() {
+        let cases = [
+            (Reply::Allow, "approved", true),
+            (Reply::Answer(json!({"q":"x"})), "answered", true),
+            (Reply::Deny, "denied", false),
+            (Reply::Expired, "expired", false),
+            (Reply::Cancelled, "cancelled", false),
+        ];
+        for (reply, state, allowed) in cases {
+            assert_eq!(reply.state(), state);
+            assert_eq!(reply.allowed(), allowed, "{state}");
+        }
+    }
+
+    #[test]
+    fn refusal_tells_the_real_cause() {
+        assert!(Reply::Expired.refusal().contains("expirou"));
+        assert!(Reply::Cancelled.refusal().contains("cancelada"));
+        assert!(Reply::Deny.refusal().contains("recusou"));
     }
 }

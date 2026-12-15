@@ -61,28 +61,6 @@ impl Job {
                     "1".into(),
                 );
             }
-            "codex" => {
-                let sandbox = if input.has("write") {
-                    "workspace-write"
-                } else {
-                    "read-only"
-                };
-                command.extend(
-                    [
-                        "codex",
-                        "exec",
-                        "--json",
-                        "--skip-git-repo-check",
-                        "--sandbox",
-                        sandbox,
-                    ]
-                    .map(String::from),
-                );
-                if !agent.model.is_empty() {
-                    command.extend(["--model".into(), agent.model.clone()]);
-                }
-                command.push("-".into());
-            }
             _ => {
                 let adapter = input.adapter.as_ref().context("Adaptador inexistente")?;
                 command = adapter.command.clone();
@@ -141,38 +119,6 @@ impl Job {
                     }
                     "system" if string(&row,"subtype").starts_with("task_")=>self.event("subagent",json!({"id":row["task_id"],"title":row["description"],"status":row["subtype"],"source":"native"}))?,
                     _=>()
-                }
-            } else if runtime == "codex" {
-                match kind {
-                    "thread.started" => {
-                        self.update(|r| r.native_id = row["thread_id"].as_str().map(String::from))?
-                    }
-                    "item.completed" => {
-                        let item = &row["item"];
-                        match string(item, "type") {
-                            "agent_message" => {
-                                answer = string(item, "text").into();
-                                self.event("message", json!({"text":answer}))?;
-                            }
-                            "reasoning" => (),
-                            _ => self.tool_event(
-                                json!({"name":item["type"],"detail":clip(&item.to_string(),2048)}),
-                            )?,
-                        }
-                    }
-                    "turn.completed" => {
-                        received = true;
-                        let u = &row["usage"];
-                        self.usage(
-                            u["input_tokens"]
-                                .as_u64()
-                                .zip(u["output_tokens"].as_u64())
-                                .map(|(a, b)| a + b),
-                            None,
-                        )?;
-                    }
-                    "turn.failed" | "error" => failed = Some(clip(&row.to_string(), 4096)),
-                    _ => (),
                 }
             } else {
                 ensure!(row["version"] == 1, "Versão do provedor incompatível");

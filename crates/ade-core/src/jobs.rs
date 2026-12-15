@@ -139,7 +139,27 @@ impl Core {
                 });
             }
             lock(&job.core.0.jobs).remove(&job.id);
-            lock(&job.core.0.approvals).retain(|_, (run, _)| run != &job.id);
+            // Pedidos que a execução deixou pendentes (ex.: cancelada enquanto
+            // esperava) ficam registrados como cancelados, nunca em aberto.
+            let orphaned: Vec<String> = {
+                let mut approvals = lock(&job.core.0.approvals);
+                let ids = approvals
+                    .iter()
+                    .filter(|(_, (run, _))| run == &job.id)
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>();
+                for id in &ids {
+                    approvals.remove(id);
+                }
+                ids
+            };
+            for id in orphaned {
+                let reply = Reply::Cancelled;
+                let _ = job.event(
+                    "decision",
+                    json!({"id":id,"allow":false,"state":reply.state(),"reason":reply.refusal()}),
+                );
+            }
             lock(&job.core.0.redirects).remove(&job.id);
             drop(owner);
         });

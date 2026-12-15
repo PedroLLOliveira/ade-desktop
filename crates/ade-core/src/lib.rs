@@ -20,8 +20,8 @@ mod store;
 mod terminal;
 mod types;
 mod watch;
-pub use remote::helper;
 pub use interaction::Reply;
+pub use remote::helper;
 pub use types::*;
 
 use anyhow::{Context, Result};
