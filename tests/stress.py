@@ -1,6 +1,7 @@
 """Long desktop journey using local fixtures and optional offline tools."""
 
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -28,7 +29,16 @@ def local_tools(config, root):
         )
         (root / "orbit.ts").write_text("export const orbit = 42\n")
         (root / "tsconfig.json").write_text('{"compilerOptions":{"strict":true}}')
-    if shutil.which("gdb") and shutil.which("gcc"):
+    gdb = shutil.which("gdb")
+    if gdb and shutil.which("gcc"):
+        # GDB embeds the system Python. Keep the runner's libraries available
+        # to the desktop and use the system environment only for GDB.
+        launcher = root.parent / "gdb-system-python"
+        launcher.write_text(
+            "#!/bin/sh\n"
+            f'exec env -u LD_LIBRARY_PATH -u PYTHONHOME -u PYTHONPATH {shlex.quote(gdb)} "$@"\n'
+        )
+        launcher.chmod(0o700)
         (root / "orbit.c").write_text("int main(void) { return 0; }\n")
         subprocess.run(
             ["gcc", "-O0", "-g", "-o", "orbit", "orbit.c"], cwd=root, check=True
@@ -38,7 +48,7 @@ def local_tools(config, root):
                 "id": "gdb",
                 "kind": "dap",
                 "name": "GDB",
-                "command": ["gdb", "-nx", "--quiet", "-i=dap"],
+                "command": [str(launcher), "-nx", "--quiet", "-i=dap"],
                 "options": {"stopAtBeginningOfMainSubprogram": True},
             }
         )
