@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
@@ -49,6 +50,63 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def nsis_install(installer, install_dir):
+    # NSIS requires /D to be last and unquoted, even when the path contains spaces.
+    command = subprocess.list2cmdline([str(installer), "/S"])
+    subprocess.run(f"{command} /D={install_dir}", check=True, timeout=180)
+
+
+def call_installed(cli, state, method, **params):
+    response = subprocess.run(
+        [cli, method, "-"],
+        input=json.dumps(params).encode(),
+        stdout=subprocess.PIPE,
+        env={**os.environ, "ADE_HOME": str(state)},
+        check=True,
+        timeout=50,
+    )
+    return json.loads(response.stdout)
+
+
+@contextmanager
+def windows_upgrade(previous, installer, data, result):
+    install_dir = data / "ADE instalação"
+    state = data / "upgrade-state"
+    project = data / "projeto edição"
+    project.mkdir()
+    document = project / "teste.txt"
+    document.write_text("Órbita", encoding="utf-8")
+    app = install_dir / "ade-desktop.exe"
+    cli = install_dir / "bin/ade.exe"
+    uninstaller = install_dir / "uninstall.exe"
+    checks = result["checks"]
+    result["previous_installer"] = {"name": previous.name, "sha256": sha256(previous)}
+    try:
+        checks["nsis_install"] = "failure"
+        nsis_install(previous, install_dir)
+        workspace = call_installed(cli, state, "open", roots=[str(project)])["id"]
+        assert app.is_file() and uninstaller.is_file()
+        call_installed(cli, state, "trust", workspace=workspace, trusted=True)
+        checks["nsis_install"] = "success"
+        checks["nsis_upgrade"] = "failure"
+        nsis_install(installer, install_dir)
+        assert call_installed(cli, state, "bootstrap")["version"] == result["version"]
+        reopened = call_installed(cli, state, "workspace", workspace=workspace)["workspace"]
+        assert reopened["id"] == workspace and reopened["trusted"]
+        assert document.read_text(encoding="utf-8") == "Órbita"
+        checks["nsis_upgrade"] = "success"
+        yield app, cli
+    finally:
+        if uninstaller.is_file():
+            checks["nsis_uninstall"] = "failure"
+            command = subprocess.list2cmdline([str(uninstaller), "/S"])
+            # Run in place so subprocess waits for the uninstaller to finish.
+            subprocess.run(f"{command} _?={install_dir}", check=True, timeout=180)
+            assert not app.exists() and not cli.exists()
+            assert document.read_text(encoding="utf-8") == "Órbita"
+            checks["nsis_uninstall"] = "success"
+
+
 def launch_desktop(app, data, env):
     state = data / "desktop-state"
     process = subprocess.Popen([app], env={**env, "ADE_HOME": str(state)})
@@ -77,12 +135,13 @@ def launch_desktop(app, data, env):
                 process.wait()
 
 
-def validate(installer_pattern, report):
+def validate(installer_pattern, report, previous_installer=None, check_credentials=False):
     version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     result = {
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "version": version,
         "platform": platform.system(),
+        "platform_version": platform.version(),
         "architecture": platform.machine(),
         "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "source": "installer" if installer_pattern else "build",
@@ -90,13 +149,16 @@ def validate(installer_pattern, report):
     }
     checks = result["checks"]
     try:
-        with tempfile.TemporaryDirectory(prefix="ade-distribution-") as tmp:
-            data = Path(tmp)
+        with ExitStack() as stack:
+            data = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ade-distribution-")))
             checks["binaries"] = "failure"
             if installer_pattern:
                 [installer] = ROOT.glob(installer_pattern)
                 result["installer"] = {"name": installer.name, "sha256": sha256(installer)}
-                app, cli = extract(installer, data)
+                if previous_installer:
+                    app, cli = stack.enter_context(windows_upgrade(previous_installer, installer, data, result))
+                else:
+                    app, cli = extract(installer, data)
             else:
                 suffix = ".exe" if os.name == "nt" else ""
                 release = ROOT / "target/release"
@@ -115,6 +177,13 @@ def validate(installer_pattern, report):
             checks["cli"] = "failure"
             subprocess.run([sys.executable, "-u", "tests/portability.py"], cwd=ROOT, env=env, check=True)
             checks["cli"] = "success"
+            if check_credentials:
+                checks["credentials"] = "failure"
+                subprocess.run(
+                    [sys.executable, "-u", "tests/credentials.py"],
+                    cwd=ROOT, env=env, check=True,
+                )
+                checks["credentials"] = "success"
             checks["desktop"] = "failure"
             if sys.platform == "linux":
                 subprocess.run(["bash", "scripts/test-desktop.sh"], cwd=ROOT, env=env, check=True)
@@ -131,5 +200,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", help="Glob relativo ao repositório para um único instalador")
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--previous-installer", type=Path, help="NSIS de referência para um runner Windows descartável")
+    parser.add_argument("--check-credentials", action="store_true", help="Exercita o cofre nativo da sessão")
     args = parser.parse_args()
-    validate(args.installer, args.report)
+    if args.previous_installer and (os.name != "nt" or not args.installer):
+        parser.error("--previous-installer exige Windows e --installer")
+    validate(args.installer, args.report, args.previous_installer, args.check_credentials)

@@ -18,10 +18,29 @@ pub(crate) fn flag(v: &Value, key: &str) -> bool {
 
 pub fn secret_key(id: &str, endpoint: &str) -> Result<keyring::Entry> {
     valid_id(id)?;
-    Ok(keyring::Entry::new(
+    keyring::Entry::new(
         "dev.ade.desktop",
         &format!("{}-{}", id, sha(endpoint.as_bytes())),
-    )?)
+    )
+    .map_err(credential_error)
+}
+
+pub(crate) fn credential_error(error: keyring::Error) -> anyhow::Error {
+    let message = match error {
+        keyring::Error::NoEntry => {
+            "Chave ausente no cofre do sistema. Salve a chave para esta URL em Configurações → Provedores."
+        }
+        keyring::Error::BadEncoding(_) | keyring::Error::Ambiguous(_) => {
+            "A credencial não pôde ser lida. Use uma nova referência e salve a chave em Configurações → Provedores."
+        }
+        keyring::Error::TooLong(_, _) | keyring::Error::Invalid(_, _) => {
+            "O cofre recusou os dados da credencial. Confira a referência e a chave em Configurações → Provedores."
+        }
+        _ => {
+            "Não foi possível acessar o cofre do sistema. Desbloqueie-o ou verifique o serviço de credenciais e tente novamente."
+        }
+    };
+    anyhow::anyhow!(message)
 }
 
 impl Core {
@@ -219,11 +238,11 @@ impl Core {
                     .context("Provedor não encontrado")?;
                 let entry = secret_key(&p.credential, &p.url)?;
                 if flag(v, "delete") {
-                    entry.delete_credential()?;
+                    entry.delete_credential().map_err(credential_error)?;
                 } else {
                     let secret = string(v, "value");
                     ensure!(!secret.is_empty(), "Informe uma chave");
-                    entry.set_password(secret)?;
+                    entry.set_password(secret).map_err(credential_error)?;
                 }
                 Value::Null
             }

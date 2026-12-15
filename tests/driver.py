@@ -28,7 +28,7 @@ class Client:
             env={**os.environ, "ADE_HOME": str(self.data / "state")},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
             bufsize=1,
         )
         self.messages = queue.Queue()
