@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "policy": { "commands": true },
   "adapters": [
     {
       "id": "roteiro",

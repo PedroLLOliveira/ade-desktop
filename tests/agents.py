@@ -8,6 +8,7 @@ def exercise(d, server):
     ws = cli("sample")["id"]
     cli("trust", workspace=ws, trusted=True)
     cfg = cli("workspace", workspace=ws)["config"]
+    cfg["agents"] = []
     cfg["providers"] = [provider(server)]
     cli("saveConfig", workspace=ws, config=cfg)
     d.start()

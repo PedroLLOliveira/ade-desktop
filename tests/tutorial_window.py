@@ -1,6 +1,5 @@
 """Exercise the exact task described in the bundled tutorial through Tauri."""
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -8,14 +7,17 @@ from desktop import cli, testing
 
 
 def exercise(driver):
-    sample = cli("sample")
+    driver.start()
+    driver.button("Explorar projeto de exemplo")
+    driver.wait("!!document.querySelector('.assistant .task-input')")
+    ws = cli("bootstrap")["active"]
+    sample = cli("workspace", workspace=ws)["workspace"]
     root = Path(sample["roots"][0])
     ws = sample["id"]
-    cfg = json.loads((root / ".ade/config.json").read_text())
-    cli("saveConfig", workspace=ws, config=cfg)
-    cli("trust", workspace=ws, trusted=True)
-    driver.start()
-    driver.wait("!!document.querySelector('.assistant .task-input')")
+    assert not sample["trusted"]
+    driver.click('nav [title="Fluxos"]')
+    driver.wait("""document.querySelector('select[aria-label="Fluxos salvos"]')?.value === 'canteiro-orbita'""")
+    driver.click('nav [title="Explorador"]')
     driver.key("\ue009", "l")
     driver.text('.assistant select[aria-label="Agente"]', "limites")
     driver.text('.assistant select[aria-label="Perfil de engenharia"]', "contrato")
@@ -27,7 +29,9 @@ def exercise(driver):
     driver.wait(
         "document.querySelector('.context-preview')?.innerText.includes('docs/contrato.md')"
     )
-    driver.button("Executar tarefa")
+    driver.button("Voltar")
+    driver.button("Executar")
+    driver.button("Confiar no workspace")
     driver.wait(
         "document.querySelector('.assistant .approval')?.innerText.includes('node --test')"
     )
