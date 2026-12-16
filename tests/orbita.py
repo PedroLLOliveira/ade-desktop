@@ -11,12 +11,12 @@ def exercise(c):
     sample = c.call("sample")
     ws = sample["id"]
     root = Path(sample["roots"][0])
-    assert (
-        not sample["trusted"]
-        and c.call("workspace", workspace=ws)["config"]["agents"] == []
-    )
-    cfg = json.loads(c.call("read", workspace=ws, path=".ade/config.json")["content"])
-    c.call("saveConfig", workspace=ws, config=cfg)
+    assert not sample["trusted"]
+    workspace = c.call("workspace", workspace=ws)
+    cfg = workspace["config"]
+    assert [agent["id"] for agent in cfg["agents"]] == ["limites"]
+    assert [flow["id"] for flow in workspace["flows"]] == ["canteiro-orbita"]
+    assert not c.call("runs", workspace=ws)
     task = {
         "workspace": ws,
         "root": 0,
@@ -72,8 +72,14 @@ def exercise(c):
     c.call("apply", **selection, token=accept["token"])
     assert "RangeError" in (root / name).read_text()
     # Opening the example again must keep the user's work.
+    cfg["agents"][0]["name"] = "Meu agente"
+    c.call("saveConfig", workspace=ws, config=cfg)
+    c.call("saveState", workspace=ws, key="flows", data=[])
     another = c.call("sample")
+    reopened = c.call("workspace", workspace=ws)
     assert another["id"] == ws and "RangeError" in (root / name).read_text()
+    assert reopened["config"]["agents"][0]["name"] == "Meu agente"
+    assert reopened["flows"] == []
     assert not c.call("changes", id=execute()["id"])
     print("OK exemplo Órbita sem credenciais, prévia, 4 testes, revisão e reabertura")
 

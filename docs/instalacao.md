@@ -14,10 +14,10 @@ Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa
 
 ## Primeiro uso
 
-1. Abra **Projeto de exemplo Órbita** na tela inicial e escolha o agente **Limites** e o perfil **Contrato**, conforme o tutorial do exemplo. Esse agente usa um adaptador local.
-2. Revise a prévia do contexto e autorize o workspace antes de iniciar processos. Execute a tarefa **Teste uma altitude negativa** em **Cópia isolada**.
-3. Revise a solicitação de `node --test` e, se o comando corresponder ao perfil, permita uma vez. Abra a revisão para conferir o diff e o resultado do teste. Aplique depois de conferir a proposta.
-4. Feche e reabra a ADE e confira o histórico no mesmo workspace. Ao transferir contexto para outro executor, confira os dados e o destino na prévia.
+1. Na tela inicial, escolha **Explorar projeto de exemplo**. Numa primeira abertura, a ADE registra os agentes, os perfis e o fluxo local. Prossiga pelo [roteiro do Órbita](../examples/orbita/README.md).
+2. Abra **Fluxos → Fluxos salvos → Canteiro de Obras · Órbita** e confira as etapas em **Ver plano**. Ao iniciar, a ADE pede confiança para executar processos. O Pedreiro trabalha numa cópia isolada.
+3. Revise as transferências e autorize `node --test` a cada solicitação do roteiro. Em **Revisar entrega**, confira o diff e a verificação antes de aplicar.
+4. Feche e reabra a ADE para conferir o histórico. Projetos Órbita abertos em versões anteriores conservam suas configurações. O roteiro mostra como importar o exemplo se for preciso.
 
 ## Atualizar e remover
 

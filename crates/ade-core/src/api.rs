@@ -185,7 +185,7 @@ impl Core {
             }
             "sample" => {
                 let _registry = self.locked("workspace-registry")?;
-                json!(db.open(vec![files::sample(&data.home)?], Some("Órbita".into()))?)
+                json!(db.open_sample(files::sample(&data.home)?)?)
             }
             "createWorkspace" => {
                 let parent = Path::new(string(v, "parent")).canonicalize()?;

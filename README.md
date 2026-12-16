@@ -28,7 +28,7 @@ O executável Linux requer as bibliotecas de execução GTK 3 e WebKitGTK 4.1. O
 Use Node.js para o exemplo. A tarefa é determinística e roda localmente. Nenhum comando do projeto é ativado ao abrir a pasta.
 
 1. Na tela inicial, escolha **Explorar projeto de exemplo**. O Órbita fica em uma pasta da ADE e volta a abrir com suas alterações.
-2. Veja `src/orbita.mjs`, `docs/contrato.md` e `.ade/demo.mjs`. Abra **Configurações → Workspace → Arquivo versionável**. Clique em **Importar e revisar** e confira `.ade/config.json`. Aplique a configuração no exemplo.
+2. Veja `src/orbita.mjs`, `docs/contrato.md` e `.ade/demo.mjs`. A primeira abertura já deixa o agente e o **Canteiro de Obras · Órbita** disponíveis. Para uma cópia já aberta em versões anteriores, consulte o [roteiro do Órbita](examples/orbita/README.md).
 3. Use **Ctrl L** para criar uma tarefa. Escolha **Órbita · Testes de limite**, **Contrato orbital**, **Local** e **Cópia isolada**. Digite **Teste uma altitude negativa**.
 4. Em **Ver contexto**, confira os dois documentos do perfil. Autorize o projeto se concordar com os comandos e execute a tarefa. Quando o perfil pedir `node --test`, escolha **Permitir uma vez**.
 5. Em **Revisão**, confira os quatro testes e o arquivo novo `tests/limites.test.mjs`. Confira os trechos selecionados, revise a proposta e aplique. O arquivo chega à pasta original depois dessa confirmação.
@@ -131,7 +131,7 @@ O executável Linux requer as bibliotecas de execução GTK 3 e WebKitGTK 4.1. O
 Use Node.js para o exemplo. A tarefa é determinística e roda localmente. Nenhum comando do projeto é ativado ao abrir a pasta.
 
 1. Na tela inicial, escolha **Explorar projeto de exemplo**. O Órbita fica em uma pasta da ADE e volta a abrir com suas alterações.
-2. Veja `src/orbita.mjs`, `docs/contrato.md` e `.ade/demo.mjs`. Abra **Configurações → Workspace → Arquivo versionável**. Clique em **Importar e revisar** e confira `.ade/config.json`. Aplique a configuração no exemplo.
+2. Veja `src/orbita.mjs`, `docs/contrato.md` e `.ade/demo.mjs`. A primeira abertura já deixa o agente e o **Canteiro de Obras · Órbita** disponíveis. Para uma cópia já aberta em versões anteriores, consulte o [roteiro do Órbita](examples/orbita/README.md).
 3. Use **Ctrl L** para criar uma tarefa. Escolha **Órbita · Testes de limite**, **Contrato orbital**, **Local** e **Cópia isolada**. Digite **Teste uma altitude negativa**.
 4. Em **Ver contexto**, confira os dois documentos do perfil. Autorize o projeto se concordar com os comandos e execute a tarefa. Quando o perfil pedir `node --test`, escolha **Permitir uma vez**.
 5. Em **Revisão**, confira os quatro testes e o arquivo novo `tests/limites.test.mjs`. Confira os trechos selecionados, revise a proposta e aplique. O arquivo chega à pasta original depois dessa confirmação.
