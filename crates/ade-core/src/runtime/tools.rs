@@ -215,6 +215,11 @@ impl Job {
                 ..Origin::default()
             },
         )?;
+        // A etapa pai pode atingir o prazo enquanto aguarda a resposta do filho.
+        let _child_scope = lock(&self.core.0.jobs)
+            .get(&run.id)
+            .cloned()
+            .map(CancellationToken::drop_guard);
         self.event("child", json!({"id":run.id,"agent":agent}))?;
         self.update(|r| r.status = "delegating".into())?;
         let end = self.core.wait(&run.id).await?;
