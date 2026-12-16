@@ -128,7 +128,9 @@ impl Job {
                 if !allowed.is_empty() {
                     command.extend(["--allowedTools".into(), allowed]);
                 }
-                command.extend(["--max-turns".into(), agent.turns.to_string()]);
+                if agent.turns > 0 {
+                    command.extend(["--max-turns".into(), agent.turns.to_string()]);
+                }
                 if !agent.model.is_empty() {
                     command.extend(["--model".into(), agent.model.clone()]);
                 }
@@ -218,7 +220,9 @@ impl Job {
                         received=true;
                         p.stdin.take();
                         answer=string(&row,"result").into();
-                        if row["is_error"]==true || row["subtype"]!="success" {
+                        if row["subtype"]=="error_max_turns" && agent.turns > 0 {
+                            failed = Some(format!("Claude Code atingiu o limite de {} turnos", agent.turns));
+                        } else if row["is_error"]==true || row["subtype"]!="success" {
                             failed=Some(format!("Claude Code: {} {} {}",row["subtype"],answer,row["errors"]));
                         }
                         let usage=&row["usage"];

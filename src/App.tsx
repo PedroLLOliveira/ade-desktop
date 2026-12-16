@@ -119,12 +119,15 @@ function useEvents() {
         if (run.workspace !== get().workspace?.id) return
         if (run.status === 'waiting' && get().runs.find((r) => r.id === run.id)?.status !== 'waiting') {
           message(run.agent + ' aguarda sua autorização.')
-          if (!get().layout.selection && !get().taskOpen && !get().task.prompt.trim()) selectRun(run.id)
+          const { layout, taskOpen, task } = get()
+          if (!layout.selection && !layout.flowChat && !taskOpen && !task.prompt.trim()) selectRun(run.id)
         }
         updateRun(run)
       }),
       on<{ id: string }>('event', (e) => {
-        if (e.id !== get().layout.selection || eventTimer !== undefined) return
+        const { layout, runs } = get()
+        const stage = layout.flowChat && runs.some((run) => run.id === e.id && run.flow === layout.flowChat)
+        if ((e.id !== layout.selection && !stage) || eventTimer !== undefined) return
         eventTimer = window.setTimeout(() => {
           eventTimer = undefined
           set((s) => ({ events: s.events + 1 }))

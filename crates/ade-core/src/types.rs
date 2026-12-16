@@ -77,6 +77,7 @@ pub struct Agent {
     pub timeout: u64,
     /// Segundos até um pedido ao usuário expirar e contar como recusa.
     pub interaction_timeout: u64,
+    // Flow steps can use zero in the composed agent to run without a turn cap.
     pub turns: u32,
     pub max_tokens: u32,
     pub max_cost: Option<f64>,

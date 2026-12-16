@@ -1,9 +1,11 @@
 """Exercise the shipped Canteiro template from the CLI and the native window."""
 
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from contract import adapter, git
 from desktop import cli, testing
@@ -345,6 +347,99 @@ def window(driver):
     print("OK janela: modelo pelo teclado, exportação, reimportação, retomada, troca de runtime e diff")
 
 
+def mock_claude(path):
+    executable = path / "claude"
+    executable.write_text("""#!/usr/bin/env python3
+import json
+import subprocess
+import sys
+
+def emit(row):
+    print(json.dumps(row), flush=True)
+
+turns = int(sys.argv[sys.argv.index("--max-turns") + 1]) if "--max-turns" in sys.argv else None
+request = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
+emit({"type": "assistant", "message": {"content": [{"type": "text", "text": "Vou conferir o plano."}]}})
+for i in range(20):
+    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "id": str(i), "input": {}}]}})
+if turns == 12:
+    emit({"type": "result", "subtype": "error_max_turns", "is_error": True})
+elif turns is None:
+    reply = subprocess.check_output(
+        ["node", ".ade/canteiro.mjs", "pedreiro"], input=request, text=True
+    )
+    emit({"type": "result", "subtype": "success", "result": reply})
+else:
+    raise AssertionError(turns)
+""")
+    executable.chmod(0o700)
+
+
+def chat_window(driver):
+    ws, root = fixture(cli)
+    spec = json.loads((root / TEMPLATE).read_text())
+    spec["steps"][1]["task"]["runtime"] = "claude"
+    spec["steps"][1]["turns"] = 12
+    cli("saveState", workspace=ws, key="flows", data=[spec])
+    driver.start()
+    driver.click('nav [title="Execuções"]')
+    driver.button("Nova tarefa")
+    driver.screen(1440, 960)
+    message = "Use o Canteiro de Obras para testar altitude negativa e zero."
+    driver.text('textarea[aria-label="Tarefa"]', message)
+    driver.button("Executar Canteiro")
+    driver.wait("document.querySelector('.flow-chat .bubble.user')?.textContent.includes('altitude')")
+    driver.button("Revisar transferência")
+    driver.button("Aprovar e enviar")
+    driver.wait("document.querySelector('.flow-chat')?.innerText.includes('limite de 12 turnos')")
+    driver.wait("document.querySelector('[data-flow-step=pedreiro] details.flow-activity:not([open])')")
+    assert not driver.js("return document.querySelector('.flow-chat').innerText.includes('Ferramenta · Read')")
+    activity = '[data-flow-step=pedreiro] .flow-activity'
+    driver.click(activity + ' > summary')
+    driver.wait("document.querySelector('.flow-chat').innerText.includes('Ferramenta · Read')")
+    driver.click(activity + ' .event-item > summary')
+    driver.wait("!!document.querySelector('[data-flow-step=pedreiro] .event-item[open]')")
+    driver.click(activity + ' > summary')
+    failed = next(batch for batch in driver.call("flowList", workspace=ws) if batch["spec"].get("chatPrompt"))
+    assert failed["nodes"]["servente"]["state"] == "skipped"
+    driver.capture("canteiro-limite-turnos")
+    driver.click('.flow-retry input[type="checkbox"]')
+    driver.button("Reexecutar etapa")
+    driver.button("Revisar transferência")
+    driver.button("Aprovar e enviar")
+    driver.button("Permitir uma vez")
+    driver.button("Revisar transferência")
+    driver.button("Aprovar e enviar")
+    driver.button("Permitir uma vez")
+    driver.wait("document.querySelectorAll('.flow-chat-step .status:is(.completed, .reused)').length === 3")
+
+    batch = next(batch for batch in driver.call("flowList", workspace=ws) if batch["spec"].get("chatPrompt"))
+    assert batch["spec"]["chatPrompt"] == message
+    assert batch["spec"]["steps"][1]["turns"] == 0
+    assert batch["nodes"]["engenheiro"]["state"] == "reused"
+    assert batch["nodes"]["engenheiro"]["run"] == failed["nodes"]["engenheiro"]["run"]
+    assert all("testar altitude negativa e zero" in step["task"]["prompt"] for step in batch["spec"]["steps"])
+    assert not (root / OUTPUT).exists()
+    driver.close()
+    driver.start()
+    driver.click('nav [title="Execuções"]')
+    driver.wait("document.querySelectorAll('.flow-chat-step .status:is(.completed, .reused)').length === 3")
+    driver.button("Voltar")
+    driver.wait("!document.querySelector('.flow-chat')")
+    driver.click('.run-list button[title="' + message + '"]')
+    driver.wait("document.querySelectorAll('.flow-chat-step .status:is(.completed, .reused)').length === 3")
+    driver.capture("canteiro-no-chat")
+    driver.button("Revisar entrega")
+    driver.wait("!!document.querySelector('dialog .diff-row.plus')")
+    driver.wait("document.querySelector('dialog')?.innerText.includes('Verificações obrigatórias concluídas')")
+    assert not (root / OUTPUT).exists()
+    driver.capture("canteiro-no-chat-revisao")
+    driver.button("Revisar aplicação (1)")
+    driver.button("Aprovar e gravar")
+    until(lambda: (root / OUTPUT).is_file(), "A entrega verificada não foi aplicada pelo chat")
+    print("OK chat: pedido, transferências, permissões, retomada, diff e aprovação da entrega")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ade-canteiro-cli-") as directory:
         cli_contract(Path(directory))
@@ -354,3 +449,10 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(prefix="ade-canteiro-window-") as directory:
             with testing(Path(directory)) as driver:
                 window(driver)
+
+        with tempfile.TemporaryDirectory(prefix="ade-canteiro-chat-") as directory:
+            path = Path(directory)
+            mock_claude(path)
+            with patch.dict(os.environ, {"PATH": str(path) + os.pathsep + os.environ["PATH"]}):
+                with testing(path) as driver:
+                    chat_window(driver)

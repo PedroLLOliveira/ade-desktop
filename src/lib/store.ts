@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { mergeRun } from './runs'
+import { canteiroForChat, type Batch } from './flows'
 import { call, confirmAction, describe, pickFolders } from './bridge'
 import { discardDraft, draftKey, loadDrafts, saveDraft, useDrafts, type DraftInput } from './drafts'
 import type {
@@ -764,13 +765,29 @@ export function newTask(patch: Partial<TaskRequest> = {}) {
     taskOpen: true,
     taskFocus: s.taskFocus + 1,
   })
-  layout({ assistant: true, selection: '' })
+  layout({ assistant: true, selection: '', flowChat: undefined })
 }
 export function selectRun(id: string, open = false) {
-  layout({ selection: id, assistant: true })
+  layout({ selection: id, assistant: true, flowChat: undefined })
   set({ taskOpen: false, ...(open ? { page: 'runs' as const } : {}) })
   if (!get().runs.some((r) => r.id === id)) void call<Run>('run', { id }).then(updateRun).catch(fail)
 }
+export function selectFlowChat(id: string | undefined) {
+  layout({ flowChat: id, assistant: true })
+  set({ taskOpen: false })
+}
+
+export async function startCanteiro(message: string, objective: string, root: number, workspace: string) {
+  if (!objective) throw Error('Descreva a tarefa depois de /canteiro.')
+  if (get().workspace?.id !== workspace || !(await trust())) return
+  const { config, flows } = get()
+  if (!config || get().workspace?.id !== workspace) return
+  const spec = canteiroForChat(config, flows, message.trim(), objective, root)
+  const batch = await call<Batch>('flowStart', { workspace, spec })
+  if (get().workspace?.id === workspace) selectFlowChat(batch.id)
+  return batch
+}
+
 export function updateRun(run: Run) {
   if (run.workspace !== get().workspace?.id) return
   set((s) => ({ runs: mergeRun(s.runs, run) }))

@@ -517,7 +517,7 @@ function DeliveryVerification({ status, run }: { status?: DeliveryStatus; run: R
   )
 }
 
-function FilesReview({ run }: { run: Run }) {
+export function FilesReview({ run }: { run: Run }) {
   const [changes, load] = useState<ChangedFile[]>()
   const [path, select] = useState('')
   const [diff, show] = useState<Diff>()

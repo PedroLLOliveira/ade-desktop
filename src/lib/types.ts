@@ -334,6 +334,7 @@ export interface Layout {
   wrap: boolean
   explorer: string[]
   selection: string
+  flowChat?: string
   flowSelection?: { spec: string; batch?: string }
   defaults: Partial<TaskRequest>
 }
@@ -390,6 +391,7 @@ export interface Step {
   approval: boolean
   attempts: number
   timeout?: number
+  turns?: number
   requiredTools?: string[]
   acceptance?: string[]
   transfer?: Partial<Record<string, TransferKind[]>>
@@ -397,6 +399,7 @@ export interface Step {
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {
+  chatPrompt?: string
   version: 1 | 2 | 3
   steps: Step[]
   timeout: number

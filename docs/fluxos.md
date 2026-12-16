@@ -57,6 +57,10 @@ O cancelamento indica que a ADE consegue solicitar a parada. A confirmação de 
 
 ## Canteiro de Obras no Órbita
 
+No chat, selecione **Canteiro de Obras** ou envie `/canteiro <tarefa>`. Você também pode escrever “Use o Canteiro de Obras para testar altitude negativa e zero”. A conversa mostra as três etapas e pede autorização para transferências, comandos e aplicação quando necessário. Abra **Revisar entrega** na conversa para conferir o diff e os testes.
+
+O chat usa o Canteiro salvo mais recentemente no workspace. Sem um modelo salvo, usa o exemplo local quando a configuração do Órbita está ativa e os três papéis com Claude nos demais projetos. Configure o comando de verificação por entrega no modelo em **Fluxos**. Na etapa, ajuste **Limite de turnos da etapa** para Claude Code ou Runtime ADE. O Pedreiro com runtime padrão do Canteiro começa com 48 turnos. Se atingir o limite, use **Reexecutar etapa** no chat para definir um novo limite ou marcar **Sem limite de turnos** e reaproveitar as etapas anteriores com entradas válidas.
+
 Abra o exemplo **Órbita** e importe `.ade/config.json` em **Configurações → Workspace → Arquivo versionável**. Na tela **Fluxos**, acione **Clonar Canteiro de Obras** pelo teclado ou pelo mouse. O modelo usa três executores locais em Node.js quando a configuração Órbita está ativa. Em outros projetos, a mesma ação cria as três etapas com Claude como runtime inicial.
 
 1. Em **Ver plano**, confira dependências, transferências, cópias isoladas e aprovações. Edite os papéis no formulário e salve o fluxo.

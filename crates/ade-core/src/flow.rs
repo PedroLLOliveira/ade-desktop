@@ -22,6 +22,8 @@ struct Step {
     attempts: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turns: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_tools: Vec<String>,
     task: Request,
@@ -67,6 +69,8 @@ struct Spec {
     max_concurrent_steps: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_delegation_depth: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chat_prompt: Option<String>,
     steps: Vec<Step>,
 }
 
@@ -81,6 +85,12 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         spec.version
     );
     valid_id(&spec.id)?;
+    ensure!(
+        spec.chat_prompt
+            .as_ref()
+            .is_none_or(|prompt| !prompt.trim().is_empty() && prompt.len() <= 256 * 1024),
+        "Mensagem do fluxo inválida"
+    );
     ensure!(
         !spec.name.trim().is_empty() && !spec.steps.is_empty() && spec.steps.len() <= 64,
         "Defina um nome e entre 1 e 64 etapas"
@@ -177,6 +187,11 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
             s.id
         );
         ensure!(
+            s.turns.is_none_or(|turns| turns <= 200),
+            "Use um limite de 1 a 200 turnos na etapa {} ou 0 para executar sem esse limite",
+            s.id
+        );
+        ensure!(
             s.attempts == 1 || spec.max_cost.is_some(),
             "Correção automática exige orçamento de tempo e custo"
         );
@@ -233,6 +248,8 @@ pub(crate) struct Executor {
     mode: Mode,
     policy: Policy,
     timeout: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turns: Option<u32>,
     tools: Vec<String>,
     required: Vec<String>,
     capabilities: BTreeMap<String, Option<bool>>,
@@ -356,6 +373,9 @@ impl Core {
             .agent
             .timeout
             .min(step.timeout.unwrap_or(spec.timeout).min(spec.timeout));
+        if let Some(turns) = step.turns {
+            input.agent.turns = turns;
+        }
         if input.agent.max_cost.is_some() && input.has("delegate") {
             input.blocked.push("Este executor não consegue repartir o teto de custo entre agentes filhos. Remova a delegação ou use uma etapa separada.".into());
         }
@@ -367,6 +387,21 @@ impl Core {
             }
         }
         Ok(input)
+    }
+
+    pub(crate) fn flow_transfer_input(
+        &self,
+        req: Request,
+        review: &transfer::Review,
+    ) -> Result<Input> {
+        let batch = self.batch(&req.workspace, &review.batch)?;
+        let step = batch
+            .spec
+            .steps
+            .iter()
+            .find(|step| step.id == review.step)
+            .context("Etapa inválida")?;
+        self.flow_input(step, req, &batch.spec)
     }
 
     pub(crate) fn flow_executor(&self, input: &Input) -> Result<Executor> {
@@ -402,6 +437,8 @@ impl Core {
             mode: input.request.mode.clone(),
             policy: input.policy.clone(),
             timeout: input.agent.timeout,
+            turns: matches!(input.agent.runtime.as_str(), "claude" | "builtin")
+                .then_some(input.agent.turns),
             tools: input.tools.clone(),
             required: input.requirements(),
             capabilities: input.capabilities.clone(),
@@ -1316,7 +1353,6 @@ impl Core {
                 {
                     Ok(preview) => Some(transfer::Review {
                         sources: selections,
-                        timeout: step.timeout.unwrap_or(b.spec.timeout).min(b.spec.timeout),
                         token: preview.token,
                         content_key: preview.content_key,
                         batch: b.id.clone(),

@@ -1,3 +1,4 @@
+import { canteiroRequest, hasCanteiroDemo, savedCanteiro } from '../lib/flows'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -37,6 +38,7 @@ import {
   settings,
   short,
   startTask,
+  startCanteiro,
   trust,
   useApp,
 } from '../lib/store'
@@ -217,12 +219,15 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const config = useApp((s) => s.config!)
   const workspace = useApp((s) => s.workspace!)
   const task = useApp((s) => s.task)
+  const flows = useApp((s) => s.flows)
   const focus = useApp((s) => s.taskFocus)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (!focus || !get().taskOpen || (compact ? get().page !== 'editor' : get().page !== 'runs')) return
     input.current?.focus()
   }, [focus, compact])
+  const objective = task.excerpt || task.webEvidence ? undefined : canteiroRequest(task.prompt)
+  const inCanteiro = objective !== undefined
   const [more, toggle] = useState(!compact)
   const [busy, working] = useState(false)
   const [preview, show] = useState<Composed>()
@@ -249,7 +254,15 @@ export function Composer({ compact = false }: { compact?: boolean }) {
     if (!task.prompt.trim() || busy) return
     working(true)
     try {
-      if (simulate || (task.webEvidence && !preview?.webReview)) {
+      if (objective !== undefined) {
+        if (task.sources.length || task.inputs.length) {
+          throw Error(
+            'Remova os anexos desta mensagem. Descreva a tarefa e os caminhos no pedido do Canteiro.',
+          )
+        }
+        const batch = await startCanteiro(task.prompt, objective, task.root, workspace.id)
+        if (batch && get().task === task) setTask({ prompt: '' })
+      } else if (simulate || (task.webEvidence && !preview?.webReview)) {
         if (task.webEvidence && !(await trust())) return
         show(
           await call<Composed>('compose', {
@@ -312,7 +325,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           />
         </Field>
       )}
-      <div className="task-fields">
+      <div className="task-fields" hidden={inCanteiro}>
         <div className="task-row">
           <Bot />
           <span>Agente</span>
@@ -395,7 +408,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           />
         </div>
       </div>
-      {remote && (
+      {!inCanteiro && remote && (
         <p className="warning">
           {task.mode === 'direct'
             ? 'Com sua confirmação, o agente poderá alterar o checkout em ' +
@@ -405,18 +418,18 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           Confira a origem dos documentos em Ver contexto.
         </p>
       )}
-      {!remote && task.mode === 'direct' && (
+      {!inCanteiro && !remote && task.mode === 'direct' && (
         <p className="warning">O agente poderá alterar os arquivos da pasta atual.</p>
       )}
-      {task.mode === 'isolated' && (
+      {!inCanteiro && task.mode === 'isolated' && (
         <small>As alterações ficarão em uma worktree ou cópia para revisão.</small>
       )}
-      <button className="show-more" onClick={() => toggle(!more)}>
+      <button className="show-more" hidden={inCanteiro} onClick={() => toggle(!more)}>
         <SlidersHorizontal size={14} />
         Modelo e restrições
         <ChevronDown size={14} className={more ? 'rotate' : ''} />
       </button>
-      {(more || native) && (
+      {!inCanteiro && (more || native) && (
         <div className="stack advanced-fields">
           {native && (
             <Field label="Provedor">
@@ -495,6 +508,9 @@ export function Composer({ compact = false }: { compact?: boolean }) {
         </div>
       )}
       <div className="task-input">
+        {inCanteiro && hasCanteiroDemo(config) && !savedCanteiro(flows) && (
+          <small>O exemplo Órbita executa o roteiro de testes de altitude.</small>
+        )}
         {task.excerpt && (
           <div className="excerpt">
             <div className="row">
@@ -526,24 +542,39 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             Evidência web · {short(task.webEvidence.run)}
           </Chip>
         )}
-        <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />
-        <div className="row">
+        {!inCanteiro && <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />}
+        {!task.excerpt && !task.webEvidence && (
           <Button
             className="flat small"
-            icon={FileSearch}
-            disabled={!task.prompt.trim() || busy}
-            onClick={() => void run(true)}
+            aria-pressed={inCanteiro}
+            disabled={busy}
+            onClick={() => {
+              setTask({ prompt: inCanteiro ? objective : '/canteiro ' + task.prompt })
+              input.current?.focus()
+            }}
           >
-            Ver contexto
+            Canteiro de Obras
           </Button>
+        )}
+        <div className="row">
+          {!inCanteiro && (
+            <Button
+              className="flat small"
+              icon={FileSearch}
+              disabled={!task.prompt.trim() || busy}
+              onClick={() => void run(true)}
+            >
+              Ver contexto
+            </Button>
+          )}
           <div className="grow" />
           <Button
             className="primary send"
             title="Executar tarefa (Ctrl Enter)"
-            disabled={!task.prompt.trim() || busy}
+            disabled={!task.prompt.trim() || (inCanteiro && !objective) || busy}
             onClick={() => void run()}
           >
-            {busy ? 'Aguarde' : 'Executar'}
+            {busy ? 'Aguarde' : inCanteiro ? 'Executar Canteiro' : 'Executar'}
             <ArrowUp size={15} />
           </Button>
         </div>

@@ -182,7 +182,9 @@ impl Job {
             .delegates
             .retain(|id| self.input.agent.delegates.contains(id));
         child.agent.timeout = child.agent.timeout.min(self.input.agent.timeout);
-        child.agent.turns = child.agent.turns.min(self.input.agent.turns);
+        if self.input.agent.turns > 0 {
+            child.agent.turns = child.agent.turns.min(self.input.agent.turns);
+        }
         child.agent.max_tokens = child.agent.max_tokens.min(self.input.agent.max_tokens);
         child.agent.tools = child.tools.clone();
         for (key, value) in [

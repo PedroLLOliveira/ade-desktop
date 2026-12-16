@@ -34,84 +34,24 @@ import {
   trust,
   useApp,
 } from '../lib/store'
-import type { Run, Step, TransferItem, TransferKind, Workflow } from '../lib/types'
-import { TransferItems, transferLabels } from './Transfer'
+import type { Run, Step, TransferKind, Workflow } from '../lib/types'
+import { TransferPreviewContent, transferLabels } from './Transfer'
 import { Combine } from './Review'
-import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
+import {
+  canteiroTemplate,
+  flowLabels as labels,
+  type Batch,
+  type Executor,
+  type TransferPreview,
+} from '../lib/flows'
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select } from './common'
 
-type Executor = {
-  agent: string
-  runtime: string
-  model: string
-  provider: string | null
-  endpoint: string | null
-  environment: string
-  environmentKind: string
-  target: string
-  root: number
-  mode: 'read' | 'isolated'
-  timeout: number
-  tools: string[]
-  required: string[]
-  capabilities: Record<string, boolean | null>
-  blocked: string[]
-  sharing?: Partial<Record<string, TransferKind[]>>
-}
-type TransferPreview = {
-  token: string
-  destination: Executor
-  rootPath: string
-  executable?: string
-  image?: string
-  path?: string
-  items: { item: TransferItem }[]
-  prompt: string
-}
-type NodeState = {
-  state: string
-  runs: string[]
-  run?: string
-  error?: string
-  fingerprint?: string
-  executor?: Executor
-  approvalId?: string
-  approvalHash?: string
-  approvalInputs?: string[]
-  reserved?: number
-}
 type Reconciliation = {
   attempt: string
   reason: string
   evidence: unknown
   token: string
   canRetry: boolean
-}
-type Batch = {
-  id: string
-  workspace: string
-  spec: Workflow
-  status: string
-  started: number
-  nodes: Record<string, NodeState>
-  error?: string
-  cost: number
-  cancelRequested: boolean
-}
-const labels: Record<string, string> = {
-  pending: 'Pendente',
-  skipped: 'Ignorada',
-  reused: 'Reaproveitada',
-  running: 'Em execução',
-  failed: 'Falha',
-  completed: 'Concluída',
-  approval: 'Aguardando aprovação',
-  waiting: 'Aguardando',
-  cancelled: 'Cancelada',
-  interrupted: 'Interrompida',
-  dispatching: 'Preparando execução',
-  uncertain: 'Efeito sem confirmação',
-  invalid: 'Checkpoint inválido',
 }
 const newStep = (n: number): Step => ({
   id: 'etapa-' + n,
@@ -216,26 +156,6 @@ export default function Flows() {
       layout({ flowSelection: { spec: item.id, batch: selected } })
       message('Fluxo validado e salvo.')
     }
-  }
-  function cloneCanteiro() {
-    const demo =
-      canteiro.steps.every((s) => config.adapters.some((a) => a.id === s.task.runtime && !a.disabled)) &&
-      config.profiles.some((p) => p.id === 'canteiro-testes')
-    const model = structuredClone(canteiro as Workflow)
-    model.id = 'canteiro-' + crypto.randomUUID().slice(0, 8)
-    if (!demo) {
-      model.name = 'Canteiro de Obras'
-      const prompts = [
-        'Planeje a mudança. Registre a proposta, os critérios de aceite e os testes necessários.',
-        'Implemente o plano em cópia isolada. Registre as mudanças e os resultados das verificações.',
-        'Revise o patch e as verificações. Registre os pontos para a aprovação humana.',
-      ]
-      model.steps.forEach((step, i) => {
-        step.acceptance = []
-        step.task = { ...step.task, runtime: 'claude', profile: '', prompt: prompts[i] }
-      })
-    }
-    load(model)
   }
   async function importFile(file: File) {
     if (file.size > 1024 * 1024) throw Error('Selecione um fluxo JSON de até 1 MiB.')
@@ -374,7 +294,7 @@ export default function Flows() {
             empty="Fluxos salvos"
             onChange={(id) => load(flows.find((f) => f.id === id) || empty())}
           />
-          <Button icon={Graph} onClick={cloneCanteiro}>
+          <Button icon={Graph} onClick={() => load(canteiroTemplate(config))}>
             Clonar Canteiro de Obras
           </Button>
           <div className="row wrap">
@@ -811,6 +731,30 @@ export default function Flows() {
                   onChange={(c) => update({ condition: c as Step['condition'] })}
                 />
               </Field>
+              {['claude', 'builtin'].includes(runtime) && (
+                <div className="stack">
+                  <Field label="Limite de turnos da etapa" hint="Em branco, usa o limite do agente.">
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      disabled={current.turns === 0}
+                      value={current.turns || ''}
+                      onChange={(event) =>
+                        update({ turns: event.target.value ? Number(event.target.value) : undefined })
+                      }
+                    />
+                  </Field>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={current.turns === 0}
+                      onChange={(event) => update({ turns: event.target.checked ? 0 : undefined })}
+                    />
+                    Sem limite de turnos
+                  </label>
+                </div>
+              )}
               <Field label="Tempo máximo da etapa em segundos">
                 <input
                   type="number"
@@ -955,28 +899,7 @@ export default function Flows() {
             </Button>
           }
         >
-          <p>
-            {[
-              review.preview.destination.agent,
-              review.preview.destination.runtime,
-              review.preview.destination.model || 'Modelo padrão do executor',
-              review.preview.destination.provider || 'Provedor gerenciado pelo executor',
-              review.preview.destination.endpoint,
-              review.preview.destination.environment,
-              review.preview.destination.target,
-              review.preview.image,
-              review.preview.path,
-              review.preview.rootPath,
-              review.preview.executable,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
-          <TransferItems rows={review.preview.items} />
-          <details className="transfer-preview" open>
-            <summary>Conteúdo a enviar</summary>
-            <pre className="context-preview">{review.preview.prompt}</pre>
-          </details>
+          <TransferPreviewContent preview={review.preview} />
         </Dialog>
       )}
       {deliveries && (
@@ -1012,6 +935,11 @@ export default function Flows() {
                   {executor.mode === 'isolated' ? 'Entrega em cópia isolada' : 'Leitura'}
                   {' · '}
                   {executor.timeout} s por tentativa
+                  {executor.turns === 0
+                    ? ' · Sem limite de turnos'
+                    : executor.turns
+                      ? ' · ' + executor.turns + ' turnos'
+                      : ''}
                   {(step.approval || Object.values(step.transfer || {}).some((items) => items?.length)) &&
                     ' · Aprovação humana antes do envio'}
                 </p>

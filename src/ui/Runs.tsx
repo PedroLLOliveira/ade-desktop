@@ -1,3 +1,4 @@
+import { canteiroRequest } from '../lib/flows'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -40,6 +41,7 @@ import {
   setReply,
   short,
   startTask,
+  startCanteiro,
   timestamp,
   updateRun,
   useApp,
@@ -50,6 +52,8 @@ import { SessionList, ApprovalQueue } from './Sessions'
 import { ExcerptReview } from './ExcerptReview'
 import { InteractionCard } from './Interaction'
 import { RunLineage } from './RunLineage'
+import { FlowChat } from './FlowChat'
+import { FilesReview } from './Review'
 import { Button, Dialog, Empty, IconButton, PageTitle, Spinner, StatusBadge } from './common'
 const Markdown = lazy(() => import('react-markdown'))
 
@@ -155,7 +159,15 @@ function EventItem({ event }: { event: RunEvent }) {
     </details>
   )
 }
-function Conversation({ details, run }: { details: Details; run: Run }) {
+function Conversation({
+  details,
+  run,
+  flowStep = false,
+}: {
+  details: Details
+  run: Run
+  flowStep?: boolean
+}) {
   const events = details.events
   const active = activeRun(run)
   const preview = details.result ? undefined : liveOutput(events)
@@ -166,41 +178,49 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
     pages < 2 ? full : active ? full.slice(-32000) : full.slice(page * 32000, (page + 1) * 32000)
   const permission =
     run.status === 'waiting' && details.run.status === 'waiting' && pendingPermission(events)
+  const recent = events
+    .filter(
+      (e) =>
+        [
+          'tool',
+          'toolResult',
+          'check',
+          'applied',
+          'subagent',
+          'child',
+          'redirect',
+          'plan',
+          'changes',
+          'log',
+          'decision',
+          'interactionError',
+        ].includes(e.kind) || e.data.child,
+    )
+    .slice(-40)
+  const activity = (
+    <div className="timeline">
+      {recent.map((event) => (
+        <EventItem key={event.seq} event={event} />
+      ))}
+    </div>
+  )
+  const checks = flowStep ? events.filter(({ kind }) => kind === 'check').slice(-3) : []
   return (
     <div className="conversation">
-      <div className="conversation-title">
-        Você <time>{timestamp(run.created)}</time>
-      </div>
-      <div className="bubble user">{details.input?.request.prompt || run.prompt}</div>
-      <div className="conversation-title">
-        <Bot size={16} />
-        {run.agent}
-        <StatusBadge run={run} />
-      </div>
-      <div className="timeline">
-        {events
-          .filter(
-            (e) =>
-              [
-                'tool',
-                'toolResult',
-                'check',
-                'applied',
-                'subagent',
-                'child',
-                'redirect',
-                'plan',
-                'changes',
-                'log',
-                'decision',
-                'interactionError',
-              ].includes(e.kind) || e.data.child,
-          )
-          .slice(-40)
-          .map((e) => (
-            <EventItem key={e.seq} event={e} />
-          ))}
-      </div>
+      {!flowStep && (
+        <>
+          <div className="conversation-title">
+            Você <time>{timestamp(run.created)}</time>
+          </div>
+          <div className="bubble user">{details.input?.request.prompt || run.prompt}</div>
+          <div className="conversation-title">
+            <Bot size={16} />
+            {run.agent}
+            <StatusBadge run={run} />
+          </div>
+        </>
+      )}
+      {!flowStep && activity}
       {!active && pages > 1 && (
         <div className="row wrap">
           <Button disabled={!page} onClick={() => shift(page - 1)}>
@@ -234,7 +254,13 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
           )}
         </div>
       )}
-      {run.error && <div className="error-block">{run.error}</div>}
+      {!flowStep && run.error && <div className="error-block">{run.error}</div>}
+      {checks.map(({ seq, data }) => (
+        <small className="flow-check" key={seq}>
+          {data.code === 0 && !data.uncertain ? 'Teste passou' : 'Verificação com problema'} ·{' '}
+          {String(data.command || '')}
+        </small>
+      ))}
       {active &&
         run.status === 'waiting' &&
         permission &&
@@ -249,6 +275,12 @@ function Conversation({ details, run }: { details: Details; run: Run }) {
             </p>
           </div>
         ))}
+      {flowStep && recent.length > 0 && (
+        <details className="flow-activity">
+          <summary>Atividade técnica recente ({recent.length})</summary>
+          {activity}
+        </details>
+      )}
       {!active && !result && !run.error && (
         <p className="muted">A execução terminou sem uma mensagem de texto.</p>
       )}
@@ -439,6 +471,24 @@ function EventHistory({ id, events }: { id: string; events: RunEvent[] }) {
     </>
   )
 }
+function FlowAttempt({ id, review = false }: { id: string; review?: boolean }) {
+  const details = useDetails(id)
+  const live = useApp((s) => s.runs.find((run) => run.id === id))
+  if (!details) return <Spinner />
+  if (review) return <FilesReview run={live || details.run} />
+  return <Conversation details={details} run={live || details.run} flowStep />
+}
+
+function CanteiroConversation({ id }: { id: string }) {
+  return (
+    <FlowChat
+      id={id}
+      renderAttempt={(attempt) => <FlowAttempt id={attempt} key={attempt} />}
+      renderReview={(attempt) => <FlowAttempt id={attempt} key={attempt} review />}
+    />
+  )
+}
+
 function Thread({ run, compact }: { run: Run; compact: boolean }) {
   const details = useDetails(run.id)
   const [info, inspect] = useState(false)
@@ -463,7 +513,11 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
     if (!text.trim() || sending || (!live && !details?.input)) return
     busy(true)
     try {
-      if (live) await call('redirect', { id: run.id, text })
+      const objective = canteiroRequest(text)
+      if (objective !== undefined) {
+        const batch = await startCanteiro(text, objective, run.root, run.workspace)
+        if (!batch) return
+      } else if (live) await call('redirect', { id: run.id, text })
       else if (details?.input) {
         const next = await startTask({
           ...details.input.request,
@@ -630,9 +684,11 @@ export function Assistant() {
   const id = useApp((s) => s.layout.selection)
   const run = runs.find((r) => r.id === id)
   const open = useApp((s) => s.taskOpen)
+  const flow = useApp((s) => s.layout.flowChat)
+  const page = useApp((s) => s.page)
   const [history, toggle] = useState(false)
   const focus = useApp((s) => s.taskFocus)
-  useEffect(() => toggle(false), [id, focus])
+  useEffect(() => toggle(false), [id, focus, flow])
   return (
     <aside className="assistant" style={{ width: useApp((s) => s.layout.assistantWidth) }}>
       <div className="side-head">
@@ -663,6 +719,8 @@ export function Assistant() {
         >
           <SessionList />
         </div>
+      ) : flow && !open ? (
+        page === 'editor' && <CanteiroConversation id={flow} key={flow} />
       ) : !run || open ? (
         <div className="scroll grow flex-column">
           <Composer compact />
@@ -677,6 +735,7 @@ export default function Runs() {
   const runs = useApp((s) => s.runs)
   const selected = useApp((s) => s.layout.selection)
   const open = useApp((s) => s.taskOpen)
+  const flow = useApp((s) => s.layout.flowChat)
   const current = runs.find((r) => r.id === selected)
   return (
     <section className="page">
@@ -700,6 +759,8 @@ export default function Runs() {
             <div className="scroll grow">
               <Composer />
             </div>
+          ) : flow ? (
+            <CanteiroConversation id={flow} key={flow} />
           ) : current ? (
             <Thread key={current.id} run={current} compact={false} />
           ) : (

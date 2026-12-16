@@ -1,3 +1,4 @@
+import type { TransferPreview } from '../lib/flows'
 import type { TransferItem, TransferKind } from '../lib/types'
 
 export const transferLabels: Record<TransferKind, string> = {
@@ -38,5 +39,34 @@ export function TransferItems({
         </li>
       ))}
     </ul>
+  )
+}
+
+export function TransferPreviewContent({ preview }: { preview: TransferPreview }) {
+  return (
+    <>
+      <p>
+        {[
+          preview.destination.agent,
+          preview.destination.runtime,
+          preview.destination.model || 'Modelo padrão do executor',
+          preview.destination.provider || 'Provedor gerenciado pelo executor',
+          preview.destination.endpoint,
+          preview.destination.environment,
+          preview.destination.target,
+          preview.image,
+          preview.path,
+          preview.rootPath,
+          preview.executable,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <TransferItems rows={preview.items} />
+      <details className="transfer-preview" open>
+        <summary>Conteúdo a enviar</summary>
+        <pre className="context-preview">{preview.prompt}</pre>
+      </details>
+    </>
   )
 }

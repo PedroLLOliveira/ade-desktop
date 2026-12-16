@@ -993,3 +993,68 @@ td.positive {
   max-height: 360px;
   object-fit: contain;
 }
+
+.flow-chat-step {
+  min-width: 0;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.flow-chat-step > .conversation {
+  gap: 8px;
+}
+
+.flow-chat-step .conversation .answer {
+  max-width: 100%;
+}
+
+.composer .task-fields[hidden],
+.composer .show-more[hidden] {
+  display: none;
+}
+
+.flow-chat-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.flow-chat-progress button {
+  flex: 1 1 95px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.flow-chat-progress [aria-current='step'] {
+  border-color: var(--mint);
+}
+
+.flow-chat-progress small,
+.flow-activity summary {
+  color: var(--muted);
+}
+
+.flow-chat-progress .failed small {
+  color: #ff9b9b;
+}
+
+.flow-activity .timeline {
+  margin: 6px 0 0 8px;
+}
+
+.flow-retry label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-retry input[type='number'] {
+  width: 70px;
+}

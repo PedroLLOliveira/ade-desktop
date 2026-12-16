@@ -1,3 +1,4 @@
+import { FlowChatHistory } from './FlowChat'
 import { useEffect, useState } from 'react'
 import {
   Archive,
@@ -254,6 +255,9 @@ export function SessionList() {
         <span>{data?.count ?? '…'}</span>
       </div>
       <div className="scroll grow session-results" aria-busy={loading} key={workspace + scope + offset}>
+        {workspace && offset === 0 && ['inbox', 'waiting'].includes(scope) && (
+          <FlowChatHistory workspace={workspace} query={query} waiting={scope === 'waiting'} />
+        )}
         {data?.sessions.map((row) => (
           <SessionRow key={row.run.session} row={row} refresh={() => refresh((x) => x + 1)} />
         ))}

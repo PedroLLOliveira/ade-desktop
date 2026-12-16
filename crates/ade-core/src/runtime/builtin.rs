@@ -178,7 +178,8 @@ impl Job {
         let mut cost = prices.map(|_| 0.0);
         let mut tokens = Some(0u64);
         let mut retries = 0;
-        for turn in 1..=agent.turns {
+        for turn in (1_u64..).take_while(|&turn| agent.turns == 0 || turn <= u64::from(agent.turns))
+        {
             if let Some(redirects) = lock(&self.core.0.redirects).remove(&self.id) {
                 for text in redirects {
                     messages.push(json!({"role":"user","content":text}));

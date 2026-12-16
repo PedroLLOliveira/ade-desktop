@@ -44,7 +44,6 @@ pub(crate) struct Review {
     pub step: String,
     pub approval: String,
     pub sources: Vec<SourceSelection>,
-    pub timeout: u64,
     pub token: String,
     pub content_key: String,
 }
@@ -421,9 +420,9 @@ impl Job {
         let job = self.clone();
         let preview = tokio::task::spawn_blocking(move || {
             let review = job.transfer.as_ref().unwrap();
-            let mut current = job.core.compose(job.input.request.clone())?;
-            current.agent.timeout = current.agent.timeout.min(review.timeout);
-            current.set_flow_context(&job.input.acceptance, Some(true))?;
+            let current = job
+                .core
+                .flow_transfer_input(job.input.request.clone(), review)?;
             job.core.transfer_preview(
                 &current,
                 &review.sources,
