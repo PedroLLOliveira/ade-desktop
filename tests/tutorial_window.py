@@ -30,9 +30,14 @@ def exercise(driver):
     driver.wait(
         "document.querySelector('.context-preview')?.innerText.includes('docs/contrato.md')"
     )
+    driver.wait(
+        "document.querySelector('.context-preview')?.innerText.includes('Autorize este workspace')"
+    )
     driver.button("Voltar")
-    driver.button("Executar")
-    driver.button("Confiar no workspace")
+    # The system trust prompt is outside the WebView controlled by this test.
+    cli("trust", workspace=ws, trusted=True)
+    driver.button("Ver contexto")
+    driver.button("Executar tarefa")
     driver.wait(
         "document.querySelector('.assistant .approval')?.innerText.includes('node --test')"
     )
