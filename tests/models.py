@@ -50,6 +50,8 @@ def answer(body):
     query = messages[0]["content"]
     history = [json.loads(m["content"]) for m in messages if m["role"] == "tool"]
     names = [t["function"]["name"] for t in body.get("tools", [])]
+    if model == "delegate-flow" and not history:
+        return [tool("delegate", agent="slow-child", prompt="Execute a etapa filha.")]
     if model == "flow-partial" and not history:
         assert "list_files" in names
         return [tool("list_files", path="")]
@@ -124,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if body["model"] == "slow-child":
+            time.sleep(8)
         if body["model"] == "flow-slow" or (
             body["model"] == "flow-partial"
             and any(m["role"] == "tool" for m in body["messages"])
@@ -458,6 +462,68 @@ def flow_limits(c, server):
     )
 
 
+
+def delegated_flow_cancellation(c, server):
+    cfg = c.call("workspace", workspace=c.ws)["config"]
+    cfg["providers"] = [provider(server)]
+    cfg["policy"]["concurrency"] = 2
+    cfg["agents"] = [
+        {
+            "id": "delegate-flow", "name": "Pai", "runtime": "builtin",
+            "model": "delegate-flow", "provider": "test",
+            "tools": ["delegate"], "delegates": ["slow-child"],
+        },
+        {
+            "id": "slow-child", "name": "Filho", "runtime": "builtin",
+            "model": "slow-child", "provider": "test", "tools": [],
+        },
+    ]
+    c.call("saveConfig", workspace=c.ws, config=cfg)
+    spec = {
+        "version": 2, "id": "delegation", "name": "Limites da delegação",
+        "timeout": 20, "maxDelegationDepth": 1,
+        "steps": [{
+            "id": "parent", "name": "Pai", "after": [], "condition": "success",
+            "approval": False, "attempts": 1, "timeout": 4,
+            "task": {"agent": "delegate-flow", "prompt": "Delegue ao filho.", "mode": "read"},
+        }],
+    }
+
+    def event(parent, kind):
+        return c.wait(lambda row: (
+            row.get("event") == "event"
+            and row["data"]["id"] == parent
+            and row["data"]["kind"] == kind
+        ))["data"]
+
+    for explicit in (True, False):
+        batch = c.call("flowStart", workspace=c.ws, spec=spec)["id"]
+        wait = c.wait(lambda row: (
+            row.get("event") == "event" and row["data"]["kind"] == "permission"
+        ))["data"]
+        parent = wait["id"]
+        permission = next(
+            row["data"] for row in c.call("events", id=parent) if row["seq"] == wait["seq"]
+        )
+        assert permission["title"] == "Delegar tarefa", permission
+        c.call("approve", id=permission["id"], allow=True)
+        delegated = event(parent, "child")
+        child = next(
+            row["data"]["id"] for row in c.call("events", id=parent)
+            if row["seq"] == delegated["seq"]
+        )
+        event(child, "turn")
+        if explicit:
+            c.call("flowCancel", workspace=c.ws, id=batch)
+        end = c.terminal(parent)
+        assert end["status"] == ("cancelled" if explicit else "failed"), end
+        if not explicit:
+            assert "Tempo limite excedido" in end["error"], end
+        child_end = c.terminal(child)
+        assert child_end["parent"] == parent and child_end["status"] == "cancelled", child_end
+    print("OK cancelamento do fluxo e prazo da etapa encerram o agente filho")
+
+
 if __name__ == "__main__":
     with (
         endpoint() as server,
@@ -472,3 +538,4 @@ if __name__ == "__main__":
         Client(data) as client,
     ):
         flow_limits(client, server)
+        delegated_flow_cancellation(client, server)
