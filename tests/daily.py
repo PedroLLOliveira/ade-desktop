@@ -62,7 +62,7 @@ def daily(driver):
     time.sleep(1)
     driver.capture("terminal")
     driver.click('button[title="Ocultar painel"]')
-    driver.text('select[aria-label="Acesso"]', "isolated")
+    driver.text('select[aria-label="Modo da tarefa"]', "implement")
     driver.text(
         'textarea[aria-label="Tarefa"]',
         "Renomeie o satélite Aurora para Alvorada e confira os testes.",
@@ -99,7 +99,7 @@ def daily(driver):
     assert "Executor" not in driver.js(
         "return document.querySelector('.raw-area textarea').value"
     )
-    driver.click('nav [title="Buscar (Ctrl Shift F)"]')
+    driver.click('nav [title="Buscar no projeto"]')
     driver.text(".search-box input", "Alvorada")
     driver.wait("!!document.querySelector('.search-result')")
     driver.click(".search-result")

@@ -227,6 +227,9 @@ pub fn search(
 pub fn sample(home: &Path) -> Result<PathBuf> {
     let dir = home.join("exemplo").join("orbita");
     fs::create_dir_all(&dir)?;
+    // Give existing samples the extended exercise without replacing their local files.
+    let config = include_str!("../../../examples/orbita/.ade/config.json");
+    let tutorial = config.replace(".ade/demo.mjs", ".ade/tutorial.mjs");
     for (name, text) in [
         (
             "README.md",
@@ -248,9 +251,11 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
             "docs/contrato.md",
             include_str!("../../../examples/orbita/docs/contrato.md"),
         ),
+        (".ade/config.json", config),
+        (".ade/tutorial.json", tutorial.as_str()),
         (
-            ".ade/config.json",
-            include_str!("../../../examples/orbita/.ade/config.json"),
+            ".ade/tutorial.mjs",
+            include_str!("../../../examples/orbita/.ade/tutorial.mjs"),
         ),
         (
             ".ade/demo.mjs",
@@ -279,6 +284,26 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sample_adds_tutorial_to_an_existing_project() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path().join("exemplo/orbita");
+        fs::create_dir_all(root.join(".ade"))?;
+        fs::write(root.join(".ade/demo.mjs"), "roteiro existente")?;
+        assert_eq!(sample(home.path())?, root);
+        assert_eq!(
+            fs::read_to_string(root.join(".ade/demo.mjs"))?,
+            "roteiro existente"
+        );
+        let config: crate::Config =
+            serde_json::from_str(&fs::read_to_string(root.join(".ade/tutorial.json"))?)?;
+        config.validate()?;
+        assert_eq!(config.adapters[0].command, ["node", ".ade/tutorial.mjs"]);
+        assert!(root.join(".ade/tutorial.mjs").is_file());
+        assert!(!root.join("tests/limites.test.mjs").exists());
+        Ok(())
+    }
+
     #[test]
     fn save_checks_hash_and_blocks_escape() -> Result<()> {
         let root = tempfile::tempdir()?;

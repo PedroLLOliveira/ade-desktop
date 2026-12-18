@@ -1,6 +1,20 @@
 use crate::*;
 use anyhow::{bail, ensure};
-use std::{collections::BTreeMap, fs};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+};
+
+fn validate_intent(request: &Request) -> Result<()> {
+    ensure!(
+        !matches!(
+            request.intent,
+            Some(TaskIntent::Ask | TaskIntent::Plan | TaskIntent::Review)
+        ) || request.mode == Mode::Read,
+        "Perguntar, Planejar e Revisar exigem acesso somente leitura."
+    );
+    Ok(())
+}
 
 impl Input {
     pub fn acp(&self) -> bool {
@@ -55,7 +69,18 @@ impl Core {
         self.compose_with_attachments(request, &[])
     }
 
+    pub(crate) fn compose_flow(
+        &self,
+        request: Request,
+        tools: Option<&[String]>,
+        timeout: Option<u64>,
+        cost: Option<f64>,
+    ) -> Result<Input> {
+        self.compose_options(request, &[], tools, timeout, cost)
+    }
+
     pub(crate) async fn compose_async(&self, request: Request) -> Result<Input> {
+        validate_intent(&request)?;
         let trust_epoch = self.0.db.workspace(&request.workspace)?.trust_epoch;
         ensure!(request.sources.len() <= 64, "Máximo de 64 documentos");
         let mut documents: Vec<Document> = Vec::new();
@@ -99,11 +124,14 @@ impl Core {
         }
         let core = self.clone();
         tokio::task::spawn_blocking(move || {
-            let input = core.compose_with_attachments(request, &documents)?;
+            let mut input = core.compose_with_attachments(request, &documents)?;
             ensure!(
                 input.trust_epoch == trust_epoch,
                 "A confiança do workspace mudou. Revise a ação novamente."
             );
+            if input.request.excerpt.is_none() {
+                core.add_flow_catalog(&mut input)?;
+            }
             Ok(input)
         })
         .await?
@@ -114,6 +142,18 @@ impl Core {
         request: Request,
         attachments: &[Document],
     ) -> Result<Input> {
+        self.compose_options(request, attachments, None, None, None)
+    }
+
+    fn compose_options(
+        &self,
+        mut request: Request,
+        attachments: &[Document],
+        requested_tools: Option<&[String]>,
+        timeout: Option<u64>,
+        cost: Option<f64>,
+    ) -> Result<Input> {
+        validate_intent(&request)?;
         let gate = self.trust_lock(&request.workspace)?;
         gate.lock_shared()?;
         let ws = self.0.db.workspace(&request.workspace)?;
@@ -144,6 +184,15 @@ impl Core {
         }
         if !request.model.is_empty() {
             agent.model = request.model.clone();
+        }
+        if let Some(tools) = requested_tools {
+            agent.tools = tools.to_vec();
+        }
+        if let Some(timeout) = timeout {
+            agent.timeout = agent.timeout.min(timeout);
+        }
+        if let Some(cost) = cost {
+            agent.max_cost = Some(agent.max_cost.map_or(cost, |max| max.min(cost)));
         }
         let profile = if request.profile.is_empty() {
             None
@@ -309,6 +358,10 @@ impl Core {
             "approval",
             Some(builtin || acp || matches!(runtime, "claude" | "codex")),
         );
+        put("question", Some(matches!(runtime, "claude" | "codex")));
+        put("connector", Some(runtime == "codex"));
+        put("attachments", Some(!remote));
+        put("structuredOutput", Some(false));
         put(
             "usage",
             if acp || provider_ext {
@@ -340,6 +393,14 @@ impl Core {
         );
         put("write", Some(tools.iter().any(|t| t == "write")));
         put("command", Some(tools.iter().any(|t| t == "command")));
+        for tool in &tools {
+            put(&format!("tool:{tool}"), Some(true));
+        }
+        for tool in requested_tools.into_iter().flatten() {
+            if !tools.contains(tool) {
+                blocked.push(format!("Ferramenta obrigatória indisponível: {tool}"));
+            }
+        }
         let mut sources = vec![];
         if let Some(p) = &profile {
             sources.extend(p.sources.clone());
@@ -362,6 +423,14 @@ impl Core {
             composed.push_str(
                 "\nA tarefa é somente de leitura. Não altere arquivos nem execute comandos.\n",
             );
+        }
+        if let Some(intent) = request.intent {
+            composed.push_str(match intent {
+                TaskIntent::Ask => "\nModo Perguntar. Responda ao pedido com base nas evidências disponíveis e indique o que não conseguiu confirmar.\n",
+                TaskIntent::Plan => "\nModo Planejar. Proponha passos, dependências, riscos e como verificar o resultado. Não implemente o plano.\n",
+                TaskIntent::Implement => "\nModo Implementar. Entregue a alteração pedida dentro das permissões da tarefa e descreva como ela pode ser verificada.\n",
+                TaskIntent::Review => "\nModo Revisar. Priorize achados por gravidade, indique arquivo e linha quando disponíveis e explique o impacto.\n",
+            });
         }
         for source in sources {
             if documents.iter().any(|d| d.source == source) {
@@ -412,6 +481,76 @@ impl Core {
         }
         let mut ids = request.inputs.clone();
         let mut native_id = None;
+        let mut proposal_note: Option<String> = None;
+        if let Some(src_id) = request.proposal_from.as_deref().filter(|s| !s.is_empty()) {
+            valid_id(src_id)?;
+            let source = self.run(src_id)?;
+            ensure!(
+                source.workspace == ws.id,
+                "Proposta de origem pertence a outro projeto"
+            );
+            ensure!(
+                source.root == request.root,
+                "A proposta selecionada pertence a outra raiz do projeto"
+            );
+            ensure!(
+                source.mode == Mode::Isolated && !source.active() && source.started.is_some(),
+                "Selecione uma proposta isolada já encerrada"
+            );
+            ensure!(
+                request.mode != Mode::Direct,
+                "Continuar a partir da proposta exige cópia isolada ou somente leitura"
+            );
+            ensure!(
+                !remote,
+                "Continuar a partir da proposta requer ambiente local ou container com cópia isolada"
+            );
+            let (_, src_dir, src_work) = self.roots(&source)?;
+            ensure!(
+                !src_dir.join("remote-base.json").exists(),
+                "A proposta de origem é remota e não possui cópia isolada local"
+            );
+            if ws.trusted {
+                let inspect =
+                    snapshot::inspect_proposal(&ws.root(request.root)?, &src_dir, &src_work)?;
+                if inspect.expired || !inspect.available {
+                    bail!(
+                        "{}",
+                        inspect.reason.unwrap_or_else(|| {
+                            "A cópia isolada da tentativa anterior expirou ou foi removida.".into()
+                        })
+                    );
+                }
+                if let Some(expected) = request.proposal_version.as_deref() {
+                    ensure!(
+                        expected == inspect.version,
+                        "A versão da proposta mudou. Atualize a revisão antes de continuar."
+                    );
+                }
+                if !inspect.conflicts.is_empty()
+                    && request.proposal_conflict.unwrap_or_default() == ProposalConflictPolicy::Fail
+                {
+                    let paths = inspect
+                        .conflicts
+                        .iter()
+                        .map(|c| c.path.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    bail!(
+                        "Conflito entre o projeto original e a proposta revisada em {paths}. Decida como prosseguir."
+                    );
+                }
+                proposal_note = Some(format!(
+                    "\nA área de trabalho isolada já contém as alterações (adições, edições e exclusões) da proposta {} (versão {}, {} arquivo(s)). Você pode ler esses arquivos diretamente pelas ferramentas.\n",
+                    src_id,
+                    &inspect.version[..inspect.version.len().min(8)],
+                    inspect.changes.len()
+                ));
+            }
+            if request.previous.is_empty() && !ids.iter().any(|id| id == src_id) {
+                ids.push(src_id.to_string());
+            }
+        }
         ensure!(
             !request.resume || request.handoff == Handoff::Full,
             "Uma retomada nativa mantém o histórico completo do executor."
@@ -504,6 +643,177 @@ impl Core {
                 part.path, part.line, part.text
             ));
         }
+        if let Some(note) = proposal_note {
+            composed.push_str(&note);
+        }
+        let mut review_comments = Vec::<ReviewCommentInput>::new();
+        if !request.review_comments.is_empty() {
+            let mut unique_ids = Vec::with_capacity(request.review_comments.len());
+            let mut seen_ids = HashSet::new();
+            for cid in &request.review_comments {
+                valid_id(cid)?;
+                if seen_ids.insert(cid.clone()) {
+                    unique_ids.push(cid.clone());
+                }
+            }
+            request.review_comments = unique_ids;
+            ensure!(
+                request.review_comments.len() <= 100,
+                "Máximo de 100 comentários por envio"
+            );
+            let src_id = request
+                .proposal_from
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .context("Enviar comentários de revisão exige vincular a proposta isolada correspondente")?;
+            let stored = self
+                .0
+                .db
+                .comments_by_ids(src_id, &request.review_comments)?;
+            let selected_set: HashSet<&str> =
+                request.review_comments.iter().map(String::as_str).collect();
+            for active_run in self.0.db.all_active(&ws.id)? {
+                if active_run.proposal_from.as_deref() == Some(src_id)
+                    && let Ok(active_input) = self.input(&active_run.id)
+                    && active_input
+                        .request
+                        .review_comments
+                        .iter()
+                        .any(|cid| selected_set.contains(cid.as_str()))
+                {
+                    bail!(
+                        "Um ou mais comentários selecionados já estão sendo processados na tentativa {}.",
+                        &active_run.id[..active_run.id.len().min(8)]
+                    );
+                }
+            }
+            let src_roots = if ws.trusted {
+                Some(self.roots(&self.run(src_id)?)?)
+            } else {
+                None
+            };
+            let mut diffs_by_path: HashMap<String, Value> = HashMap::new();
+            let mut block = format!(
+                "\n<comentarios_revisao proposta=\"{src_id}\" total=\"{}\">\n",
+                stored.len()
+            );
+            for (idx, c) in stored.into_iter().enumerate() {
+                ensure!(
+                    c.visibility.as_deref() != Some("private"),
+                    "Notas privadas não podem ser enviadas."
+                );
+                if c.resolution == "resolved" {
+                    bail!(
+                        "Comentário resolvido não pode ser enviado ({}). Reabra-o antes de solicitar ajuste.",
+                        c.path
+                    );
+                }
+                if c.delivery == "sent" {
+                    bail!(
+                        "Comentário já enviado anteriormente ({}). Evite envio duplicado.",
+                        c.path
+                    );
+                }
+                let mut snippet = c.snippet.clone().filter(|s| !s.trim().is_empty());
+                if let Some((_, ref src_dir, ref src_work)) = src_roots {
+                    if !diffs_by_path.contains_key(&c.path) {
+                        let diff = snapshot::diff(src_dir, src_work, &c.path)?;
+                        diffs_by_path.insert(c.path.clone(), diff);
+                    }
+                    if let Some(diff) = diffs_by_path.get(&c.path) {
+                        if let Some(current_ver) = diff["version"].as_str()
+                            && c.version != current_ver
+                        {
+                            bail!(
+                                "Comentário obsoleto de versão anterior em {} não pode ser enviado implicitamente.",
+                                c.path
+                            );
+                        }
+                        if snippet.is_none()
+                            && c.scope != "file"
+                            && let Some(start) = c.line.filter(|&l| l >= 1)
+                        {
+                            let end = c.end_line.filter(|&e| e >= start).unwrap_or(start);
+                            let raw_text = match c.side.as_deref() {
+                                Some("old") => diff["before"].as_str(),
+                                Some("new") => diff["after"].as_str(),
+                                _ => None,
+                            };
+                            if let Some(source_text) = raw_text {
+                                let lines: Vec<&str> = source_text.lines().collect();
+                                let mut picked = Vec::new();
+                                for n in start..=end {
+                                    if let Some(line_str) =
+                                        usize::try_from(n - 1).ok().and_then(|i| lines.get(i))
+                                    {
+                                        picked.push(format!("{n}: {line_str}"));
+                                    }
+                                }
+                                if !picked.is_empty() {
+                                    snippet = Some(clip(&picked.join("\n"), 1024));
+                                }
+                            }
+                        }
+                    }
+                }
+                let lado = if c.scope == "file" {
+                    "Arquivo inteiro"
+                } else {
+                    match c.side.as_deref() {
+                        Some("old") => "Anterior",
+                        Some("new") => "Proposta",
+                        _ => "Lado indefinido",
+                    }
+                };
+                let linhas = match (c.scope.as_str(), c.line, c.end_line) {
+                    ("file", _, _) | (_, None, _) => "Arquivo inteiro".to_string(),
+                    (_, Some(start), Some(end)) if end > start => format!("L{start}–L{end}"),
+                    (_, Some(start), _) => format!("L{start}"),
+                };
+                let short_ver = &c.version[..c.version.len().min(8)];
+                block.push_str(&format!(
+                    "[{}] Arquivo: {} | Versão: {} ({}) | Lado: {} | Linhas: {} | Autor: {}\n",
+                    idx + 1,
+                    c.path,
+                    short_ver,
+                    c.version,
+                    lado,
+                    linhas,
+                    c.author
+                ));
+                if let Some(ref snip) = snippet {
+                    block.push_str("Trecho:\n");
+                    block.push_str(snip);
+                    block.push('\n');
+                }
+                block.push_str("Pedido:\n");
+                block.push_str(&c.text);
+                block.push('\n');
+                if !c.replies.is_empty() {
+                    block.push_str("Respostas:\n");
+                    for reply in &c.replies {
+                        block.push_str(&format!("- {}: {}\n", reply.author, reply.text));
+                    }
+                }
+                review_comments.push(ReviewCommentInput {
+                    id: c.id,
+                    run_id: c.run_id,
+                    path: c.path,
+                    version: c.version,
+                    scope: c.scope,
+                    side: c.side,
+                    line: c.line,
+                    end_line: c.end_line,
+                    author: c.author,
+                    author_kind: c.author_kind,
+                    snippet,
+                    text: c.text,
+                    replies: c.replies,
+                });
+            }
+            block.push_str("</comentarios_revisao>\n");
+            composed.push_str(&block);
+        }
         composed.push_str(&format!("\nTarefa:\n{}\n", request.prompt));
         ensure!(composed.len() <= 2 * 1024 * 1024, "Contexto acima de 2 MiB");
         let mut input = Input {
@@ -526,6 +836,8 @@ impl Core {
             reviewed_transfer: None,
             web_review: None,
             web_image_hash: None,
+            review_comments,
+            verification: None,
         };
         let needed = match input.environment.kind.as_str() {
             "local" => input.executable(),

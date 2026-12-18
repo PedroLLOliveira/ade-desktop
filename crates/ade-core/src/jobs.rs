@@ -18,7 +18,14 @@ pub(crate) struct Origin {
     pub transfer: Option<transfer::Review>,
     pub delivery_managed: bool,
     pub verification: Option<(String, String)>,
+    pub task_id: Option<String>,
 }
+#[derive(Default)]
+pub(crate) struct Redirects {
+    queued: Vec<(String, String)>,
+    sending: Vec<String>,
+}
+
 #[derive(Clone)]
 pub(crate) struct Job {
     pub core: Core,
@@ -57,8 +64,99 @@ impl Core {
         } else {
             None
         };
+        if let Some(p) = &prev {
+            ensure!(
+                p.workspace == req.workspace,
+                "Tentativa anterior de outro projeto"
+            );
+        }
+        let proposal_source = if origin.replay.is_none()
+            && let Some(pid) = req.proposal_from.as_deref().filter(|s| !s.is_empty())
+        {
+            valid_id(pid)?;
+            let src = self.run(pid)?;
+            ensure!(
+                src.workspace == req.workspace,
+                "Proposta anterior de outro projeto"
+            );
+            ensure!(
+                src.root == req.root,
+                "A proposta selecionada pertence a outra raiz do projeto"
+            );
+            ensure!(
+                src.mode == Mode::Isolated && !src.active() && src.started.is_some(),
+                "Selecione uma proposta isolada já encerrada"
+            );
+            ensure!(
+                req.mode != Mode::Direct,
+                "Continuar a partir da proposta exige cópia isolada ou somente leitura"
+            );
+            Some(src)
+        } else {
+            None
+        };
+        let parent_run = origin
+            .parent
+            .as_deref()
+            .map(|parent_id| {
+                let p = self.run(parent_id)?;
+                ensure!(
+                    p.workspace == req.workspace,
+                    "Execução de origem de outro projeto"
+                );
+                Ok::<_, anyhow::Error>(p)
+            })
+            .transpose()?;
+        let explicit_task = req
+            .task_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| origin.task_id.as_deref().filter(|s| !s.is_empty()));
+        if let Some(tid) = explicit_task {
+            valid_id(tid)?;
+        }
+        let _review_lock = if origin.replay.is_none() && !req.review_comments.is_empty() {
+            let src = proposal_source.as_ref().context(
+                "Enviar comentários de revisão exige vincular a proposta isolada correspondente",
+            )?;
+            let guard = self.locked(&format!("review-comments-{}", req.workspace))?;
+            let stored = self.0.db.comments_by_ids(&src.id, &req.review_comments)?;
+            let selected: std::collections::HashSet<&str> =
+                req.review_comments.iter().map(String::as_str).collect();
+            for c in stored {
+                ensure!(
+                    c.resolution != "resolved",
+                    "Comentário resolvido não pode ser enviado ({}). Reabra-o antes de solicitar ajuste.",
+                    c.path
+                );
+                ensure!(
+                    c.delivery != "sent",
+                    "Comentário já enviado anteriormente ({}). Evite envio duplicado.",
+                    c.path
+                );
+            }
+            for active_run in self.0.db.all_active(&req.workspace)? {
+                if active_run.proposal_from.as_deref() == Some(src.id.as_str())
+                    && let Ok(active_input) = self.input(&active_run.id)
+                    && active_input
+                        .request
+                        .review_comments
+                        .iter()
+                        .any(|cid| selected.contains(cid.as_str()))
+                {
+                    bail!(
+                        "Um ou mais comentários selecionados já estão sendo processados na tentativa {}.",
+                        &active_run.id[..active_run.id.len().min(8)]
+                    );
+                }
+            }
+            Some(guard)
+        } else {
+            None
+        };
         let reconciliation = prev
             .as_ref()
+            .or(proposal_source.as_ref())
             .filter(|r| input.blocked.is_empty() && !r.active())
             .map(|r| self.before_retry(r))
             .transpose()?;
@@ -78,9 +176,24 @@ impl Core {
         {
             inputs.push(evidence.run.clone());
         }
+        let task_id = explicit_task
+            .map(str::to_string)
+            .or_else(|| prev.as_ref().map(|p| p.effective_task_id().to_string()))
+            .or_else(|| {
+                proposal_source
+                    .as_ref()
+                    .map(|p| p.effective_task_id().to_string())
+            })
+            .or_else(|| {
+                parent_run
+                    .as_ref()
+                    .map(|p| p.effective_task_id().to_string())
+            })
+            .unwrap_or_else(|| session.clone());
         let mut run = Run {
             id: id.clone(),
             session,
+            task_id: Some(task_id),
             workspace: req.workspace.clone(),
             root: req.root,
             prompt: clip(&req.prompt, 4096),
@@ -92,9 +205,11 @@ impl Core {
             mode: req.mode.clone(),
             status: "queued".into(),
             created: now(),
-            attempt: origin
-                .attempt
-                .unwrap_or_else(|| prev.as_ref().map_or(1, |p| p.attempt + 1)),
+            attempt: origin.attempt.unwrap_or_else(|| {
+                prev.as_ref()
+                    .or(proposal_source.as_ref())
+                    .map_or(1, |p| p.attempt + 1)
+            }),
             previous: prev.as_ref().map(|p| p.id.clone()),
             parent: origin.parent,
             dispatched: origin.flow.as_ref().map(|_| false),
@@ -104,6 +219,7 @@ impl Core {
             replayed_from: origin.replay,
             supersedes: origin.supersedes,
             inputs: Some(inputs),
+            proposal_from: proposal_source.as_ref().map(|p| p.id.clone()),
             ..Run::default()
         };
         fs::write(dir.join("input.json"), serde_json::to_vec_pretty(&input)?)?;
@@ -154,9 +270,13 @@ impl Core {
             "queued",
             json!({"request":job.input.request,"capabilities":job.input.capabilities}),
         )?;
-        lock(&self.0.jobs).insert(id, cancel);
+        lock(&self.0.jobs).insert(id.clone(), cancel);
+        if job.input.capabilities.get("redirect") == Some(&Some(true)) && !job.input.acp() {
+            lock(&self.0.redirects).insert(id, Redirects::default());
+        }
         tokio::spawn(async move {
             let mut result = job.execute().await;
+            let _ = job.close_redirects();
             if job.input.environment.remote()
                 && job.dir.join("remote-base.json").exists()
                 && let Err(err) = job.remote_end().await
@@ -200,7 +320,6 @@ impl Core {
                     json!({"id":id,"allow":false,"state":reply.state(),"reason":reply.refusal()}),
                 );
             }
-            lock(&job.core.0.redirects).remove(&job.id);
             drop(owner);
         });
         Ok(run)
@@ -214,20 +333,61 @@ impl Core {
         token.cancel();
         Ok(())
     }
+    pub(crate) fn adjustment_target(&self, v: &Value) -> Result<Run> {
+        let run = self.run(api::string(v, "id"))?;
+        for (name, expected) in [
+            ("workspace", Some(run.workspace.as_str())),
+            ("taskId", Some(run.effective_task_id())),
+            ("flowId", run.flow.as_deref()),
+            ("stepId", run.step.as_deref()),
+        ] {
+            if let Some(value) = v.get(name) {
+                ensure!(
+                    value.as_str().is_some() && value.as_str() == expected,
+                    "A tentativa não corresponde ao projeto, à tarefa ou à etapa selecionada"
+                );
+            }
+        }
+        Ok(run)
+    }
+    pub(crate) fn adjustments(&self, v: &Value) -> Result<Value> {
+        let run = self.adjustment_target(v)?;
+        let supported = self.input(&run.id).is_ok_and(|input| {
+            input.capabilities.get("redirect") == Some(&Some(true)) && !input.acp()
+        });
+        let queues = lock(&self.0.redirects);
+        let can_send = queues.contains_key(&run.id) && self.accepts_redirect(&run.id);
+        let events =
+            self.0
+                .db
+                .events_for_run_kinds(&run.id, &["redirect", "redirectStatus"], 500)?;
+        Ok(json!({"run":run,"supported":supported,"canSend":can_send,"events":events}))
+    }
+    fn accepts_redirect(&self, id: &str) -> bool {
+        lock(&self.0.jobs)
+            .get(id)
+            .is_some_and(|job| !job.is_cancelled())
+    }
     pub fn redirect(&self, id: &str, text: &str) -> Result<()> {
-        let run = self.run(id)?;
         ensure!(
-            run.active()
-                && run.runtime == "builtin"
-                && !text.trim().is_empty()
-                && text.len() < 64000,
-            "Mensagem durante a execução indisponível"
+            !text.trim().is_empty() && text.len() < 64000,
+            "Digite um ajuste de até 63.999 bytes"
         );
-        lock(&self.0.redirects)
-            .entry(id.into())
-            .or_default()
-            .push(text.into());
-        self.event(id, "redirect", json!({"text":text}))
+        let mut queues = lock(&self.0.redirects);
+        let queue = queues
+            .get_mut(id)
+            .filter(|_| self.accepts_redirect(id))
+            .context(
+                "Esta execução já encerrou o envio de ajustes ou o runtime não oferece suporte",
+            )?;
+        let adjustment = uid();
+        self.event(
+            id,
+            "redirect",
+            json!({"id":adjustment,"text":text,"state":"queued"}),
+        )?;
+        queue.queued.push((adjustment, text.into()));
+        Ok(())
     }
     pub async fn wait(&self, id: &str) -> Result<Run> {
         loop {
@@ -249,6 +409,61 @@ impl Job {
     }
     pub fn event(&self, kind: &str, value: Value) -> Result<()> {
         self.core.event(&self.id, kind, value)
+    }
+    pub(crate) fn redirects_for_turn(&self) -> Vec<String> {
+        let mut queues = lock(&self.core.0.redirects);
+        let Some(queue) = queues.get_mut(&self.id) else {
+            return vec![];
+        };
+        std::mem::take(&mut queue.queued)
+            .into_iter()
+            .map(|(id, text)| {
+                queue.sending.push(id);
+                text
+            })
+            .collect()
+    }
+    pub(crate) fn redirects_delivered(&self, turn: u32) -> Result<()> {
+        let mut queues = lock(&self.core.0.redirects);
+        if let Some(queue) = queues.get_mut(&self.id) {
+            while let Some(id) = queue.sending.last() {
+                self.event(
+                    "redirectStatus",
+                    json!({"id":id,"state":"delivered","turn":turn}),
+                )?;
+                queue.sending.pop();
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn continue_for_redirects(&self) -> bool {
+        let mut queues = lock(&self.core.0.redirects);
+        if queues
+            .get(&self.id)
+            .is_some_and(|queue| !queue.queued.is_empty())
+        {
+            return true;
+        }
+        // Close acceptance under the same lock used to enqueue a new adjustment.
+        queues.remove(&self.id);
+        false
+    }
+    fn close_redirects(&self) -> Result<()> {
+        let mut queues = lock(&self.core.0.redirects);
+        if let Some(queue) = queues.remove(&self.id) {
+            for (id, _) in queue.queued {
+                self.event("redirectStatus", json!({"id":id,"state":"ended"}))?;
+            }
+            let state = if self.cancel.is_cancelled() {
+                "ended"
+            } else {
+                "failed"
+            };
+            for id in queue.sending {
+                self.event("redirectStatus", json!({"id":id,"state":state}))?;
+            }
+        }
+        Ok(())
     }
     pub fn spawn(&self, argv: &[String], mut env: BTreeMap<String, String>) -> Result<Process> {
         if lock(&self.run).flow.is_some() {
@@ -334,21 +549,62 @@ impl Job {
             self.event("snapshot",json!({"head":data["head"],"remote":true,"files":data["files"].as_object().map(|v|v.len())}))?;
         } else {
             let job = self.clone();
-            let base = tokio::task::spawn_blocking(move || {
-                if let Some(id) = lock(&job.run).replayed_from.clone() {
-                    snapshot::restore(
+            let (base, proposal_summary) = tokio::task::spawn_blocking(move || -> Result<_> {
+                let (replayed_from, proposal_from) = {
+                    let r = lock(&job.run);
+                    (r.replayed_from.clone(), r.proposal_from.clone())
+                };
+                if let Some(id) = replayed_from {
+                    let base = snapshot::restore(
                         &job.root,
                         &job.dir,
                         &job.core.dir(&id)?,
                         &job.input.request.mode,
-                    )
+                    )?;
+                    Ok((base, None))
+                } else if let Some(src_id) = proposal_from {
+                    let _purge_lock = job.core.locked("purge")?;
+                    let src_run = job.core.run(&src_id)?;
+                    ensure!(
+                        src_run.workspace == job.input.request.workspace
+                            && src_run.root == job.input.request.root
+                            && src_run.mode == Mode::Isolated
+                            && !src_run.active()
+                            && src_run.started.is_some(),
+                        "Proposta de origem indisponível"
+                    );
+                    let (_, src_dir, src_work) = job.core.roots(&src_run)?;
+                    ensure!(
+                        !src_dir.join("remote-base.json").exists(),
+                        "A proposta de origem é remota e não possui cópia isolada local"
+                    );
+                    let (base, summary) = snapshot::prepare_from_proposal(
+                        &job.root,
+                        &job.dir,
+                        &src_dir,
+                        &src_work,
+                        &job.input.request.mode,
+                        job.input.request.proposal_version.as_deref(),
+                        job.input.request.proposal_conflict.unwrap_or_default(),
+                    )?;
+                    Ok((base, Some(summary)))
                 } else {
-                    snapshot::prepare(&job.root, &job.dir, &job.input.request.mode)
+                    let base = snapshot::prepare(&job.root, &job.dir, &job.input.request.mode)?;
+                    Ok((base, None))
                 }
             })
             .await??;
             self.update(|r| r.base = base.head.clone())?;
-            self.event("snapshot",json!({"head":base.head,"worktree":base.worktree,"files":base.files.len(),"excludedLinks":base.excluded}))?;
+            let mut snapshot_event = json!({
+                "head": base.head,
+                "worktree": base.worktree,
+                "files": base.files.len(),
+                "excludedLinks": base.excluded
+            });
+            if let Some(summary) = proposal_summary {
+                snapshot_event["proposal"] = summary;
+            }
+            self.event("snapshot", snapshot_event)?;
         }
         if self.cancel.is_cancelled() {
             bail!("Cancelada");
@@ -369,10 +625,14 @@ impl Job {
                 self.recheck_dispatch().await?;
                 self.update(|r| r.dispatched = Some(true))?;
             }
-            let answer = reviewed.runtime().await?;
+            let result = reviewed.runtime().await;
+            self.close_redirects()?;
+            let answer = result?;
             ensure!(!self.cancel.is_cancelled(), "Cancelada pelo usuário");
             fs::write(self.dir.join("result.md"), &answer)?;
-            if let Some(profile) = &self.input.profile {
+            if let Some(profile) = &self.input.profile
+                && (self.input.request.intent.is_none() || self.input.request.mode != Mode::Read)
+            {
                 for check in &profile.checks {
                     if !self
                         .permission("Executar verificação do perfil", json!({"command":check}))
@@ -520,6 +780,38 @@ impl Job {
             None
         };
         self.event(status, json!({"error":error}))?;
+        let replayed_from = {
+            let r = lock(&self.run);
+            r.replayed_from.clone()
+        };
+        if replayed_from.is_none()
+            && !self.input.request.review_comments.is_empty()
+            && let Some(src_id) = self.input.request.proposal_from.as_deref()
+        {
+            if status == "completed" {
+                self.core.0.db.mark_comments_sent(
+                    src_id,
+                    &self.input.request.review_comments,
+                    &self.id,
+                )?;
+                self.event(
+                    "reviewCommentsSent",
+                    json!({
+                        "sourceRun": src_id,
+                        "commentIds": &self.input.request.review_comments
+                    }),
+                )?;
+            } else {
+                self.event(
+                    "reviewCommentsPending",
+                    json!({
+                        "sourceRun": src_id,
+                        "commentIds": &self.input.request.review_comments,
+                        "reason": status
+                    }),
+                )?;
+            }
+        }
         self.update(|r| {
             r.status = status.into();
             r.error = error;

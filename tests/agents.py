@@ -45,6 +45,8 @@ def exercise(d, server):
     assert {a["model"] for a in saved} == {"atlas", "luna"}
     d.capture("configured-agents")
     d.click('nav [title="Fluxos"]')
+    d.button("Novo fluxo")
+    d.button("Criar rascunho")
     d.wait("!!document.querySelector('.flow-sidebar')")
     steps = []
     for i, agent in enumerate(AGENTS):
@@ -77,6 +79,7 @@ def exercise(d, server):
     d.button("Validar e salvar")
     d.wait("!document.querySelector('dialog')")
     d.button("Executar fluxo")
+    d.button("Confirmar e executar")
     d.wait("!!document.querySelector('.node-info .approval')")
     d.capture("graph-approval")
     d.button("Aprovar")

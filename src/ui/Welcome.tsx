@@ -1,3 +1,5 @@
+import { useState } from 'react'
+import { binding } from '../lib/shortcuts'
 import {
   ArrowUpRight,
   Blocks,
@@ -13,6 +15,7 @@ import {
   Layers3,
   Orbit,
   Plus,
+  Settings2,
   SquareTerminal,
   Workflow,
 } from 'lucide-react'
@@ -25,52 +28,60 @@ import {
   openWorkspace,
   sample,
   set,
+  settings,
   timestamp,
   useApp,
 } from '../lib/store'
 import { Button } from './common'
 
 const actions = [
-  { label: 'Abrir pasta', icon: FolderOpen, shortcut: 'Ctrl O', run: () => openWorkspace() },
+  { label: 'Abrir projeto existente', icon: FolderOpen, shortcut: 'Ctrl O', run: () => openWorkspace() },
   { label: 'Criar projeto', icon: FolderPlus, shortcut: '', run: createWorkspace },
   { label: 'Abrir várias pastas', icon: Files, shortcut: '', run: () => openWorkspace(undefined, true) },
 ]
 export function Welcome() {
   const boot = useApp((s) => s.boot)
+  const [skipped, skip] = useState(() => localStorage.getItem('ade:skip-intro') === 'true')
+  const configure = async () => {
+    await openWorkspace()
+    if (get().workspace) settings('providers')
+  }
   return (
-    <div className="welcome scroll">
+    <main className="welcome scroll" id="conteudo-principal" tabIndex={-1} aria-label="Início">
       <div className="welcome-inner">
-        <div className="welcome-hero">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span className="tiny-mark" />
-              ADE <span className="muted">/</span> DESKTOP
+        {!skipped && (
+          <div className="welcome-hero">
+            <div className="hero-copy">
+              <div className="eyebrow">
+                <span className="tiny-mark" />
+                ADE <span className="muted">/</span> DESKTOP
+              </div>
+              <h1>Seu espaço de trabalho</h1>
+              <p>Edite código, coordene agentes e revise mudanças.</p>
             </div>
-            <h1>Seu espaço de trabalho</h1>
-            <p>Edite código, coordene agentes e revise mudanças.</p>
+            <div className="hero-graphic" aria-hidden>
+              <svg viewBox="0 0 260 140" fill="none">
+                <path
+                  d="M0 72H60L92 40H168L198 70H260M36 112H89L126 75H220M85 0V26L132 73L189 130"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                />
+                <circle cx="60" cy="72" r="3" />
+                <circle cx="168" cy="40" r="3" />
+                <circle cx="88" cy="112" r="3" />
+              </svg>
+              <div className="graph-node left">
+                <CodeXml size={19} />
+              </div>
+              <div className="graph-node center">
+                <Layers3 size={28} />
+              </div>
+              <div className="graph-node right">
+                <Workflow size={18} />
+              </div>
+            </div>
           </div>
-          <div className="hero-graphic" aria-hidden>
-            <svg viewBox="0 0 260 140" fill="none">
-              <path
-                d="M0 72H60L92 40H168L198 70H260M36 112H89L126 75H220M85 0V26L132 73L189 130"
-                stroke="currentColor"
-                strokeWidth="1.2"
-              />
-              <circle cx="60" cy="72" r="3" />
-              <circle cx="168" cy="40" r="3" />
-              <circle cx="88" cy="112" r="3" />
-            </svg>
-            <div className="graph-node left">
-              <CodeXml size={19} />
-            </div>
-            <div className="graph-node center">
-              <Layers3 size={28} />
-            </div>
-            <div className="graph-node right">
-              <Workflow size={18} />
-            </div>
-          </div>
-        </div>
+        )}
         <div className="welcome-main">
           <section>
             <h2>Começar</h2>
@@ -84,11 +95,31 @@ export function Welcome() {
             <button className="example-link" onClick={() => void sample().catch(fail)}>
               <Orbit size={20} />
               <span>
-                <strong>Explorar projeto de exemplo</strong>
-                <small>JavaScript · testes locais</small>
+                <strong>Experimentar o ADE sem chave</strong>
+                <small>Órbita · roteiro local com Node.js</small>
               </span>
               <ArrowUpRight size={15} />
             </button>
+            {!skipped && (
+              <>
+                <button className="welcome-action" onClick={() => void configure().catch(fail)}>
+                  <Settings2 size={18} />
+                  <span>
+                    Configurar minha IA <small>Escolha o projeto dos provedores</small>
+                  </span>
+                  <ChevronRight size={15} />
+                </button>
+                <Button
+                  className="flat"
+                  onClick={() => {
+                    localStorage.setItem('ade:skip-intro', 'true')
+                    skip(true)
+                  }}
+                >
+                  Pular introdução
+                </Button>
+              </>
+            )}
           </section>
           <section>
             <h2>Recentes</h2>
@@ -146,10 +177,11 @@ export function Welcome() {
           </div>
         </section>
       </div>
-    </div>
+    </main>
   )
 }
 export function EditorHome() {
+  const options = useApp((s) => s.layout)
   return (
     <div className="editor-home">
       <div className="home-logo">
@@ -158,11 +190,11 @@ export function EditorHome() {
       <h2>{get().workspace?.name}</h2>
       <button onClick={() => set({ palette: 'files' })}>
         <Files size={15} />
-        Buscar arquivo <kbd>Ctrl P</kbd>
+        Buscar arquivo <kbd>{binding('Ctrl P', options)}</kbd>
       </button>
       <button onClick={() => set({ palette: 'commands' })}>
         <Plus size={15} />
-        Paleta de comandos <kbd>Ctrl K</kbd>
+        Paleta de comandos <kbd>{binding('Ctrl K', options)}</kbd>
       </button>
       <button onClick={() => void openWorkspace(undefined, true, true).catch(fail)}>
         <FolderPlus size={15} />

@@ -1,0 +1,83 @@
+{
+  "zoom": 200,
+  "viewport": [
+    500,
+    340
+  ],
+  "barra": [
+    181,
+    460
+  ],
+  "contraste": {
+    "red/danger-surface": 5.31,
+    "control-border/surface": 3.77,
+    "focus/surface": 6.35,
+    "warn/warning-surface": 8.8,
+    "text/code": 15.87,
+    "blue/surface": 6.35,
+    "muted/surface": 7.3,
+    "faint/surface": 5.88,
+    "on-accent/mint": 8.9,
+    "success/surface": 9.27
+  },
+  "alvo": [
+    36,
+    33
+  ],
+  "densidade": [
+    30,
+    36
+  ],
+  "telas": [
+    {
+      "view": "Explorador",
+      "width": 144,
+      "scroll": 144
+    },
+    {
+      "view": "Buscar no projeto",
+      "width": 144,
+      "scroll": 144
+    },
+    {
+      "view": "Git",
+      "width": 144,
+      "scroll": 144
+    },
+    {
+      "view": "Depurar",
+      "width": 144,
+      "scroll": 144
+    },
+    {
+      "view": "Agentes",
+      "width": 301,
+      "scroll": 301
+    },
+    {
+      "view": "Execuções",
+      "width": 301,
+      "scroll": 301
+    },
+    {
+      "view": "Fluxos",
+      "width": 449,
+      "scroll": 449
+    },
+    {
+      "view": "Laboratório de IA",
+      "width": 449,
+      "scroll": 449
+    },
+    {
+      "view": "Revisão",
+      "width": 204,
+      "scroll": 225
+    },
+    {
+      "view": "Configurações",
+      "width": 449,
+      "scroll": 449
+    }
+  ]
+}

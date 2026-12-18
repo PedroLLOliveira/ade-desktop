@@ -4,10 +4,13 @@ import type { Details } from './types'
 export function scrub(value: string) {
   return value
     .replace(/-----BEGIN ([\w ]+PRIVATE KEY)-----[\s\S]*?-----END \1-----/gi, '[CHAVE REMOVIDA]')
-    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+)[\w.-]{6,}/gi, '[REMOVIDO]')
+    .replace(/\b(?:sk-(?:ant-|proj-)?|gh[pousr]_|github_pat_|AIza)[\w.-]{6,}/gi, '[REMOVIDO]')
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=._-]{6,}/gi, (m) => m.split(/\s+/)[0] + ' [REMOVIDO]')
     .replace(/[\w.+-]+@[\w.-]+\.\w+/g, '[EMAIL]')
+    .replace(/(https?:\/\/)([^:\s/@]+:[^@\s/]+)@/gi, '$1[REMOVIDO]@')
+    .replace(/([?&](?:api[_-]?key|apikey|token|key|access_token|secret)=)[^&\s]+/gi, '$1[REMOVIDO]')
     .replace(
-      /(["']?(?:password|senha|api[_-]?key|token|secret|authorization)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+      /(["']?(?:password|senha|api[_-]?key|apikey|x-api-key|anthropic-api-key|openai-api-key|access[_-]?token|refresh[_-]?token|client[_-]?secret|token|secret|authorization)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
       '$1[REMOVIDO]',
     )
 }

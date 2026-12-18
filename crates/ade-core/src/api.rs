@@ -15,6 +15,20 @@ pub(crate) fn number(v: &Value, key: &str) -> usize {
 pub(crate) fn flag(v: &Value, key: &str) -> bool {
     v[key].as_bool().unwrap_or_default()
 }
+pub(crate) fn opt_str<'a>(v: &'a Value, key: &str) -> Result<Option<&'a str>> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.as_str())),
+        Some(_) => bail!("Campo '{key}' inválido"),
+    }
+}
+pub(crate) fn opt_i64(v: &Value, key: &str) -> Result<Option<i64>> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => Ok(Some(n.as_i64().context("Número inteiro inválido")?)),
+        Some(_) => bail!("Campo '{key}' inválido"),
+    }
+}
 
 pub fn secret_key(id: &str, endpoint: &str) -> Result<keyring::Entry> {
     valid_id(id)?;
@@ -66,6 +80,9 @@ impl Core {
                 return Ok(json!(run));
             }
             "adapterInfo" => return self.adapter_info(&v).await,
+            "testProvider" => return self.provider_test(&v).await,
+            "reviewDiffPreview" => return self.diff_review(v, false).await,
+            "reviewDiff" => return self.diff_review(v, true).await,
             "combine" => {
                 return self
                     .combine(
@@ -98,7 +115,8 @@ impl Core {
                 return Ok(Value::Null);
             }
             "redirect" => {
-                self.redirect(string(&v, "id"), string(&v, "text"))?;
+                let run = self.adjustment_target(&v)?;
+                self.redirect(&run.id, string(&v, "text"))?;
                 return Ok(Value::Null);
             }
             _ => (),
@@ -138,7 +156,7 @@ impl Core {
         };
         Ok((root, dir, work))
     }
-    fn sync(&self, a: &str, v: &Value) -> Result<Value> {
+    pub(super) fn sync(&self, a: &str, v: &Value) -> Result<Value> {
         let data = &self.0;
         let db = &data.db;
         let ws = string(v, "workspace");
@@ -219,7 +237,8 @@ impl Core {
                 db.save_ws(&w)?;
                 db.put("", "active", &w.id)?;
                 json!({"workspace":w,"layout":db.get::<Value>(ws,"layout")?,"config":db.config(ws)?,
-                    "lab":db.get::<Value>(ws,"lab")?,"flows":db.get::<Value>(ws,"flows")?})
+                    "lab":db.get::<Value>(ws,"lab")?,"flows":db.get::<Value>(ws,"flows")?,
+                    "draft":db.get::<Value>(ws,"draft")?})
             }
             "trustStatus" => json!(db.workspace(ws)?),
             "trust" => {
@@ -272,7 +291,7 @@ impl Core {
                 db.workspace(ws)?;
                 let key = string(v, "key");
                 ensure!(
-                    matches!(key, "layout" | "lab" | "flows"),
+                    matches!(key, "layout" | "lab" | "flows" | "draft"),
                     "Chave de estado inválida"
                 );
                 let _lab = (key == "lab")
@@ -299,6 +318,9 @@ impl Core {
                     .find(|p| p.id == id)
                     .context("Provedor não encontrado")?;
                 let entry = secret_key(&p.credential, &p.url)?;
+                if flag(v, "check") {
+                    return Ok(json!(entry.get_password().is_ok()));
+                }
                 if flag(v, "delete") {
                     entry.delete_credential().map_err(credential_error)?;
                 } else {
@@ -416,10 +438,20 @@ impl Core {
             "runs" => json!(db.runs(
                 ws,
                 string(v, "session"),
+                string(v, "taskId"),
                 flag(v, "active"),
                 size,
                 number(v, "offset")
             )?),
+            "task" => self.task_context(
+                ws,
+                if id.is_empty() {
+                    string(v, "taskId")
+                } else {
+                    id
+                },
+            )?,
+            "proposalCheck" => self.proposal_check(v)?,
             "run" => json!(db.run(id)?),
             "runLineage" => self.lineage(ws, id)?,
             "deliveryStatus" => {
@@ -464,6 +496,7 @@ impl Core {
                     "changes.json",
                     "checks.json",
                     "patch.diff",
+                    "proposal.json",
                 ]
                 .iter()
                 .filter(|p| dir.join(p).is_file())
@@ -478,12 +511,29 @@ impl Core {
                 json!({"run":run,"result":self.result(id)?,"input":input,"artifacts":artifacts, "permissionLocal":permission_local,
                   "directory":dir,"events":db.events(id,0,0,size)?})
             }
+            "adjustments" => self.adjustments(v)?,
             "events" => json!(db.events(
                 id,
                 number(v, "after") as i64,
                 number(v, "before") as i64,
                 size
             )?),
+            "partialChanges" => {
+                let run = db.run(id)?;
+                db.workspace(&run.workspace)?.require_trust()?;
+                let (_, dir, work) = self.roots(&run)?;
+                ensure!(
+                    run.mode == Mode::Isolated && dir.join("base.json").is_file(),
+                    "A cópia protegida ainda não está disponível"
+                );
+                if path.is_empty() {
+                    let files = snapshot::changes(&dir, &work)?;
+                    json!({"total":files.len(),"files":files.iter().take(100).collect::<Vec<_>>()})
+                } else {
+                    let diff = snapshot::diff(&dir, &work, path)?;
+                    json!({"hunks":diff["hunks"]})
+                }
+            }
             "changes" | "diff" => {
                 let run = db.run(id)?;
                 let gate = self.trust_lock(&run.workspace)?;
@@ -491,15 +541,66 @@ impl Core {
                 db.workspace(&run.workspace)?.require_trust()?;
                 ensure!(!run.active(), "Aguarde o fim da execução");
                 let (_, dir, work) = self.roots(&run)?;
-                if a == "changes" && dir.join("remote-base.json").exists() {
+                let compare_to = opt_str(v, "compareTo")?.filter(|s| !s.is_empty());
+                if let Some(other_id) = compare_to {
+                    ensure!(
+                        !dir.join("remote-base.json").exists(),
+                        "Comparação entre tentativas indisponível para cópia remota"
+                    );
+                    let other = db.run(other_id)?;
+                    ensure!(
+                        other.workspace == run.workspace && other.root == run.root,
+                        "Escolha uma tentativa da mesma raiz do projeto."
+                    );
+                    ensure!(!other.active(), "Aguarde o fim da tentativa comparada");
+                    ensure!(
+                        run.mode == Mode::Isolated && other.mode == Mode::Isolated,
+                        "Comparação disponível apenas entre cópias isoladas"
+                    );
+                    let (_, _, other_work) = self.roots(&other)?;
+                    ensure!(
+                        work.is_dir() && other_work.is_dir(),
+                        "A cópia isolada de uma das tentativas não está mais disponível."
+                    );
+                    if a == "changes" {
+                        json!(snapshot::changes_between(&other_work, &work)?)
+                    } else {
+                        let mut diff = snapshot::diff_between(&other_work, &work, path)?;
+                        diff["comments"] = json!([]);
+                        diff
+                    }
+                } else if a == "changes" && dir.join("remote-base.json").exists() {
                     serde_json::from_slice(&fs::read(dir.join("changes.json"))?)?
                 } else if a == "changes" {
+                    ensure!(
+                        work.is_dir(),
+                        "A cópia isolada desta proposta foi descartada ou removida."
+                    );
                     json!(snapshot::changes(&dir, &work)?)
                 } else {
+                    ensure!(
+                        work.is_dir() || dir.join("remote-base.json").exists(),
+                        "A cópia isolada desta proposta foi descartada ou removida."
+                    );
                     let mut diff = snapshot::diff(&dir, &work, path)?;
-                    diff["comments"] = json!(db.comments(id, path)?);
+                    diff["comments"] = json!(db.comments(id, path, diff["version"].as_str())?);
                     diff
                 }
+            }
+            "discard" => {
+                let _guard = lock(&data.filesystem);
+                ensure!(flag(v, "confirm"), "Confirme o descarte da proposta");
+                let run = db.run(id)?;
+                db.workspace(&run.workspace)?.require_trust()?;
+                ensure!(!run.active(), "Aguarde o fim da execução");
+                ensure!(
+                    run.mode == Mode::Isolated,
+                    "Somente cópias isoladas podem ser descartadas"
+                );
+                let (r, dir, work) = self.roots(&run)?;
+                snapshot::remove_work(&r, &dir, &work)?;
+                self.event(&run.id, "discarded", json!({"root": run.root}))?;
+                json!({"discarded": true, "id": run.id})
             }
             "review" | "apply" => {
                 let s: snapshot::Selection = parse(v)?;
@@ -550,14 +651,97 @@ impl Core {
             }
             "comment" => {
                 db.run(id)?;
-                db.comment(
-                    id,
+                let version = string(v, "version");
+                db.comment_create(store::NewComment {
+                    run: id,
                     path,
-                    string(v, "version"),
-                    number(v, "line") as i64,
+                    version,
+                    scope: opt_str(v, "scope")?,
+                    side: opt_str(v, "side")?,
+                    line: opt_i64(v, "line")?,
+                    end_line: opt_i64(v, "endLine")?,
+                    author: opt_str(v, "author")?,
+                    author_kind: opt_str(v, "authorKind")?,
+                    snippet: opt_str(v, "snippet")?,
+                    visibility: opt_str(v, "visibility")?,
+                    text: string(v, "text"),
+                })?;
+                let current_version = opt_str(v, "currentVersion")?.unwrap_or(version);
+                json!(db.comments(id, path, Some(current_version))?)
+            }
+            "commentVisibility" => {
+                db.run(id)?;
+                let comment_path =
+                    db.comment_visibility(id, string(v, "commentId"), string(v, "visibility"))?;
+                json!(db.comments(id, &comment_path, opt_str(v, "currentVersion")?)?)
+            }
+            "commentEdit" => {
+                db.run(id)?;
+                let comment_path =
+                    db.comment_edit(id, string(v, "commentId"), string(v, "text"))?;
+                json!(db.comments(id, &comment_path, opt_str(v, "currentVersion")?)?)
+            }
+            "commentReply" => {
+                db.run(id)?;
+                let comment_path = db.comment_reply(
+                    id,
+                    string(v, "commentId"),
                     string(v, "text"),
+                    opt_str(v, "author")?,
+                    opt_str(v, "authorKind")?,
                 )?;
-                json!(db.comments(id, path)?)
+                json!(db.comments(id, &comment_path, opt_str(v, "currentVersion")?)?)
+            }
+            "commentStatus" => {
+                db.run(id)?;
+                let comment_path = db.comment_status(
+                    id,
+                    string(v, "commentId"),
+                    opt_str(v, "resolution")?,
+                    opt_str(v, "delivery")?,
+                    opt_str(v, "actor")?,
+                    opt_str(v, "sentRunId")?,
+                )?;
+                json!(db.comments(id, &comment_path, opt_str(v, "currentVersion")?)?)
+            }
+            "reviewComments" => {
+                let run = db.run(id)?;
+                db.workspace(&run.workspace)?.require_trust()?;
+                ensure!(!run.active(), "Aguarde o fim da execução");
+                let (_, dir, work) = self.roots(&run)?;
+                let filter_path = opt_str(v, "path")?.filter(|s| !s.is_empty());
+                let mut rows = db.comments_for_run(id)?;
+                if let Some(target_path) = filter_path {
+                    rows.retain(|c| c.path == target_path);
+                }
+                let mut in_flight: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+                for active_run in db.all_active(&run.workspace)? {
+                    if active_run.proposal_from.as_deref() == Some(id)
+                        && let Ok(active_input) = self.input(&active_run.id)
+                    {
+                        for cid in active_input.request.review_comments {
+                            in_flight
+                                .entry(cid)
+                                .or_insert_with(|| active_run.id.clone());
+                        }
+                    }
+                }
+                let mut versions: std::collections::HashMap<String, Option<String>> =
+                    std::collections::HashMap::new();
+                let mut out = Vec::with_capacity(rows.len());
+                for c in rows {
+                    if !versions.contains_key(&c.path) {
+                        let ver = snapshot::diff(&dir, &work, &c.path)
+                            .ok()
+                            .and_then(|d| d["version"].as_str().map(str::to_string));
+                        versions.insert(c.path.clone(), ver);
+                    }
+                    let current_ver = versions.get(&c.path).and_then(|v| v.as_deref());
+                    let active_id = in_flight.get(&c.id).map(String::as_str);
+                    out.push(c.to_json(current_ver, active_id));
+                }
+                json!(out)
             }
             "purge" | "purgePreview" => {
                 let gate = self.trust_lock(ws)?;

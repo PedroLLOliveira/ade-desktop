@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { ChevronUp, ChevronDown, Plus, Trash2, X } from 'lucide-react'
+import { Plus, Trash2, X } from 'lucide-react'
 import { call } from '../lib/bridge'
 import { basename, fail, get, layout, openFile, openTerminal, set, useApp } from '../lib/store'
 import type { Bottom as Panel, RunEvent } from '../lib/types'
-import { IconButton, Spinner } from './common'
+import { IconButton, PanelMaximize, Spinner } from './common'
 const Terminal = lazy(() => import('./Terminal'))
 
 function Logs() {
@@ -52,7 +52,7 @@ function Problems() {
     </div>
   )
 }
-export default function Bottom() {
+export default function Bottom({ hidden, height }: { hidden: boolean; height: number }) {
   const options = useApp((s) => s.layout)
   const terminals = useApp((s) => s.terminals)
   const terminalId = useApp((s) => s.terminalId)
@@ -69,13 +69,8 @@ export default function Bottom() {
     const next = terminals.filter((t) => t.id !== terminalId)
     set({ terminals: next, terminalId: next.at(-1)?.id || '' })
   }
-  const maximize = options.bottomHeight >= innerHeight * 0.55
   return (
-    <section
-      className="bottom"
-      hidden={!options.showBottom}
-      style={{ height: Math.min(options.bottomHeight, innerHeight * 0.7) }}
-    >
+    <section className="bottom" hidden={hidden} style={{ height }}>
       <div className="bottom-tabs">
         {items.map((item) => (
           <button
@@ -120,11 +115,7 @@ export default function Bottom() {
             />
           </>
         )}
-        <IconButton
-          title={maximize ? 'Restaurar painel' : 'Ampliar painel'}
-          icon={maximize ? ChevronDown : ChevronUp}
-          onClick={() => layout({ bottomHeight: maximize ? 218 : Math.floor(innerHeight * 0.64) })}
-        />
+        <PanelMaximize panel="bottom" name="painel inferior" />
         <IconButton icon={X} title="Ocultar painel" onClick={() => layout({ showBottom: false })} />
       </div>
       <Suspense fallback={<Spinner />}>
@@ -132,7 +123,7 @@ export default function Bottom() {
           <Terminal
             key={t.id}
             session={t}
-            active={panel === 'terminal' && t.id === terminalId && options.showBottom}
+            active={panel === 'terminal' && t.id === terminalId && !hidden}
           />
         ))}
       </Suspense>
@@ -142,7 +133,7 @@ export default function Bottom() {
           Abrir terminal em {get().config?.environments.find((e) => e.id === options.environment)?.name}
         </button>
       )}
-      {panel === 'events' && options.showBottom && <Logs />}
+      {panel === 'events' && !hidden && <Logs />}
       {panel === 'problems' && <Problems />}
       {panel === 'output' && (
         <pre className="logs scroll">{output || 'Nenhum comando de verificação executado.'}</pre>

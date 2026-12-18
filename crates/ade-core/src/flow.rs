@@ -215,6 +215,115 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
     Ok(finished)
 }
 
+/// Contexto da conversa escolhido pelo usuário antes de iniciar o fluxo.
+/// Somente as etapas iniciais (sem dependências) recebem esse contexto; as
+/// demais recebem os resultados das etapas das quais dependem.
+#[derive(Clone, Serialize, Deserialize, Debug, Default, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FlowContext {
+    runs: Vec<String>,
+    sources: Vec<Source>,
+    instruction: String,
+}
+impl FlowContext {
+    fn is_empty(&self) -> bool {
+        self.runs.is_empty() && self.sources.is_empty() && self.instruction.trim().is_empty()
+    }
+    fn apply(&self, req: &mut Request) {
+        for id in &self.runs {
+            if !req.inputs.contains(id) {
+                req.inputs.push(id.clone());
+            }
+        }
+        for s in &self.sources {
+            if !req.sources.contains(s) {
+                req.sources.push(s.clone());
+            }
+        }
+        let extra = self.instruction.trim();
+        if !extra.is_empty() {
+            req.prompt = format!("{}\n\nPedido da tarefa:\n{extra}", req.prompt.trim_end());
+        }
+    }
+}
+
+const MAX_CONTEXT_RUNS: usize = 12;
+const MAX_CONTEXT_SOURCES: usize = 32;
+const MAX_INSTRUCTION: usize = 8192;
+
+/// Parâmetros resolvidos e validados de `flowStart` e `flowPreview`.
+struct Launch {
+    spec: Spec,
+    redo: String,
+    previous: Option<Batch>,
+    task_id: Option<String>,
+    source_run: Option<String>,
+    context: Option<FlowContext>,
+}
+
+impl Launch {
+    fn preview(&self, core: &Core, ws: &str) -> Result<(Value, BTreeMap<String, String>)> {
+        let mut steps = Vec::new();
+        let mut hashes = BTreeMap::new();
+        for step in &self.spec.steps {
+            let input = core.flow_input(
+                step,
+                step_request(step, ws, self.context.as_ref()),
+                &self.spec,
+            )?;
+            hashes.insert(step.id.clone(), input_hash(&input)?);
+            let mut blocked = input.blocked;
+            if let Some(max) = self.spec.max_cost
+                && input.agent.max_cost.is_none_or(|cost| cost > max)
+            {
+                blocked.push(
+                    "O agente precisa de um limite de custo dentro do orçamento do fluxo.".into(),
+                );
+            }
+            steps.push(json!({
+                "id": step.id,
+                "agent": input.agent.name,
+                "runtime": input.agent.runtime,
+                "environment": input.environment.name,
+                "mode": input.request.mode,
+                "handoff": input.request.handoff,
+                "tools": input.tools,
+                "capabilities": input.capabilities,
+                "policy": input.policy,
+                "blocked": blocked,
+                "composed": input.composed,
+            }));
+        }
+        let token = sha(&serde_json::to_vec(&(
+            ws,
+            &self.spec,
+            &self.task_id,
+            &self.source_run,
+            &self.context,
+            &hashes,
+        ))?);
+        Ok((
+            json!({"spec": self.spec, "steps": steps, "token": token}),
+            hashes,
+        ))
+    }
+}
+
+fn step_request(step: &Step, ws: &str, context: Option<&FlowContext>) -> Request {
+    let mut req = step.task.clone();
+    req.workspace = ws.into();
+    if step.after.is_empty()
+        && let Some(context) = context
+    {
+        context.apply(&mut req);
+    }
+    req
+}
+
+fn input_hash(input: &Input) -> Result<String> {
+    Ok(sha(&serde_json::to_vec(input)?))
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Executor {
@@ -315,6 +424,14 @@ struct Batch {
     cancel_requested: bool,
     #[serde(default)]
     resumed_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<FlowContext>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    confirmed_inputs: BTreeMap<String, String>,
 }
 impl Batch {
     fn active(&self) -> bool {
@@ -329,7 +446,7 @@ pub(crate) struct DeliveryCheck {
 
 impl Core {
     fn flow_input(&self, step: &Step, req: Request, spec: &Spec) -> Result<Input> {
-        let mut input = self.compose(req)?;
+        let mut input = self.compose_flow(req, None, None, None)?;
         input.set_flow_context(
             &step.acceptance,
             (spec.version == 3).then(|| step.reviews_transfer()),
@@ -468,8 +585,8 @@ impl Core {
     }
 
     fn review_transfer(&self, batch: &Batch, step: &Step) -> Result<transfer::Preview> {
-        let mut request = step.task.clone();
-        request.workspace.clone_from(&batch.workspace);
+        let mut request = step_request(step, &batch.workspace, batch.context.as_ref());
+        request.task_id.clone_from(&batch.task_id);
         let input = self.flow_input(step, request, &batch.spec)?;
         let approval = batch.nodes[&step.id]
             .approval_id
@@ -724,6 +841,61 @@ impl Core {
             .get::<Option<Batch>>(ws, &format!("flow:{id}"))?
             .context("Fluxo não encontrado")
     }
+    pub(super) fn batch_task_id(&self, ws: &str, flow_id: &str) -> Result<Option<String>> {
+        let Ok(b) = self.batch(ws, flow_id) else {
+            return Ok(None);
+        };
+        Ok(Some(b.task_id.unwrap_or(b.id)))
+    }
+    pub(super) fn task_flows(
+        &self,
+        ws: &str,
+        task_id: &str,
+        run_flows: &HashSet<String>,
+    ) -> Result<Vec<Value>> {
+        let mut list = Vec::new();
+        for (_, flow_id) in self.0.db.flows(ws, false)? {
+            let b = self.batch(ws, &flow_id)?;
+            if b.task_id.as_deref() != Some(task_id) && !run_flows.contains(&b.id) {
+                continue;
+            }
+            let steps = b
+                .spec
+                .steps
+                .iter()
+                .map(|s| {
+                    let node = b.nodes.get(&s.id);
+                    json!({
+                        "id": s.id,
+                        "name": s.name,
+                        "after": s.after,
+                        "approval": s.approval,
+                        "state": node.map(|n| n.state.as_str()).unwrap_or("pending"),
+                        "approved": node.is_some_and(|n| n.approved),
+                        "run": node.and_then(|n| n.run.clone()),
+                        "runs": node.map(|n| n.runs.clone()).unwrap_or_default(),
+                        "error": node.and_then(|n| n.error.clone()),
+                        "cost": node.map(|n| n.cost).unwrap_or(0.0),
+                    })
+                })
+                .collect::<Vec<_>>();
+            list.push(json!({
+                "id": b.id,
+                "specId": b.spec.id,
+                "name": b.spec.name,
+                "status": b.status,
+                "started": b.started,
+                "finished": b.finished,
+                "cost": b.cost,
+                "previous": b.previous,
+                "taskId": b.task_id,
+                "sourceRun": b.source_run,
+                "error": b.error,
+                "steps": steps,
+            }));
+        }
+        Ok(list)
+    }
     fn save_batch(&self, b: &Batch) -> Result<()> {
         self.0.db.put(&b.workspace, &format!("flow:{}", b.id), b)?;
         (self.0.emit)("flow", json!(b));
@@ -823,12 +995,161 @@ impl Core {
         b.resumed_at = Some(now());
         self.launch_flow(b, owner)
     }
+
+    pub(crate) fn add_flow_catalog(&self, input: &mut Input) -> Result<()> {
+        let flows = self.0.db.get::<Value>(&input.request.workspace, "flows")?;
+        let catalog: Vec<_> = flows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| {
+                let id = string(item, "id");
+                valid_id(id).ok()?;
+                Some(json!({"id": id, "nome": clip(string(item, "name"), 120)}))
+            })
+            .take(64)
+            .collect();
+        if !catalog.is_empty() {
+            let hint = format!(
+                "\nFluxos salvos deste projeto: {}. Se um deles atender ao pedido, proponha-o com ADE_FLOW: ID em uma linha própria, usando um ID da lista. Só o usuário pode confirmar a execução.\n",
+                json!(catalog)
+            );
+            if input.composed.len() + hint.len() <= 2 * 1024 * 1024 {
+                input.composed.push_str(&hint);
+            }
+        }
+        Ok(())
+    }
+    fn saved_flow(&self, ws: &str, id: &str) -> Result<Spec> {
+        valid_id(id)?;
+        let flows = self.0.db.get::<Value>(ws, "flows")?;
+        let spec = flows
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| string(item, "id") == id)
+            .context("Fluxo salvo não encontrado neste projeto")?;
+        parse_spec(spec)
+    }
+    fn flow_launch(&self, ws: &str, v: &Value) -> Result<Launch> {
+        self.0.db.workspace(ws)?;
+        let saved_id = string(v, "specId");
+        let saved = !saved_id.is_empty();
+        let spec: Spec = if saved {
+            self.saved_flow(ws, saved_id)?
+        } else {
+            parse_spec(&v["spec"])?
+        };
+        order(&spec)?;
+        let id = string(v, "id");
+        let redo = string(v, "step").to_owned();
+        let previous = if id.is_empty() {
+            None
+        } else {
+            let last = self.batch(ws, id)?;
+            ensure!(!last.active(), "Aguarde o fluxo anterior");
+            ensure!(
+                !last.nodes.values().any(|node| node.state == "uncertain"),
+                "Reconcilie os efeitos na retomada do fluxo anterior."
+            );
+            for check in last
+                .spec
+                .steps
+                .iter()
+                .filter_map(|step| step.verification.as_ref())
+            {
+                ensure!(
+                    !spec.steps.iter().any(|step| step.id == check.source)
+                        || spec.steps.iter().any(|step| step
+                            .verification
+                            .as_ref()
+                            .is_some_and(|check_now| check_now.source == check.source)),
+                    "A entrega da etapa {} ainda exige verificação obrigatória",
+                    check.source
+                );
+            }
+            ensure!(
+                last.spec.id == spec.id && spec.steps.iter().any(|s| s.id == redo),
+                "Etapa a repetir inválida"
+            );
+            Some(last)
+        };
+        let source_run = v["sourceRun"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| previous.as_ref().and_then(|b| b.source_run.clone()));
+        let source = source_run.as_deref().map(|id| self.run(id)).transpose()?;
+        if let Some(run) = &source {
+            ensure!(run.workspace == ws, "Execução de origem de outro projeto");
+        }
+        let mut task_id = previous
+            .as_ref()
+            .and_then(|b| b.task_id.clone())
+            .or_else(|| source.as_ref().map(|s| s.effective_task_id().into()));
+        if let Some(requested) = v["taskId"].as_str().filter(|s| !s.is_empty()) {
+            valid_id(requested)?;
+            if let Some(known) = &task_id {
+                ensure!(
+                    known == requested,
+                    "A execução e o fluxo devem pertencer à mesma tarefa"
+                );
+            } else if saved {
+                ensure!(
+                    self.0.db.resolve_task_id(ws, requested)?.as_deref() == Some(requested)
+                        || self.batch_task_id(ws, requested)?.as_deref() == Some(requested),
+                    "Tarefa não encontrada neste projeto"
+                );
+            }
+            task_id = Some(requested.into());
+        }
+        let context = if v["context"].is_null() {
+            previous.as_ref().and_then(|b| b.context.clone())
+        } else {
+            ensure!(saved, "Escolha um fluxo salvo para transferir contexto");
+            Some(parse::<FlowContext>(&v["context"])?).filter(|c| !c.is_empty())
+        };
+        if let Some(c) = &context {
+            ensure!(
+                c.runs.len() <= MAX_CONTEXT_RUNS,
+                "Selecione até {MAX_CONTEXT_RUNS} tentativas"
+            );
+            ensure!(
+                c.sources.len() <= MAX_CONTEXT_SOURCES,
+                "Selecione até {MAX_CONTEXT_SOURCES} documentos"
+            );
+            ensure!(
+                c.instruction.len() <= MAX_INSTRUCTION,
+                "Pedido acima de 8 KiB"
+            );
+            for id in &c.runs {
+                let run = self.run(id)?;
+                ensure!(
+                    run.workspace == ws
+                        && task_id.as_deref() == Some(run.effective_task_id())
+                        && !run.active(),
+                    "Selecione apenas tentativas encerradas desta tarefa"
+                );
+            }
+        }
+        Ok(Launch {
+            spec,
+            redo,
+            previous,
+            task_id,
+            source_run,
+            context,
+        })
+    }
     pub(super) fn flow(&self, action: &str, v: &Value) -> Result<Value> {
         let ws = string(v, "workspace");
         let id = string(v, "id");
         match action {
             "validateFlow" => Ok(json!(order(&parse_spec(&v["spec"])?)?)),
             "flowPreview" => {
+                if !string(v, "specId").is_empty() {
+                    return Ok(self.flow_launch(ws, v)?.preview(self, ws)?.0);
+                }
                 let spec = parse_spec(&v["spec"])?;
                 order(&spec)?;
                 Ok(json!(self.flow_executors(ws, &spec)?))
@@ -956,40 +1277,35 @@ impl Core {
                 gate.lock_shared()?;
                 let _retention = self.retention_lock(ws)?;
                 self.0.db.workspace(ws)?.require_trust()?;
-                let spec = parse_spec(&v["spec"])?;
-                order(&spec)?;
-                let redo = string(v, "step").to_owned();
-                let previous = if id.is_empty() {
-                    None
+                let launch = self.flow_launch(ws, v)?;
+                let confirmed_inputs = if string(v, "specId").is_empty() {
+                    BTreeMap::new()
                 } else {
-                    let last = self.batch(ws, id)?;
-                    ensure!(!last.active(), "Aguarde o fluxo anterior");
+                    let (preview, hashes) = launch.preview(self, ws)?;
                     ensure!(
-                        !last.nodes.values().any(|n| n.state == "uncertain"),
-                        "Reconcilie os efeitos na retomada do fluxo anterior."
+                        preview["token"].as_str() == Some(string(v, "token")),
+                        "O fluxo ou o contexto mudou. Confira uma nova prévia."
                     );
                     ensure!(
-                        last.spec.id == spec.id && spec.steps.iter().any(|s| s.id == redo),
-                        "Etapa a repetir inválida"
+                        preview["steps"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .all(|s| s["blocked"].as_array().is_some_and(Vec::is_empty)),
+                        "Resolva os bloqueios da prévia antes de executar o fluxo"
                     );
-                    for check in last
-                        .spec
-                        .steps
-                        .iter()
-                        .filter_map(|step| step.verification.as_ref())
-                    {
-                        ensure!(
-                            !spec.steps.iter().any(|step| step.id == check.source)
-                                || spec.steps.iter().any(|step| step
-                                    .verification
-                                    .as_ref()
-                                    .is_some_and(|current| current.source == check.source)),
-                            "A entrega da etapa {} ainda exige verificação obrigatória",
-                            check.source
-                        );
-                    }
-                    Some(last)
+                    hashes
                 };
+                let Launch {
+                    spec,
+                    redo,
+                    previous,
+                    task_id,
+                    source_run,
+                    context,
+                } = launch;
+                let batch_id = uid();
+                let task_id = task_id.or_else(|| Some(batch_id.clone()));
                 let mut executors = if spec.version >= 2 {
                     let executors = self.flow_executors(ws, &spec)?;
                     for (id, executor) in &executors {
@@ -1004,7 +1320,7 @@ impl Core {
                     BTreeMap::new()
                 };
                 let batch = Batch {
-                    id: uid(),
+                    id: batch_id,
                     workspace: ws.into(),
                     status: "running".into(),
                     started: now(),
@@ -1030,6 +1346,10 @@ impl Core {
                     redo,
                     cancel_requested: false,
                     resumed_at: None,
+                    task_id,
+                    source_run,
+                    context,
+                    confirmed_inputs,
                 };
                 let owner = self.locked(&format!("flow-{}", batch.id))?;
                 self.launch_flow(batch, owner)
@@ -1175,6 +1495,12 @@ impl Core {
         if changed {
             self.save_batch(b)?;
         }
+        let unreported: f64 = b
+            .nodes
+            .values()
+            .filter(|n| n.state == "cancelled")
+            .map(|n| n.reserved)
+            .sum();
         let mut reserved: f64 = b.nodes.values().map(|n| n.reserved).sum();
         if let Some(max) = b.spec.max_cost {
             ensure!(b.cost <= max, "Orçamento do fluxo excedido");
@@ -1231,15 +1557,26 @@ impl Core {
                 .iter()
                 .map(|d| (&d.fingerprint, d.state == "failed"))
                 .collect::<Vec<_>>();
-            let mut req = step.task.clone();
-            req.workspace = b.workspace.clone();
-            let task_key = sha(&if let Some(executor) = &b.nodes[&step.id].executor
+            let mut req = step_request(step, &b.workspace, b.context.as_ref());
+            if should && let Some(expected) = b.confirmed_inputs.get(&step.id) {
+                let input = self.flow_input(step, req.clone(), &b.spec)?;
+                ensure!(
+                    &input_hash(&input)? == expected,
+                    "O contexto confirmado da etapa {} mudou. Abra uma nova prévia.",
+                    step.name
+                );
+            }
+            let key = if let Some(executor) = &b.nodes[&step.id].executor
                 && !step.reviews_transfer()
             {
                 serde_json::to_vec(&(step, &upstream, &executor.fingerprint))?
             } else {
                 serde_json::to_vec(&(step, &upstream))?
-            });
+            };
+            let task_key = match b.context.as_ref().filter(|_| step.after.is_empty()) {
+                Some(context) => sha(&serde_json::to_vec(&(&key, context))?),
+                None => sha(&key),
+            };
             let inputs = deps
                 .iter()
                 .filter_map(|d| d.run.clone())
@@ -1278,6 +1615,7 @@ impl Core {
                     req.inputs.push(failed.clone());
                 }
             }
+            req.task_id.clone_from(&b.task_id);
             let input = if step.reviews_transfer() {
                 match self.flow_input(step, req, &b.spec) {
                     Ok(input) => input,
@@ -1428,6 +1766,12 @@ impl Core {
                     "Orçamento insuficiente para a etapa {}",
                     step.id
                 );
+                if allocation + b.cost + unreported > max + 1e-10 {
+                    node.state = "failed".into();
+                    node.error =
+                        Some("Orçamento indisponível após cancelamento com custo pendente.".into());
+                    continue;
+                }
                 if allocation + b.cost + reserved > max + 1e-10 {
                     continue;
                 }
@@ -1464,6 +1808,7 @@ impl Core {
                     transfer,
                     delivery_managed: delivery_sources.contains(step.id.as_str()),
                     verification,
+                    task_id: b.task_id.clone(),
                     ..Origin::default()
                 },
             )?;
@@ -1487,6 +1832,8 @@ impl Core {
                 .any(|n| matches!(n.state.as_str(), "failed" | "invalid" | "interrupted"))
             {
                 "failed"
+            } else if b.nodes.values().any(|n| n.state == "cancelled") {
+                "cancelled"
             } else {
                 "completed"
             }
@@ -1508,5 +1855,116 @@ impl Core {
             self.save_batch(b)?;
         }
         Ok(!b.active())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(id: &str, after: &[&str], condition: &str, approval: bool) -> Step {
+        Step {
+            id: id.into(),
+            name: id.into(),
+            after: after.iter().map(|s| (*s).into()).collect(),
+            condition: condition.into(),
+            approval,
+            attempts: 1,
+            timeout: None,
+            required_tools: vec![],
+            acceptance: vec![],
+            transfer: BTreeMap::new(),
+            verification: None,
+            task: Request {
+                prompt: format!("Executar {id}"),
+                runtime: "claude".into(),
+                mode: Mode::Read,
+                ..Request::default()
+            },
+        }
+    }
+
+    fn spec(steps: Vec<Step>) -> Spec {
+        Spec {
+            id: "fluxo-teste".into(),
+            name: "Fluxo de teste".into(),
+            version: 1,
+            timeout: 300,
+            max_cost: None,
+            max_concurrent_steps: None,
+            max_delegation_depth: None,
+            steps,
+        }
+    }
+
+    #[test]
+    fn validates_diamond_dag_and_rejects_cycles_and_missing_deps() -> Result<()> {
+        let valid = spec(vec![
+            step("planejamento", &[], "success", false),
+            step("backend", &["planejamento"], "success", false),
+            step("frontend", &["planejamento"], "success", false),
+            step("testes", &["backend", "frontend"], "success", false),
+            step("revisao-humana", &["testes"], "success", true),
+        ]);
+        let ordered = order(&valid)?;
+        assert_eq!(ordered[0], "planejamento");
+        assert_eq!(ordered[4], "revisao-humana");
+
+        let cycle = spec(vec![
+            step("a", &["b"], "success", false),
+            step("b", &["a"], "success", false),
+        ]);
+        assert!(
+            order(&cycle)
+                .unwrap_err()
+                .to_string()
+                .contains("Ciclo de dependências no fluxo")
+        );
+
+        let self_loop = spec(vec![step("a", &["a"], "success", false)]);
+        assert!(
+            order(&self_loop)
+                .unwrap_err()
+                .to_string()
+                .contains("Ciclo de dependências no fluxo")
+        );
+
+        let missing = spec(vec![step("a", &["inexistente"], "success", false)]);
+        assert!(
+            order(&missing)
+                .unwrap_err()
+                .to_string()
+                .contains("Dependência desconhecida")
+        );
+
+        let bad_failure = spec(vec![step("a", &[], "failure", false)]);
+        assert!(
+            order(&bad_failure)
+                .unwrap_err()
+                .to_string()
+                .contains("Condição de falha exige dependências")
+        );
+
+        // Legacy minimal JSON compatibility
+        let legacy: Spec = serde_json::from_str(
+            r#"{
+              "id":"legado",
+              "name":"Fluxo legado",
+              "version":1,
+              "timeout":60,
+              "maxCost":null,
+              "steps":[{
+                "id":"etapa-1",
+                "name":"Etapa 1",
+                "after":[],
+                "condition":"success",
+                "approval":false,
+                "attempts":1,
+                "task":{"prompt":"Analisar","runtime":"claude","mode":"read"}
+              }]
+            }"#,
+        )?;
+        assert_eq!(order(&legacy)?, vec!["etapa-1"]);
+        Ok(())
     }
 }

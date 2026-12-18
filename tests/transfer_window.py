@@ -18,8 +18,11 @@ def exercise(driver, path):
     cli("saveState", workspace=ws, key="flows", data=[spec])
     driver.start()
     driver.click('nav [title="Fluxos"]')
+    driver.click(f'[data-flow="{spec["id"]}"]')
+    driver.click(".config-scroll .flow-advanced summary")
     driver.wait("document.body.innerText.includes('Por padrão, nenhuma saída')")
     driver.button("Executar fluxo")
+    driver.button("Confirmar e executar")
     driver.button("Revisar transferência")
     driver.wait("document.querySelector('.context-preview')?.innerText.includes('Documento revisável')")
     driver.wait("document.querySelector('.context-preview')?.innerText.includes('Resposta B')")
@@ -28,10 +31,11 @@ def exercise(driver, path):
     state = flow_wait(driver.call, ws, batch, "review", "completed")
     target = state["nodes"]["review"]["run"]
     origin = state["nodes"]["a"]["run"]
-    origin_session = driver.call("run", id=origin)["session"]
-    driver.call("sessionEdit", workspace=ws, id=origin_session, patch={"archived": True})
+    origin_task = driver.call("run", id=origin)["taskId"]
+    driver.call("sessionEdit", workspace=ws, id=origin, patch={"archived": True})
     driver.wait("document.querySelectorAll('.node-info .status.completed').length === 3")
-    driver.js("Array.from(document.querySelectorAll('.node-info .status.completed')).at(-1).click()")
+    driver.click('[data-step="review"] > button')
+    driver.button("Abrir conversa")
     driver.wait("document.querySelector('.run-lineage')?.innerText.includes('Documentos')")
     driver.wait(f"document.querySelector('.thread-head')?.innerText.includes({target[:8]!r})")
     driver.button(f"Entrada da etapa · first · {origin[:8]}")
@@ -39,7 +43,8 @@ def exercise(driver, path):
     driver.wait(
         f"document.querySelector('.run-lineage')?.innerText.includes({('Etapa que recebeu esta tentativa · receiver · ' + target[:8])!r})"
     )
-    assert driver.call("sessions", workspace=ws, scope="archived")["sessions"][0]["run"]["id"] == origin
+    archived = driver.call("sessions", workspace=ws, scope="archived")["sessions"]
+    assert any(item["taskId"] == origin_task and item["archived"] for item in archived)
     driver.wait(
         "document.querySelector('.thread-head')?.innerText.includes('first')"
     )
@@ -55,10 +60,10 @@ def exercise(driver, path):
         for i in range(150):
             fixture = f"page-fixture-{i}"
             db.execute(
-                """INSERT INTO runs
-                   SELECT ?,workspace,?,status,created+1,json_set(data,'$.id',?,'$.session',?)
+                """INSERT INTO runs (id,workspace,session,status,created,data,task_id)
+                   SELECT ?,workspace,?,status,created+1,json_set(data,'$.id',?,'$.session',?,'$.taskId',?),?
                    FROM runs WHERE id=?""",
-                (fixture, fixture, fixture, fixture, target),
+                (fixture, fixture, fixture, fixture, fixture, fixture, target),
             )
     assert origin not in {run["id"] for run in cli("runs", workspace=ws, limit=150)}
     driver.start()

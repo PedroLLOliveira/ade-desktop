@@ -485,8 +485,139 @@ const {createInterface}=require('readline');
         print("OK CLI: seleção por origem, bloqueios, transferência, integração e reaproveitamento")
 
 
+def exercise_proposal_continuation(path):
+    root0 = path / "orbita"
+    root1 = path / "outro"
+    repo(
+        root0,
+        {
+            "orbita.mjs": "export const ORBITA = 1;\n",
+            "obsoleto.txt": "remover\n",
+        },
+    )
+    repo(root1, {"cliente.txt": "raiz 1\n"})
+
+    with Client(path) as c:
+        ws = c.call("open", roots=[str(root0), str(root1)], name="Proposta")["id"]
+        c.call("trust", workspace=ws, trusted=True)
+        cfg = c.call("workspace", workspace=ws)["config"]
+        cfg["adapters"] = [
+            adapter(
+                "maker",
+                """fs.mkdirSync('src',{recursive:true});
+                fs.writeFileSync('src/limite.mjs','export const limite = v => v > 0;\\n');
+                fs.writeFileSync('orbita.mjs','export const ORBITA = 2;\\n');
+                fs.unlinkSync('obsoleto.txt');
+                console.log('Proposta 1 criada');""",
+            ),
+            adapter(
+                "follower",
+                """const content = fs.readFileSync('src/limite.mjs','utf8');
+                if(!content.includes('v > 0')) throw Error('Arquivo proposto ausente');
+                if(fs.existsSync('obsoleto.txt')) throw Error('Exclusão perdida');
+                fs.writeFileSync('src/limite.mjs','export const validarAltitude = v => Number.isFinite(v) && v >= 0;\\n');
+                console.log('Proposta 2 atualizada');""",
+            ),
+        ]
+        cfg["agents"] = [
+            {"name": a["name"], "id": a["id"], "runtime": a["id"]}
+            for a in cfg["adapters"]
+        ]
+        c.call("saveConfig", workspace=ws, config=cfg)
+
+        first = c.call(
+            "start",
+            workspace=ws,
+            agent="maker",
+            mode="isolated",
+            root=0,
+            prompt="Criar src/limite.mjs",
+        )["id"]
+        assert c.terminal(first)["status"] == "completed"
+
+        # Original intacto antes de continuar
+        assert not (root0 / "src/limite.mjs").exists()
+        assert (root0 / "obsoleto.txt").exists()
+
+        # Tentativa de outra raiz deve falhar
+        try:
+            c.call("proposalCheck", workspace=ws, id=first, root=1)
+            raise AssertionError("proposalCheck aceitou outra raiz")
+        except RuntimeError:
+            pass
+
+        check = c.call("proposalCheck", workspace=ws, id=first, root=0)
+        assert check["available"] and not check["expired"] and not check["requiresDecision"]
+
+        child = c.call(
+            "start",
+            workspace=ws,
+            agent="follower",
+            mode="isolated",
+            root=0,
+            previous=first,
+            proposalFrom=first,
+            proposalVersion=check["version"],
+            proposalConflict="fail",
+            prompt="Aceitar zero e validar NaN",
+        )["id"]
+        end_child = c.terminal(child)
+        assert end_child["status"] == "completed", end_child
+        assert end_child["proposalFrom"] == first
+
+        # Original continua intacto e pai permanece acessível
+        assert not (root0 / "src/limite.mjs").exists()
+        assert "v > 0" in c.call("diff", id=first, path="src/limite.mjs")["after"]
+
+        # Filha preserva adição atualizada, edição e exclusão
+        changes = {item["path"]: item["kind"] for item in c.call("changes", id=child)}
+        assert changes == {
+            "src/limite.mjs": "added",
+            "orbita.mjs": "modified",
+            "obsoleto.txt": "deleted",
+        }, changes
+
+        # Conflito no original exige decisão
+        (root0 / "orbita.mjs").write_text("export const ORBITA = 999;\n")
+        conflict_check = c.call("proposalCheck", workspace=ws, id=first, root=0)
+        assert conflict_check["requiresDecision"]
+        assert conflict_check["conflicts"][0]["path"] == "orbita.mjs"
+
+        try:
+            c.call(
+                "start",
+                workspace=ws,
+                agent="follower",
+                mode="isolated",
+                root=0,
+                previous=first,
+                proposalFrom=first,
+                proposalConflict="fail",
+                prompt="Sem decidir conflito",
+            )
+            raise AssertionError("start sem decisão aceitou conflito")
+        except RuntimeError:
+            pass
+
+        kept = c.call(
+            "start",
+            workspace=ws,
+            agent="follower",
+            mode="isolated",
+            root=0,
+            previous=first,
+            proposalFrom=first,
+            proposalConflict="keepProposal",
+            prompt="Manter proposta em conflito",
+        )["id"]
+        assert c.terminal(kept)["status"] == "completed"
+        print("OK continuação de proposta isolada, outra raiz, conflito e preservação do original")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ade-contract-") as tmp:
         exercise(Path(tmp))
     with tempfile.TemporaryDirectory(prefix="ade-transfer-") as tmp:
         transfer_contract(Path(tmp))
+    with tempfile.TemporaryDirectory(prefix="ade-contract-prop-") as tmp:
+        exercise_proposal_continuation(Path(tmp))

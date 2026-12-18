@@ -412,8 +412,23 @@ impl Core {
                 .unwrap_or_default();
             if executable == "gdb" || executable.starts_with("gdb-") || executable.ends_with("-gdb")
             {
-                setup.await?;
-                server.request("launch", options).await?;
+                match setup.await {
+                    Ok(()) => {
+                        server.request("launch", options).await?;
+                    }
+                    Err(error)
+                        if error.to_string().starts_with(
+                            "DAP configurationDone: \"launch or attach not specified\"",
+                        ) =>
+                    {
+                        // Newer GDB waits for configurationDone before answering launch.
+                        tokio::try_join!(
+                            server.request("launch", options),
+                            server.request("configurationDone", json!({})),
+                        )?;
+                    }
+                    Err(error) => return Err(error),
+                }
             } else {
                 tokio::try_join!(server.request("launch", options), setup)?;
             }

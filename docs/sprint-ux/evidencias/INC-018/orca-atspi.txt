@@ -1,0 +1,12 @@
+Orca 50.3 · AT-SPI2 2.60.4 · sessão Xvfb isolada
+AT-SPI: button Ir para o conteúdo principal
+AT-SPI: button Experimentar o ADE sem chave Órbita · roteiro local com Node.js
+AT-SPI: entry Buscar configurações
+AT-SPI: entry Filtrar opções
+AT-SPI: button Buscar arquivos e comandos
+Orca: foco e pedidos de fala confirmados no log da sessão
+
+SPEECH DISPATCHER: Speaking 'Ir para o conteúdo principal' as string
+SPEECH DISPATCHER: Speaking 'Experimentar o ADE sem chave Órbita · roteiro local com Node.js' as string
+SPEECH DISPATCHER: Speaking 'Buscar configurações' as string
+SPEECH DISPATCHER: Speaking 'Filtrar opções' as string

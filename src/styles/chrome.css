@@ -5,7 +5,7 @@
   align-items: center;
   justify-content: space-between;
   position: relative;
-  background: #181b1e;
+  background: var(--bar);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   padding: 0 7px 0 10px;
@@ -24,7 +24,7 @@
 .titlebar .divider {
   height: 17px;
   width: 1px;
-  background: #383d42;
+  background: var(--line);
   margin: 0 7px;
   flex-shrink: 0;
 }
@@ -59,7 +59,7 @@
   font-size: 12px;
   padding: 6px 7px;
   min-width: 0;
-  color: #bcc6ce;
+  color: var(--muted);
   gap: 8px;
 }
 .workspace-switch span {
@@ -68,14 +68,14 @@
   white-space: nowrap;
 }
 .command-toggle {
-  height: 28px;
+  height: var(--control-small-height);
   width: clamp(230px, 29vw, 480px);
   position: absolute;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  background: #1e2226;
-  border: 1px solid #33393f;
+  background: var(--surface);
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   font-size: 12px;
   justify-content: flex-start;
@@ -92,14 +92,14 @@
 .title-right .icon-button {
   height: 29px;
   width: 29px;
-  color: #85919c;
+  color: var(--muted);
 }
 .title-right .icon-button.on {
   color: #d3dbe2;
 }
 .title-right .icon-button.close:hover {
-  background: #b64250;
-  color: white;
+  background: var(--danger-hover);
+  color: var(--red);
 }
 .statusbar {
   display: flex;
@@ -107,8 +107,8 @@
   justify-content: space-between;
   height: 25px;
   flex-shrink: 0;
-  font-size: 11px;
-  color: #a4afba;
+  font-size: var(--text-small);
+  color: var(--muted);
   background: var(--bar);
   border-top: 1px solid var(--line);
   gap: 4px;
@@ -174,13 +174,17 @@
 .rail {
   width: 51px;
   border-right: 1px solid var(--line);
-  background: #15181b;
+  background: var(--bar);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 10px 0 8px;
+  gap: var(--field-gap);
+  padding: var(--space-2) 0;
+  overflow-y: auto;
+}
+.rail > * {
+  flex-shrink: 0;
 }
 .rail > div {
   position: relative;
@@ -190,14 +194,14 @@
   width: 36px;
   border-radius: 7px;
   position: relative;
-  color: #88939f;
+  color: var(--muted);
 }
 .rail .icon-button svg {
   stroke-width: 1.65;
 }
 .rail .icon-button.selected {
   color: var(--mint);
-  background: #61dbb912;
+  background: var(--mint-soft);
 }
 .rail .icon-button.selected:before {
   content: '';
@@ -229,11 +233,11 @@
   margin: 4px 0;
   width: 22px;
   height: 1px;
-  background: #343a40;
+  background: var(--line);
 }
 .welcome {
   flex: 1;
-  background: radial-gradient(ellipse 80% 85% at 67% 0%, #1a262857, transparent 78%), #121518;
+  background: radial-gradient(ellipse 80% 85% at 67% 0%, #1a262857, transparent 78%), var(--bg);
   position: relative;
   display: flex;
   padding: 44px 40px 58px;
@@ -342,7 +346,7 @@
   min-width: 0;
 }
 .welcome h2 {
-  font-size: 13px;
+  font-size: var(--text-heading);
   margin-bottom: 16px;
   letter-spacing: 0.05px;
   color: #cdd5dd;
@@ -503,4 +507,90 @@
   .rail .icon-button {
     height: 33px;
   }
+}
+
+.navigation-history {
+  gap: 0;
+  flex-shrink: 0;
+}
+
+.navigation-history .icon-button {
+  width: 26px;
+}
+
+.title-left {
+  max-width: 34vw;
+}
+.title-right .divider {
+  margin-inline: var(--space-1);
+}
+
+.shortcut-edit {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding: var(--space-2) 0 var(--space-3);
+  z-index: 1;
+}
+
+@media (max-width: 960px) {
+  .command-toggle {
+    position: static;
+    transform: none;
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .command-toggle kbd {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .titlebar {
+    gap: 4px;
+  }
+  .title-left {
+    max-width: none;
+  }
+  .titlebar .divider,
+  .command-toggle > span {
+    display: none;
+  }
+  .command-toggle {
+    flex: 0 0 30px;
+    justify-content: center;
+    padding: 0;
+  }
+  .statusbar {
+    min-height: 25px;
+    height: auto;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .statusbar > button,
+  .statusbar .select select {
+    min-height: 24px;
+  }
+  .welcome {
+    padding-inline: var(--space-4);
+  }
+  .welcome-hero .hero-graphic {
+    display: none;
+  }
+}
+.skip-content {
+  position: absolute;
+  z-index: 30;
+  top: var(--space-2);
+  left: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  color: var(--text);
+  transform: translateY(-200%);
+}
+.skip-content:focus {
+  transform: none;
 }
