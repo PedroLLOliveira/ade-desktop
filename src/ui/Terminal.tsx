@@ -37,6 +37,11 @@ export default function Terminal({ session, active }: { session: TerminalSession
     const fit = new FitAddon()
     terminal.loadAddon(fit)
     terminal.open(host.current!)
+    terminal.textarea?.setAttribute('aria-label', 'Entrada do terminal')
+    terminal.textarea?.setAttribute(
+      'aria-description',
+      'Para sair do terminal, pressione Escape e depois Tab ou Shift Tab.',
+    )
     const id = session.id
     let disposed = false,
       started = false,
@@ -56,7 +61,16 @@ export default function Terminal({ session, active }: { session: TerminalSession
     terminal.onResize(({ cols, rows }) => {
       if (started && !exited) void call('ptyResize', { id, cols, rows }).catch(fail)
     })
+    let tabEscape = 0
     terminal.attachCustomKeyEventHandler((e) => {
+      if (e.type === 'keydown') {
+        if (e.key === 'Escape') tabEscape = performance.now() + 2000
+        else if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
+          const leave = (e.key === 'Tab' || e.code === 'Tab') && performance.now() < tabEscape
+          tabEscape = 0
+          if (leave) return false
+        }
+      }
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'c') {
         if (e.type === 'keydown') void navigator.clipboard.writeText(terminal.getSelection()).catch(fail)
         return false

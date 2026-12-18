@@ -11,16 +11,18 @@ Execute `node --test` na raiz. O projeto não requer instalação de dependênci
 
 ## Faça uma revisão local com Node.js
 
-1. Leia `.ade/demo.mjs`. O roteiro executa uma tarefa fixa, sem modelo ou chave.
-2. Em **Configurações → Workspace → Arquivo versionável**, escolha **Importar e revisar**.
-   Confira `.ade/config.json` e aplique a configuração no exemplo.
-3. Abra uma tarefa com **Ctrl L**, selecione **Órbita · Testes de limite**, perfil
-   **Contrato orbital**, ambiente **Local** e modo **Cópia isolada**.
-4. Peça **Teste uma altitude negativa**. Confira **Ver contexto**. Autorize o
-   exemplo se concordar com os comandos e inicie a execução.
-5. Na conversa, confira o comando `node --test` e clique em **Permitir uma vez**.
-6. Em **Revisão**, examine `tests/limites.test.mjs`, confira o resultado dos
-   quatro testes e selecione o trecho que deseja aplicar. O exercício preserva arquivos existentes.
+No ADE, abra **Experimentar o ADE sem chave**. O exemplo usa Node.js no `PATH` e um roteiro fixo. O guia guarda a etapa atual por projeto.
+
+1. Conheça o editor com `src/orbita.mjs` e `docs/contrato.md`.
+2. Escolha **Importar e revisar roteiro**. Confira a configuração e use **Preparar tarefa local** para selecionar o agente Órbita, o perfil Contrato orbital e a cópia isolada. Veja o contexto e autorize o projeto se concordar. Depois inicie a tarefa.
+3. Acompanhe a execução e autorize `node --test` com **Permitir uma vez**.
+4. Use **Pedir ajuste** após a primeira tentativa. Peça **Inclua um teste para altitude infinita** e execute a nova tentativa a partir da proposta.
+5. Abra a revisão e compare as propostas de `tests/limites.test.mjs`.
+6. Comente uma linha da proposta com **Cubra altitude NaN**. Selecione o comentário em **Solicitar ajustes à IA** e confirme o envio ao roteiro local.
+7. Confira a proposta corrigida e escolha **Aprovar e gravar** na confirmação.
+8. Abra o terminal do Órbita e execute `node --test` para conferir os seis testes após a gravação.
+
+Quando aberto pelo ADE, o projeto também inclui `.ade/tutorial.json` e `.ade/tutorial.mjs`. O roteiro cria o teste inicial em uma cópia e só altera versões que ele próprio gera. O exercício básico `.ade/config.json` com `.ade/demo.mjs` continua disponível para uso pela CLI.
 
 
 ## Canteiro de Obras

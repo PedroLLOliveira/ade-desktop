@@ -3,6 +3,7 @@ mod api;
 pub mod backup;
 mod context;
 mod delivery;
+mod diff_review;
 mod eval_suite;
 mod evaluation;
 mod files;
@@ -15,6 +16,7 @@ mod interaction;
 mod jobs;
 mod process;
 mod protocol;
+mod provider_test;
 mod remote;
 mod resources;
 mod runtime;
@@ -96,7 +98,7 @@ struct Inner {
     terminals: Mutex<HashMap<String, terminal::Terminal>>,
     scheduling: Mutex<()>,
     flow_guard: Mutex<()>,
-    redirects: Mutex<HashMap<String, Vec<String>>>,
+    redirects: Mutex<HashMap<String, jobs::Redirects>>,
     protocols: Mutex<HashMap<String, Arc<protocol::Server>>>,
     web_previews: Mutex<HashMap<String, web_preview::Preview>>,
 }

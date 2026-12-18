@@ -179,10 +179,8 @@ impl Job {
         let mut tokens = Some(0u64);
         let mut retries = 0;
         for turn in 1..=agent.turns {
-            if let Some(redirects) = lock(&self.core.0.redirects).remove(&self.id) {
-                for text in redirects {
-                    messages.push(json!({"role":"user","content":text}));
-                }
+            for text in self.redirects_for_turn() {
+                messages.push(json!({"role":"user","content":text}));
             }
             let mut body = json!({"model":agent.model,"stream":true,"messages":messages,"max_tokens":agent.max_tokens,"stream_options":{"include_usage":true}});
             if !tools.definitions.is_empty() {
@@ -255,6 +253,9 @@ impl Job {
                 ))
                 .await;
             };
+            if response.status().is_success() {
+                self.redirects_delivered(turn)?;
+            }
             let response = self.completion(response).await?;
             match response.usage {
                 Some((input, output)) => {
@@ -276,8 +277,7 @@ impl Job {
                 );
             }
             if response.calls.is_empty() {
-                let pending = lock(&self.core.0.redirects).contains_key(&self.id);
-                if !pending {
+                if turn == agent.turns || !self.continue_for_redirects() {
                     return Ok(response.text);
                 }
                 messages.push(json!({"role":"assistant","content":response.text}));
@@ -292,7 +292,7 @@ impl Job {
                 );
                 let args: Value = serde_json::from_str(&call.args)?;
                 self.tool_event(
-                    json!({"id":call.id,"name":call.name,"input":clip(&call.args,4096)}),
+                    json!({"id":call.id,"name":call.name,"path":args["path"],"input":clip(&call.args,4096)}),
                 )?;
                 let value = match tools.call(self, &call.name, args).await {
                     Ok(v) => clip(&v.to_string(), 65536),

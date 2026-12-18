@@ -38,6 +38,11 @@ ADE_BIN=target/debug/ade ADE_APP=target/debug/ade-desktop \
 ```
 
 Para reproduzir a falha, use uma cópia da base e aplique nela apenas a alteração de `tests/canteiro_window.py` do commit do piloto. Depois aplique a alteração de `src/ui/common.tsx` e repita. A validação desta mudança usou a janela Linux e executores locais controlados, sem credenciais de provedores. O roteiro completo de leitores de tela, composição de texto e outros sistemas segue na #19.
+## Versão publicada e código local
+
+- **Versão de referência desta integração:** ADE Desktop 0.5.0. A sprint de experiência está em validação local.
+- **Referência local em desenvolvimento:** versão `0.5.0` nos cinco manifestos conferidos por `npm run check:version`, desenvolvida localmente na branch `feat/interacoes-no-chat`.
+- **Como distinguir as origens:** o pacote publicado instala `/usr/bin/ade-desktop` e `/usr/bin/ade`; o script `./scripts/start-linux.sh` escolhe entre binário local (`artifacts/ade-desktop` ou `target/release/ade-desktop`) e código em desenvolvimento (`npm run desktop`), imprimindo origem, caminho e versão antes de abrir a janela e alertando divergência com os manifestos. Use `--dry-run` para inspecionar e `--dev` para forçar o código em desenvolvimento.
 
 ## ADE 0.4.0
 
@@ -164,7 +169,7 @@ ADE_STRESS=1 xvfb-run -a -s "-screen 0 1600x1000x24" python3 -u tests/performanc
 
 ## Distribuir
 
-- **Linux.** `npm run package:linux` compila primeiro a CLI e depois a janela, gerando o `.deb` com ambos os executáveis. O script `scripts/start-linux.sh` aceita o binário local sem instalação.
+- **Linux.** `npm run package:linux` compila primeiro a CLI e depois a janela, gerando o `.deb` com ambos os executáveis. O script `scripts/start-linux.sh` aceita o binário local sem instalação, exibe origem, caminho e versão comparada aos manifestos, alerta divergências e aceita `--dev` e `--dry-run`.
 - **Windows.** Em um host Windows com a cadeia nativa do Tauri, use `npm run package:native`. Para a compilação cruzada em Linux, prepare o alvo Rust `x86_64-pc-windows-gnu`, MinGW-w64 e NSIS e rode `npm run package:windows`. O empacotador do Tauri pode baixar componentes adicionais. [Guia de instaladores Windows do Tauri](https://v2.tauri.app/distribute/windows-installer/).
 - **macOS.** O projeto configura o aplicativo e o DMG via `npm run package:native` em macOS. O ambiente Linux desta entrega não dispõe do SDK Apple nem de uma máquina Mac para compilar, assinar, notarizar ou testar esses pacotes.
 - **Arquivos de entrega.** O workflow fixa `vX.Y.Z` no commit selecionado de `main` antes de iniciar os builds nativos. O ZIP usa os blobs dessa tag, valida os manifestos extraídos e compara bytes e inventário em duas montagens limpas. A publicação passa por um rascunho cujos ativos são baixados e verificados novamente antes de ficarem públicos.

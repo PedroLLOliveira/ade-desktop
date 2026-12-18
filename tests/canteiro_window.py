@@ -194,10 +194,8 @@ def allow_check(client, title):
 
 
 def allow_window_check(driver):
-    driver.wait("Array.from(document.querySelectorAll('.node-info .status')).some(b=>b.textContent.includes('Aguardando permissão'))")
-    driver.js("Array.from(document.querySelectorAll('.node-info .status')).find(b=>b.textContent.includes('Aguardando permissão')).click()")
+    driver.button("Ver decisão pendente")
     driver.button("Permitir uma vez")
-    driver.click('nav [title="Fluxos"]')
 
 
 def cli_contract(path):
@@ -290,7 +288,8 @@ def window(driver):
     until(exported.exists, "A exportação não foi gravada")
     spec = json.loads(exported.read_text())
     assert spec["id"].startswith("canteiro-") and spec["id"] != "canteiro-orbita"
-    driver.button("Novo")
+    driver.button("Todos os fluxos")
+    driver.button("Descartar")
     driver.js("""
     const input = document.querySelector('input[type=file]');
     const data = new DataTransfer();
@@ -300,7 +299,9 @@ def window(driver):
     """, json.dumps(spec))
     driver.wait("document.querySelectorAll('.step-node').length === 3")
     driver.button("Salvar")
+    driver.wait("Array.from(document.querySelectorAll('button')).some(b=>!b.disabled && b.textContent.trim()==='Executar fluxo')")
     driver.button("Executar fluxo")
+    driver.button("Confirmar e executar")
     driver.button("Revisar transferência")
     driver.button("Aprovar e enviar")
     allow_window_check(driver)
@@ -318,14 +319,15 @@ def window(driver):
     driver.button("Revisar entrega")
     driver.wait("document.body.innerText.includes('Verificação obrigatória da entrega não foi concluída')")
     driver.wait("document.querySelector('.diff-tools .primary')?.disabled")
+    driver.button("Voltar à tarefa")
     driver.click('nav [title="Fluxos"]')
+    driver.button("Editar fluxo")
     driver.js("""
     Array.from(document.querySelectorAll('.step-node > button'))
       .find(button=>button.innerText.includes('Servente')).click()
     """)
     driver.text('select[aria-label="Runtime da etapa"]', "canteiro-servente")
-    selector = ".step-node:has(.status.failed) [title='Reexecutar etapa']"
-    driver.click(selector)
+    driver.button("Reexecutar etapa")
     driver.button("Revisar transferência")
     driver.button("Aprovar e enviar")
     allow_window_check(driver)
@@ -334,6 +336,8 @@ def window(driver):
     for source in ("engenheiro", "pedreiro"):
         assert done["nodes"][source]["state"] == "reused"
         assert done["nodes"][source]["run"] == failed["nodes"][source]["run"]
+    delivery = driver.call("deliveryStatus", id=done["nodes"]["pedreiro"]["run"])
+    assert not delivery["error"], delivery
     driver.button("Revisar entrega")
     driver.wait("document.querySelector('.checks')?.innerText.includes('node --test')")
     driver.wait("!!document.querySelector('.diff-row.plus')")

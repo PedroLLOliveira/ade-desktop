@@ -112,6 +112,36 @@ export interface Config {
   policy: Policy
 }
 export type Mode = 'read' | 'isolated' | 'direct'
+export type TaskIntent = 'ask' | 'plan' | 'implement' | 'review' | 'flow'
+export type ProposalConflictPolicy = 'fail' | 'keepProposal' | 'preferOriginal'
+export interface ProposalConflict {
+  path: string
+  kind: string
+  reason: string
+  base: string | null
+  original: string | null
+  proposal: string | null
+}
+export interface ProposalCheck {
+  runId: string
+  taskId: string
+  workspace: string
+  root: number
+  available: boolean
+  expired: boolean
+  reason: string | null
+  version: string
+  versionMismatch: boolean
+  baseHead: string | null
+  currentHead: string | null
+  changes: ChangedFile[]
+  conflicts: ProposalConflict[]
+  autoMerged: string[]
+  alreadyApplied: string[]
+  dirtyConflicts: string[]
+  dirtyOther: string[]
+  requiresDecision: boolean
+}
 export interface EditorExcerpt {
   path: string
   text: string
@@ -134,9 +164,38 @@ export interface WebCapture {
   element: string | null
   logs: string[] | null
 }
+
+export interface ReviewCommentReplyInput {
+  id: string
+  author: string
+  authorKind: CommentAuthorKind
+  text: string
+  ts: number
+}
+export interface ReviewCommentInput {
+  id: string
+  runId: string
+  path: string
+  version: string
+  scope: CommentScope
+  side: CommentSide | null
+  line: number | null
+  endLine: number | null
+  author: string
+  authorKind: CommentAuthorKind
+  snippet?: string | null
+  text: string
+  replies: ReviewCommentReplyInput[]
+}
 export interface TaskRequest {
   webEvidence?: WebSelection
   webApproval?: string
+  intent?: TaskIntent
+  taskId?: string
+  proposalFrom?: string
+  proposalVersion?: string
+  proposalConflict?: ProposalConflictPolicy
+  reviewComments?: string[]
   excerpt?: EditorExcerpt
   handoff?: 'full' | 'answer' | 'resultAndChecks'
   workspace: string
@@ -172,6 +231,7 @@ export interface Composed {
   capabilities: Record<string, boolean | null>
   blocked: string[]
   nativeId: string | null
+  reviewComments?: ReviewCommentInput[]
 }
 export type Status =
   | 'queued'
@@ -189,6 +249,7 @@ export interface Run {
   replayedFrom?: string | null
   id: string
   session: string
+  taskId?: string | null
   workspace: string
   root: number
   prompt: string
@@ -205,6 +266,7 @@ export interface Run {
   attempt: number
   parent: string | null
   previous: string | null
+  proposalFrom?: string | null
   nativeId: string | null
   base: string | null
   error: string | null
@@ -252,11 +314,47 @@ export interface Hunk {
   start: number
   lines: HunkLine[]
 }
-export interface Comment {
-  version: string
-  line: number
+export type CommentScope = 'file' | 'line' | 'range'
+export type CommentSide = 'old' | 'new'
+export type CommentAuthorKind = 'user' | 'agent' | 'system'
+export type CommentDelivery = 'pending' | 'sent'
+export type CommentResolution = 'open' | 'resolved'
+export type CommentStatus = 'pending' | 'sent' | 'resolved'
+export interface CommentReply {
+  id: string
+  author: string
+  authorKind: CommentAuthorKind
   text: string
   ts: number
+}
+export interface Comment {
+  id: string
+  runId?: string
+  path?: string
+  version: string
+  scope: CommentScope
+  side: CommentSide | null
+  line: number | null
+  endLine: number | null
+  author: string
+  authorKind: CommentAuthorKind
+  text: string
+  snippet?: string | null
+  delivery: CommentDelivery
+  sentAt?: number | null
+  sentRunId?: string | null
+  resolution: CommentResolution
+  resolvedAt?: number | null
+  resolvedBy?: string | null
+  status: CommentStatus
+  ts: number
+  updatedAt?: number | null
+  legacy?: boolean
+  visibility?: 'batch' | 'private' | null
+  outdated?: boolean
+  currentVersion?: string | null
+  inFlightRunId?: string | null
+  replies: CommentReply[]
 }
 export interface FileDiff {
   path: string
@@ -313,8 +411,167 @@ export interface Git {
   tree?: string
 }
 export type Page = 'editor' | 'agents' | 'runs' | 'review' | 'lab' | 'flows' | 'settings'
+export type WorkbenchPanel = 'editor' | 'sidebar' | 'assistant' | 'bottom'
 export type Side = 'files' | 'search' | 'git' | 'debug'
 export type Bottom = 'terminal' | 'events' | 'problems' | 'output'
+export type TaskSection = 'conversation' | 'plan' | 'execution' | 'changes' | 'checks' | 'history'
+export interface SessionItem {
+  run: Run
+  taskId: string
+  title: string
+  pinned: boolean
+  archived: boolean
+  total: number
+  active: boolean
+  hasFlow?: boolean
+  hasIsolated?: boolean
+  waitingApprovals?: number
+  cost?: number | null
+  durationMs?: number | null
+}
+export interface TaskAgentSummary {
+  agent: string
+  runtime: string
+  model: string
+  runs: number
+}
+export interface TaskFlowStep {
+  id: string
+  name: string
+  after: string[]
+  approval: boolean
+  state: string
+  approved: boolean
+  run: string | null
+  runs: string[]
+  error: string | null
+  cost: number
+}
+export interface TaskFlowSummary {
+  id: string
+  specId: string
+  name: string
+  status: string
+  started: number
+  finished: number | null
+  cost: number
+  previous: string | null
+  taskId: string | null
+  sourceRun: string | null
+  error: string | null
+  steps: TaskFlowStep[]
+}
+export interface TaskPlan {
+  runId: string
+  ts: number
+  steps: unknown[]
+}
+export interface TaskFileChange extends ChangedFile {
+  runId: string
+}
+export interface TaskCheckItem extends CheckResult {
+  runId: string
+}
+export interface TaskChecksSummary {
+  total: number
+  passed: number
+  failed: number
+  uncertain: number
+}
+export interface TaskApprovalItem {
+  id: string
+  runId: string | null
+  agent: string
+  kind: string
+  title: string
+  state: string
+  reason?: string | null
+  ts: number
+  resolvedTs?: number | null
+  flowId?: string | null
+  stepId?: string | null
+}
+export interface TaskCommentItem extends Comment {
+  runId: string
+  path: string
+}
+export interface TaskMetrics {
+  durationMs: number | null
+  startedRuns: number
+  tokens: number | null
+  cost: number | null
+  costKnownRuns: number
+  toolCalls: number
+  attempts: number
+  pendingApprovals: number
+}
+export interface TaskContext {
+  taskId: string
+  workspace: string
+  title: string
+  objective: string
+  pinned: boolean
+  archived: boolean
+  status: string
+  activeRunId: string | null
+  latestFlowId: string | null
+  latestIsolatedRunId: string | null
+  sessions: string[]
+  agents: TaskAgentSummary[]
+  plan: TaskPlan | null
+  flows: TaskFlowSummary[]
+  runs: Run[]
+  files: TaskFileChange[]
+  fileCounts: Record<string, number>
+  checks: TaskCheckItem[]
+  checksSummary: TaskChecksSummary
+  approvals: TaskApprovalItem[]
+  comments: TaskCommentItem[]
+  metrics: TaskMetrics
+}
+export interface FlowNodeState {
+  state: string
+  runs: string[]
+  run?: string
+  error?: string
+  fingerprint?: string
+  approvalId?: string
+  reserved?: number
+}
+export interface FlowBatch {
+  id: string
+  workspace: string
+  spec: Workflow
+  status: string
+  started: number
+  finished?: number | null
+  nodes: Record<string, FlowNodeState>
+  error?: string
+  cost: number
+  previous?: string | null
+  taskId?: string | null
+  sourceRun?: string | null
+  cancelRequested?: boolean
+}
+export interface TaskNavEntry {
+  page: Page
+  taskId?: string
+  runId?: string
+  flowId?: string
+  section?: TaskSection
+  label?: string
+  editorTab?: string
+  editorPane?: 'active' | 'second'
+  settingsTab?: string
+  settingsTarget?: string
+  taskOpen?: boolean
+}
+export interface EditorPosition {
+  anchor: number
+  head: number
+  top: number
+  left: number
+}
 export interface Layout {
   side: Side
   showSide: boolean
@@ -325,16 +582,33 @@ export interface Layout {
   showBottom: boolean
   bottomHeight: number
   tabs: Source[]
+  recentFiles?: Source[]
   active: string
   second: string
   split: boolean
   root: number
   environment: string
   fontSize: number
+  density?: 'compact' | 'comfortable'
+  auxiliary?: 'sidebar' | 'assistant'
+  reviewOpen?: boolean
+  page?: Page
+  settingsTab?: string
+  navBack?: TaskNavEntry[]
+  navForward?: TaskNavEntry[]
+  editorPositions?: Record<string, EditorPosition>
+  focused?: 'active' | 'second'
+  zoom?: number
+  shortcuts?: Record<string, string>
   wrap: boolean
   explorer: string[]
   selection: string
   flowSelection?: { spec: string; batch?: string }
+  activeTask?: string
+  taskSelections?: Record<string, string>
+  taskSections?: Record<string, TaskSection>
+  activeFlow?: string
+  orbitaStep?: number
   defaults: Partial<TaskRequest>
 }
 export interface TestCase extends Named {
@@ -404,12 +678,43 @@ export interface Workflow extends Named {
   maxConcurrentSteps?: number
   maxDelegationDepth?: number
 }
+export interface SavedTaskDraft {
+  intent?: TaskIntent
+  taskId?: string
+  proposalFrom?: string
+  proposalVersion?: string
+  proposalConflict?: ProposalConflictPolicy
+  prompt: string
+  agent: string
+  profile: string
+  runtime: string
+  provider: string
+  model: string
+  mode: Mode
+  environment: string
+  root: number
+  previous: string
+  resume: boolean
+  handoff?: 'full' | 'answer' | 'resultAndChecks'
+  inputs: string[]
+  required: string[]
+  sources: Source[]
+}
+export interface WorkspaceDraft {
+  version: 1
+  task: SavedTaskDraft | null
+  recoverable: SavedTaskDraft | null
+  replies: Record<string, string>
+  open?: boolean
+  updated: number
+}
 export interface Restored {
   workspace: Workspace
   config: Config
   layout: Partial<Layout> | null
   lab: Lab | null
   flows: Workflow[] | null
+  draft?: WorkspaceDraft | null
 }
 export interface Diagnostic extends Source {
   line: number

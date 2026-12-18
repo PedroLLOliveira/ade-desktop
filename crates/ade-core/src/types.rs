@@ -387,6 +387,15 @@ pub enum Mode {
     Direct,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum TaskIntent {
+    Ask,
+    Plan,
+    Implement,
+    Review,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Handoff {
@@ -413,6 +422,44 @@ pub struct EditorExcerpt {
     pub hash: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCommentReplyInput {
+    pub id: String,
+    pub author: String,
+    pub author_kind: String,
+    pub text: String,
+    pub ts: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCommentInput {
+    pub id: String,
+    pub run_id: String,
+    pub path: String,
+    pub version: String,
+    pub scope: String,
+    pub side: Option<String>,
+    pub line: Option<i64>,
+    pub end_line: Option<i64>,
+    pub author: String,
+    pub author_kind: String,
+    pub snippet: Option<String>,
+    pub text: String,
+    #[serde(default)]
+    pub replies: Vec<ReviewCommentReplyInput>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ProposalConflictPolicy {
+    #[default]
+    Fail,
+    KeepProposal,
+    PreferOriginal,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Request {
@@ -426,12 +473,24 @@ pub struct Request {
     pub model: String,
     pub environment: String,
     pub mode: Mode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intent: Option<TaskIntent>,
     pub required: Vec<String>,
     pub sources: Vec<Source>,
     pub previous: String,
     pub resume: bool,
     pub inputs: Vec<String>,
     pub direct_approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_conflict: Option<ProposalConflictPolicy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_comments: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct_trust_epoch: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -457,6 +516,7 @@ impl Default for Request {
             model: String::new(),
             environment: "local".into(),
             mode: Mode::Read,
+            intent: None,
             required: vec![],
             sources: vec![],
             previous: String::new(),
@@ -464,6 +524,11 @@ impl Default for Request {
             inputs: vec![],
             direct_approved: false,
             direct_trust_epoch: None,
+            task_id: None,
+            proposal_from: None,
+            proposal_version: None,
+            proposal_conflict: None,
+            review_comments: vec![],
             excerpt: None,
             web_evidence: None,
             web_approval: None,
@@ -509,6 +574,18 @@ pub struct Input {
     pub web_review: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_image_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub review_comments: Vec<ReviewCommentInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) verification: Option<FlowVerification>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FlowVerification {
+    pub delivery: String,
+    pub version: String,
+    pub command: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -517,6 +594,8 @@ pub struct Run {
     pub revision: u64,
     pub id: String,
     pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
     pub workspace: String,
     pub root: usize,
     pub prompt: String,
@@ -540,6 +619,8 @@ pub struct Run {
     pub inputs: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer: Option<crate::transfer::Record>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_from: Option<String>,
     pub native_id: Option<String>,
     pub base: Option<String>,
     pub error: Option<String>,
@@ -569,6 +650,12 @@ pub struct Run {
 }
 
 impl Run {
+    pub fn effective_task_id(&self) -> &str {
+        self.task_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.session)
+    }
     pub fn active(&self) -> bool {
         matches!(
             self.status.as_str(),

@@ -13,22 +13,24 @@ import {
   ShieldQuestion,
 } from 'lucide-react'
 import { call } from '../lib/bridge'
-import { fail, get, requestText, selectRun, timestamp, updateRun, useApp } from '../lib/store'
-import type { Run } from '../lib/types'
+import { taskIdOf } from '../lib/runs'
+import {
+  elapsed,
+  fail,
+  get,
+  requestText,
+  selectRun,
+  selectTask,
+  timestamp,
+  updateRun,
+  useApp,
+} from '../lib/store'
+import type { Run, SessionItem } from '../lib/types'
 import { Button, Empty, IconButton, Select, StatusBadge } from './common'
-
-interface Session {
-  run: Run
-  total: number
-  pinned: boolean
-  archived: boolean
-  active: boolean
-  title: string
-}
 
 interface HistoryPage {
   count: number
-  sessions: Session[]
+  sessions: SessionItem[]
 }
 
 const scopes = [
@@ -41,19 +43,20 @@ const scopes = [
 ]
 const pageSize = 30
 
-function choose(run: Run) {
+function chooseRun(run: Run, taskId: string) {
   if (run.workspace !== get().workspace?.id) return
   updateRun(run)
-  selectRun(run.id)
+  selectRun(run.id, false, { taskId, pushHistory: true })
 }
 
-function SessionHistory({ row, selected }: { row: Session; selected: string }) {
+function SessionHistory({ row, selected }: { row: SessionItem; selected: string }) {
   const [items, setItems] = useState<Run[]>([])
   const [page, go] = useState(0)
-  const { workspace, session } = row.run
+  const { workspace } = row.run
+  const taskId = row.taskId || taskIdOf(row.run)
   useEffect(() => {
     let live = true
-    call<Run[]>('runs', { workspace, session, limit: 12, offset: page * 12 })
+    call<Run[]>('runs', { workspace, taskId, limit: 12, offset: page * 12 })
       .then((list) => {
         if (live) setItems(list)
       })
@@ -61,18 +64,18 @@ function SessionHistory({ row, selected }: { row: Session; selected: string }) {
     return () => {
       live = false
     }
-  }, [workspace, session, page, row.run.status, row.total])
+  }, [workspace, taskId, page, row.run.status, row.total])
   return (
     <div className="attempt-list">
       {items.map((item) => (
         <button
           key={item.id}
           className={'run-row ' + (item.id === selected ? 'selected' : '')}
-          onClick={() => choose(item)}
+          onClick={() => chooseRun(item, taskId)}
         >
           <StatusBadge run={item} compact />
           <span>
-            #{item.attempt} · {item.prompt}
+            #{item.attempt} · {item.runtime} · {item.prompt}
           </span>
         </button>
       ))}
@@ -99,13 +102,24 @@ function SessionHistory({ row, selected }: { row: Session; selected: string }) {
   )
 }
 
-function SessionRow({ row, refresh }: { row: Session; refresh: () => void }) {
+function SessionRow({
+  row,
+  hasQuery,
+  refresh,
+}: {
+  row: SessionItem
+  hasQuery: boolean
+  refresh: () => void
+}) {
   const { run, title, pinned, archived, total } = row
+  const taskId = row.taskId || taskIdOf(run)
   const [expanded, toggle] = useState(false)
   const selected = useApp((s) => s.layout.selection)
-  const current = useApp((s) => s.runs.find((r) => r.id === s.layout.selection)?.session)
+  const activeTask = useApp((s) => s.layout.activeTask)
+  const currentRun = useApp((s) => s.runs.find((r) => r.id === s.layout.selection))
+  const currentTask = taskIdOf(currentRun) || activeTask || ''
   const [pending, busy] = useState(false)
-  async function edit(patch: Partial<Pick<Session, 'pinned' | 'archived' | 'title'>>) {
+  async function edit(patch: Partial<Pick<SessionItem, 'pinned' | 'archived' | 'title'>>) {
     if (pending) return
     busy(true)
     try {
@@ -123,14 +137,24 @@ function SessionRow({ row, refresh }: { row: Session; refresh: () => void }) {
     )
     if (value !== null) await edit({ title: value.trim() })
   }
+  function openRow() {
+    if (run.workspace !== get().workspace?.id) return
+    updateRun(run)
+    if (hasQuery || currentTask === taskId) {
+      selectRun(run.id, false, { taskId, pushHistory: true })
+    } else {
+      selectTask(taskId, undefined, false)
+    }
+  }
   return (
     <div
-      className={'session-item ' + (current === run.session ? 'current' : '')}
+      className={'session-item ' + (currentTask === taskId ? 'current' : '')}
       data-session={run.session}
+      data-task={taskId}
     >
       <button
-        className={'run-row ' + (current === run.session ? 'selected' : '')}
-        onClick={() => choose(run)}
+        className={'run-row ' + (currentTask === taskId ? 'selected' : '')}
+        onClick={openRow}
         title={run.prompt}
       >
         <div className="row">
@@ -140,11 +164,14 @@ function SessionRow({ row, refresh }: { row: Session; refresh: () => void }) {
         </div>
         <small>
           {run.agent} · {run.runtime}
+          {row.hasFlow ? ' · Fluxo' : ''}
+          {row.hasIsolated ? ' · Isolada' : ''}
         </small>
         <small>
           {timestamp(run.created)}
           {run.parent ? ' · Delegada' : ''}
-          {run.flow ? ' · Fluxo' : ''}
+          {row.durationMs != null ? ' · ' + elapsed(row.durationMs) : ''}
+          {row.cost != null ? ' · US$ ' + row.cost.toFixed(4) : ''}
         </small>
       </button>
       <div className="session-tools row">
@@ -255,7 +282,12 @@ export function SessionList() {
       </div>
       <div className="scroll grow session-results" aria-busy={loading} key={workspace + scope + offset}>
         {data?.sessions.map((row) => (
-          <SessionRow key={row.run.session} row={row} refresh={() => refresh((x) => x + 1)} />
+          <SessionRow
+            key={row.taskId || row.run.session}
+            row={row}
+            hasQuery={!!query.trim()}
+            refresh={() => refresh((x) => x + 1)}
+          />
         ))}
         {data && !data.sessions.length && !loading && (
           <Empty

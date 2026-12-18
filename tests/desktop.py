@@ -43,7 +43,7 @@ class Driver:
                 "TAURI_WEBVIEW_AUTOMATION": "true",
                 "GDK_BACKEND": "x11",
                 "WEBKIT_DISABLE_DMABUF_RENDERER": "1",
-                "NO_AT_BRIDGE": "1",
+                "NO_AT_BRIDGE": os.environ.get("NO_AT_BRIDGE", "1"),
             },
         )
         for _ in range(60):
@@ -170,6 +170,10 @@ class Driver:
         self.wait("!!document.querySelector(" + json.dumps(selector) + ")")
         self.js("document.querySelector(arguments[0]).click()", selector)
 
+    def focus(self, selector):
+        self.wait("!!document.querySelector(" + json.dumps(selector) + ")")
+        self.js("document.querySelector(arguments[0]).focus()", selector)
+
     def text(self, selector, value):
         self.js(
             'const el=document.querySelector(arguments[0]); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,arguments[1]);el.dispatchEvent(new Event("input",{bubbles:true})); el.dispatchEvent(new Event("change",{bubbles:true}))',
@@ -201,14 +205,14 @@ class Driver:
 
 
 @contextmanager
-def testing(data):
+def testing(data, driver_class=Driver):
     os.environ["ADE_HOME"] = str(data / "state")
     os.environ["XDG_CONFIG_HOME"] = str(data / "config")
     os.environ["XDG_CACHE_HOME"] = str(data / "cache")
     os.environ["XDG_DATA_HOME"] = str(data / "local")
     for name in ["config", "cache", "local"]:
         (data / name).mkdir(exist_ok=True)
-    driver = Driver()
+    driver = driver_class()
     try:
         yield driver
     finally:

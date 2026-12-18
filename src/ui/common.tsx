@@ -1,9 +1,12 @@
 import {
   useEffect,
+  useLayoutEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
   type ButtonHTMLAttributes,
+  type KeyboardEvent,
   type PointerEvent as Pointer,
 } from 'react'
 import {
@@ -11,26 +14,50 @@ import {
   Check,
   ChevronDown,
   Circle,
+  Clock3,
   FileBadge,
   Braces,
   FileCode2,
   FileJson,
   FileText,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
   Minus,
+  PauseCircle,
   Plus,
+  RotateCcw,
   ShieldCheck,
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { activeRun, basename, fail, get, set, trust, useApp } from '../lib/store'
-import type { Named, Run, Status } from '../lib/types'
+import { actionLabels, diagnoseError, type RecoveryActionKind } from '../lib/errors'
+import { basename, fail, get, navigate, set, settings, toggleMaximized, trust, useApp } from '../lib/store'
+import type { Named, Run, Status, WorkbenchPanel } from '../lib/types'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { icon?: LucideIcon; size?: number }
-export function Button({ icon: Icon, children, size = 15, className = '', ...props }: ButtonProps) {
+export function Button({
+  icon: Icon,
+  children,
+  size = 15,
+  className = '',
+  busy,
+  disabled,
+  ...props
+}: ButtonProps & { busy?: boolean }) {
   return (
-    <button type="button" {...props} className={'button ' + className}>
-      {Icon && <Icon size={size} />}
+    <button
+      type="button"
+      {...props}
+      className={'button ' + className}
+      aria-busy={busy || props['aria-busy']}
+      disabled={busy || disabled}
+    >
+      {busy ? (
+        <LoaderCircle aria-hidden="true" size={size} className="spin" />
+      ) : (
+        Icon && <Icon aria-hidden="true" size={size} />
+      )}
       {children}
     </button>
   )
@@ -50,7 +77,7 @@ export function IconButton({
       {...props}
       className={'icon-button ' + className}
     >
-      <Icon size={size} />
+      <Icon size={size} aria-hidden="true" />
     </button>
   )
 }
@@ -79,6 +106,7 @@ export function Select({
   onChange,
   empty,
   label,
+  title = label,
   disabled,
   className = '',
 }: {
@@ -87,13 +115,14 @@ export function Select({
   onChange: (id: string) => void
   empty?: string
   label: string
+  title?: string
   disabled?: boolean
   className?: string
 }) {
   return (
     <span className={'select ' + className}>
       <select
-        title={label}
+        title={title || undefined}
         aria-label={label}
         value={value}
         disabled={disabled}
@@ -106,7 +135,7 @@ export function Select({
           </option>
         ))}
       </select>
-      <ChevronDown size={13} />
+      <ChevronDown size={13} aria-hidden="true" />
     </span>
   )
 }
@@ -132,8 +161,9 @@ export function Empty({
 }
 export function Spinner() {
   return (
-    <div className="spinner">
-      <LoaderCircle size={20} className="spin" />
+    <div className="spinner" role="status">
+      <LoaderCircle size={20} className="spin" aria-hidden="true" />
+      <span className="sr-only">Carregando…</span>
     </div>
   )
 }
@@ -151,24 +181,57 @@ export function Dialog({
   wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const d = ref.current!
-    d.showModal() // O diálogo fechado impede que o campo receba foco.
-    d.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
-    return () => d.close()
+  const titleId = useId()
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    const opener = document.activeElement
+    dialog.showModal()
+    dialog
+      .querySelector<HTMLElement>('[data-dialog-focus], [data-initial-focus]')
+      ?.focus({ preventScroll: true })
+    return () => {
+      dialog.close()
+      if (opener instanceof HTMLElement && opener.isConnected && document.activeElement === document.body) {
+        opener.focus({ preventScroll: true })
+      }
+    }
   }, [])
+  const keepFocus = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.key !== 'Tab' || event.defaultPrevented) return
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]',
+      ),
+    ).filter(
+      (item) =>
+        item.tabIndex >= 0 &&
+        !item.matches(':disabled') &&
+        !item.closest('[inert]') &&
+        item.getClientRects().length > 0 &&
+        getComputedStyle(item).visibility === 'visible',
+    )
+    const first = items[0]
+    const last = items.at(-1)
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault()
+      const next = event.shiftKey ? last : first
+      next?.focus()
+    }
+  }
   return (
     <dialog
       ref={ref}
       className={'dialog ' + (wide ? 'wide' : '')}
+      onKeyDown={keepFocus}
       onCancel={(e) => {
         e.preventDefault()
         onClose()
       }}
       aria-label={title}
+      aria-labelledby={titleId}
     >
       <header>
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <IconButton icon={X} title="Fechar" onClick={onClose} />
       </header>
       <div className="dialog-body scroll">{children}</div>
@@ -200,10 +263,10 @@ export function InputPrompt() {
     >
       <Field label={m.label}>
         {m.multiline ? (
-          <textarea data-initial-focus value={value} rows={15} onChange={(e) => setValue(e.target.value)} />
+          <textarea data-dialog-focus value={value} rows={15} onChange={(e) => setValue(e.target.value)} />
         ) : (
           <input
-            data-initial-focus
+            data-dialog-focus
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
@@ -215,13 +278,55 @@ export function InputPrompt() {
     </Dialog>
   )
 }
+export function DraftConfirmDialog() {
+  const prompt = useApp((s) => s.draftPrompt)
+  if (!prompt) return null
+  return (
+    <Dialog
+      title={prompt.title}
+      onClose={prompt.cancel}
+      actions={
+        <>
+          <Button data-dialog-focus onClick={prompt.cancel}>
+            Manter rascunho
+          </Button>
+          <Button className="danger" onClick={prompt.confirm}>
+            {prompt.actionLabel}
+          </Button>
+        </>
+      }
+    >
+      <p>{prompt.body}</p>
+      {!!prompt.summary.length && (
+        <ul className="draft-summary">
+          {prompt.summary.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      )}
+      {prompt.hasExcerpt && (
+        <small>
+          O trecho selecionado do editor não é gravado em disco por privacidade e permanecerá disponível
+          apenas nesta sessão até o próximo envio ou fechamento.
+        </small>
+      )}
+    </Dialog>
+  )
+}
 export function Toasts() {
   const toasts = useApp((s) => s.toasts)
+  const latest = toasts.at(-1)
   return (
     <div className="toasts">
+      <span className="sr-only" role="status">
+        {latest && !latest.error ? latest.text : ''}
+      </span>
+      <span className="sr-only" role="alert">
+        {latest?.error ? latest.text : ''}
+      </span>
       {toasts.map((t) => (
-        <div role="status" className={'toast ' + (t.error ? 'error' : '')} key={t.id}>
-          {t.error ? <AlertCircle size={17} /> : <Check size={17} />}
+        <div className={'toast ' + (t.error ? 'error' : '')} key={t.id}>
+          {t.error ? <AlertCircle size={17} aria-hidden="true" /> : <Check size={17} aria-hidden="true" />}
           <span>{t.text}</span>
           <IconButton
             title="Dispensar"
@@ -262,7 +367,7 @@ export function PageTitle({
   return (
     <header className="page-title">
       <div className="row">
-        <Icon size={20} />
+        <Icon size={20} aria-hidden="true" />
         <h1>{title}</h1>
         {subtitle && <span className="muted">{subtitle}</span>}
       </div>
@@ -303,6 +408,19 @@ export function FileIcon({ path, size = 15 }: { path: string; size?: number }) {
   }
   return <Icon size={size} style={{ color }} />
 }
+export function PanelMaximize({ panel, name }: { panel: WorkbenchPanel; name: string }) {
+  const active = useApp((s) => s.maximized === panel)
+  return (
+    <IconButton
+      icon={active ? Minimize2 : Maximize2}
+      size={14}
+      title={`${active ? 'Restaurar' : 'Maximizar'} ${name}`}
+      aria-pressed={active}
+      onClick={() => toggleMaximized(panel)}
+    />
+  )
+}
+
 export function Resizer({
   vertical = false,
   value,
@@ -322,6 +440,7 @@ export function Resizer({
 }) {
   const start = useRef({ value: 0, axis: 0 })
   function down(e: Pointer<HTMLDivElement>) {
+    e.currentTarget.focus({ preventScroll: true })
     start.current = { value, axis: vertical ? e.clientY : e.clientX }
     e.currentTarget.setPointerCapture(e.pointerId)
   }
@@ -335,6 +454,20 @@ export function Resizer({
       aria-label={label}
       role="separator"
       aria-orientation={vertical ? 'horizontal' : 'vertical'}
+      aria-valuemin={min}
+      aria-valuemax={Math.round(max)}
+      aria-valuenow={Math.round(value)}
+      tabIndex={0}
+      onKeyDown={(e) => {
+        const more = vertical ? 'ArrowDown' : 'ArrowRight'
+        const less = vertical ? 'ArrowUp' : 'ArrowLeft'
+        if (![more, less, 'Home', 'End'].includes(e.key)) return
+        e.preventDefault()
+        const delta = (e.key === more ? 1 : -1) * (reverse ? -1 : 1) * (e.shiftKey ? 32 : 8)
+        onChange(
+          e.key === 'Home' ? min : e.key === 'End' ? max : Math.min(max, Math.max(min, value + delta)),
+        )
+      }}
       className={'resizer ' + (vertical ? 'horizontal' : '')}
       onPointerDown={down}
       onPointerMove={move}
@@ -353,17 +486,33 @@ export const statusText: Record<Status, string> = {
   interrupted: 'Interrompida',
   cancelling: 'Cancelando',
 }
+const statusIcons: Record<string, LucideIcon> = {
+  queued: Clock3,
+  pending: Clock3,
+  waiting: PauseCircle,
+  approval: PauseCircle,
+  running: LoaderCircle,
+  delegating: LoaderCircle,
+  cancelling: LoaderCircle,
+  completed: Check,
+  passed: Check,
+  reused: RotateCcw,
+  cancelled: Minus,
+  skipped: Minus,
+}
+export function StatusIndicator({ state }: { state: string }) {
+  const Icon = statusIcons[state] || AlertCircle
+  return <Icon size={13} className={Icon === LoaderCircle ? 'spin' : undefined} aria-hidden="true" />
+}
 export function StatusBadge({ run, compact = false }: { run: Run; compact?: boolean }) {
-  const Icon = activeRun(run)
-    ? LoaderCircle
-    : run.status === 'completed'
-      ? Check
-      : run.status === 'cancelled'
-        ? Minus
-        : AlertCircle
   return (
-    <span className={'status ' + run.status} title={statusText[run.status]}>
-      <Icon size={13} className={activeRun(run) && run.status !== 'waiting' ? 'spin' : ''} />
+    <span
+      className={'status ' + run.status}
+      title={statusText[run.status]}
+      role={compact ? 'img' : undefined}
+      aria-label={compact ? statusText[run.status] : undefined}
+    >
+      <StatusIndicator state={run.status} />
       {!compact && statusText[run.status]}
     </span>
   )
@@ -397,17 +546,29 @@ export function CheckList({
 export function Chip({
   children,
   onRemove,
+  removeLabel,
   add = false,
+  title,
 }: {
   children: ReactNode
   onRemove?: () => void
+  removeLabel?: string
   add?: boolean
+  title?: string
 }) {
   return (
-    <span className="chip">
+    <span className="chip" title={title}>
       {add ? <Plus size={12} /> : <Circle size={6} fill="currentColor" />}
       {children}
-      {onRemove && <IconButton icon={X} size={12} title="Remover" onClick={onRemove} />}
+      {onRemove && (
+        <IconButton
+          icon={X}
+          size={12}
+          title="Remover"
+          aria-label={removeLabel || 'Remover'}
+          onClick={onRemove}
+        />
+      )}
     </span>
   )
 }
@@ -428,5 +589,112 @@ export function Copyable({ text }: { text: string }) {
     >
       {done ? 'Copiado' : 'Copiar'}
     </Button>
+  )
+}
+
+export function ErrorRecoveryCard({
+  error,
+  runtime,
+  agent,
+  status,
+  className = '',
+  hasAppliedEffects = false,
+  primaryActions = true,
+  preservedNote,
+  autoFocus = false,
+  onRetry,
+  onSwitchAgent,
+  onInspectContext,
+  onOpenReview,
+  onDismiss,
+}: {
+  error: string
+  runtime?: string
+  agent?: string
+  status?: string
+  className?: string
+  hasAppliedEffects?: boolean
+  primaryActions?: boolean
+  preservedNote?: string
+  autoFocus?: boolean
+  onRetry?: () => void
+  onSwitchAgent?: () => void
+  onInspectContext?: () => void
+  onOpenReview?: () => void
+  onDismiss?: () => void
+}) {
+  const cardRef = useRef<HTMLDivElement>(null)
+  const [showInstructions, setShowInstructions] = useState(false)
+  const diagnosis = diagnoseError(error, { runtime, agent, status, hasAppliedEffects })
+  const trusted = useApp((s) => s.workspace?.trusted ?? true)
+  useEffect(() => {
+    setShowInstructions(false)
+    if (!autoFocus) return
+    const frame = window.requestAnimationFrame(() => cardRef.current?.focus({ preventScroll: true }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [error, autoFocus])
+  const visibleActions = diagnosis.actions.filter((kind) => {
+    if (kind === 'retry') return Boolean(onRetry)
+    if (kind === 'switchAgent') return Boolean(onSwitchAgent)
+    if (kind === 'inspectContext') return Boolean(onInspectContext)
+    if (kind === 'openReview') return Boolean(onOpenReview)
+    if (kind === 'instructions') return Boolean(diagnosis.instructions)
+    return true
+  })
+  function trigger(kind: RecoveryActionKind) {
+    if (kind === 'retry') onRetry?.()
+    else if (kind === 'switchAgent') onSwitchAgent?.()
+    else if (kind === 'inspectContext') onInspectContext?.()
+    else if (kind === 'openReview') onOpenReview?.()
+    else if (kind === 'openProviders') settings('providers')
+    else if (kind === 'openLimits') navigate('agents')
+    else if (kind === 'openPermissions') {
+      if (!trusted) void trust().catch(fail)
+      else settings('general')
+    } else if (kind === 'instructions') setShowInstructions((v) => !v)
+  }
+  return (
+    <div
+      ref={cardRef}
+      className={'error-block error-recovery' + (className ? ' ' + className : '')}
+      role="alert"
+      tabIndex={-1}
+      data-error-category={diagnosis.category}
+    >
+      <div className="row wrap">
+        <AlertCircle size={16} aria-hidden="true" />
+        <b className="grow">{diagnosis.title}</b>
+        {onDismiss && <IconButton icon={X} size={14} title="Dispensar erro" onClick={onDismiss} />}
+      </div>
+      <p>{diagnosis.cause}</p>
+      {preservedNote && <small className="error-preserved">{preservedNote}</small>}
+      {diagnosis.avoidRepeatWarning && <p className="error-warning">{diagnosis.avoidRepeatWarning}</p>}
+      {showInstructions && diagnosis.instructions && (
+        <p className="error-instructions">{diagnosis.instructions}</p>
+      )}
+      {visibleActions.length > 0 && (
+        <div className="row wrap error-recovery-actions">
+          {visibleActions.map((kind, index) => {
+            const isPrimary = primaryActions && index === 0 && !(kind === 'retry' && hasAppliedEffects)
+            return (
+              <Button
+                key={kind}
+                className={'small' + (isPrimary ? ' primary' : '')}
+                aria-expanded={kind === 'instructions' ? showInstructions : undefined}
+                onClick={() => trigger(kind)}
+              >
+                {actionLabels[kind]}
+              </Button>
+            )
+          })}
+        </div>
+      )}
+      {diagnosis.technical && (
+        <details className="error-technical">
+          <summary>Detalhes técnicos</summary>
+          <pre>{diagnosis.technical}</pre>
+        </details>
+      )}
+    </div>
   )
 }

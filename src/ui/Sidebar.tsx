@@ -36,7 +36,7 @@ import {
   useApp,
 } from '../lib/store'
 import type { Entry, Git, SearchResult } from '../lib/types'
-import { Button, Dialog, Empty, FileIcon, IconButton, Select, TrustNotice } from './common'
+import { Button, Dialog, Empty, FileIcon, IconButton, PanelMaximize, Select, TrustNotice } from './common'
 import Debug from './Debug'
 import { RemoteBrowser } from './Remote'
 
@@ -51,6 +51,7 @@ function Tree() {
   const scroll = useRef<HTMLDivElement>(null)
   const folders = options.explorer
   const [collapsed, collapse] = useState<number[]>([])
+  const [context, showContext] = useState<Row>()
   useEffect(() => {
     let live = true
     const list = roots
@@ -149,7 +150,17 @@ function Tree() {
                 }}
                 title={row.path || roots[row.root]}
                 onClick={() => select(row)}
+                onContextMenu={(event) => {
+                  event.preventDefault()
+                  event.currentTarget.focus()
+                  showContext(row)
+                }}
                 onKeyDown={(e) => {
+                  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                    e.preventDefault()
+                    showContext(row)
+                    return
+                  }
                   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                     e.preventDefault()
                     const next =
@@ -200,6 +211,42 @@ function Tree() {
         <Plus size={15} />
         Adicionar pasta
       </button>
+      {context && (
+        <Dialog
+          title={basename(context.path || roots[context.root])}
+          onClose={() => showContext(undefined)}
+        >
+          <div className="stack">
+            <Button
+              onClick={() => {
+                showContext(undefined)
+                select(context)
+              }}
+            >
+              {context.dir ? (context.open ? 'Recolher pasta' : 'Expandir pasta') : 'Abrir arquivo'}
+            </Button>
+            {context.dir ? (
+              <Button
+                onClick={() => {
+                  showContext(undefined)
+                  void newFile(context.path, context.root).catch(fail)
+                }}
+              >
+                Novo arquivo nesta pasta
+              </Button>
+            ) : (
+              <Button
+                onClick={() => {
+                  showContext(undefined)
+                  void openFile(context, 0, 1, 'second')
+                }}
+              >
+                Abrir na segunda divisão
+              </Button>
+            )}
+          </div>
+        </Dialog>
+      )}
     </>
   )
 }
@@ -460,11 +507,10 @@ function GitFiles() {
     </>
   )
 }
-export default function Sidebar() {
+export default function Sidebar({ hidden, width }: { hidden: boolean; width: number }) {
   const side = useApp((s) => s.layout.side)
-  const width = useApp((s) => s.layout.sideWidth)
   return (
-    <aside className="sidebar" style={{ width }}>
+    <aside className="sidebar" aria-label="Barra lateral" hidden={hidden} style={{ width }}>
       {side === 'files' ? (
         <Tree />
       ) : side === 'search' ? (
@@ -474,6 +520,10 @@ export default function Sidebar() {
       ) : (
         <Debug key={get().workspace?.id} />
       )}
+      <div className="panel-footer row">
+        <PanelMaximize panel="sidebar" name="barra lateral" />
+        <IconButton icon={X} title="Ocultar barra lateral" onClick={() => layout({ showSide: false })} />
+      </div>
     </aside>
   )
 }

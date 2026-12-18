@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Bot,
+  ArrowLeft,
   Box,
   Braces,
   Check,
@@ -21,20 +22,26 @@ import {
 } from 'lucide-react'
 import { call, confirmAction, describe } from '../lib/bridge'
 import { Resources } from './Resources'
+import { ConfigImport, importedAgents } from './ConfigImport'
+import { ProviderBadge, ProviderFields, refreshKeys } from './Providers'
+import { SearchBox, SearchResults, SettingMeta } from './SettingsSearch'
+import type { ImportSummary } from '../lib/configImport'
 import { settingsDrafts } from '../lib/store'
 import {
   basename,
   fail,
   get,
+  interfaceZoom,
   layout,
   message,
-  navigate,
   newTask,
+  navigate,
   saveConfig,
   set,
   settings,
   trust,
   useApp,
+  zoomLevels,
 } from '../lib/store'
 import type {
   Adapter,
@@ -53,7 +60,6 @@ import {
   AgentFields,
   EnvironmentFields,
   ProfileFields,
-  ProviderFields,
   labels,
   make,
   singular,
@@ -67,8 +73,10 @@ function VersionedConfig() {
   const root = useApp((s) => s.layout.root)
   const [path, type] = useState('.ade/config.json')
   const [incoming, show] = useState<string>()
+  const [imported, done] = useState<{ summary: ImportSummary; agents: Agent[] }>()
   const load = async () => {
     const file = await call<TextFile>('read', { workspace: ws.id, root, path })
+    done(undefined)
     show(file.content)
   }
   const write = async () => {
@@ -91,24 +99,13 @@ function VersionedConfig() {
     })
     message('Configuração gravada em ' + path)
   }
-  const apply = async () => {
-    const parsed = JSON.parse(incoming!) as Config
-    if (
-      !(await confirmAction(
-        'Importar os agentes, permissões, ferramentas e endpoints revisados? Servidores de linguagem podem executar código neste workspace.',
-        'Importar configuração',
-      ))
-    )
-      return
-    await saveConfig(parsed)
-    show(undefined)
-  }
   return (
-    <section className="settings-section">
+    <section className="settings-section" id="setting-versioned" tabIndex={-1}>
       <h2>Arquivo versionável</h2>
       <p>
-        Carregue regras e integrações somente após conferir os comandos. A ADE mantém a configuração ativa
-        até a próxima importação.
+        Importar lê o arquivo, mostra o que muda e só grava depois da sua revisão. Importar não ativa
+        agentes: eles ficam disponíveis e só rodam quando você os escolhe em uma tarefa. Adaptadores
+        importados ficam ativos.
       </p>
       <Field label={'Arquivo em ' + basename(ws.roots[root])}>
         <input value={path} onChange={(e) => type(e.target.value)} />
@@ -121,27 +118,39 @@ function VersionedConfig() {
           Gravar configuração
         </Button>
       </div>
-      {incoming !== undefined && (
-        <Dialog
-          title="Revisar configuração"
-          wide
-          onClose={() => show(undefined)}
-          actions={
-            <>
-              <Button onClick={() => show(undefined)}>Voltar</Button>
-              <Button className="primary" onClick={() => void apply().catch(fail)}>
-                Aplicar configuração
+      <SettingMeta id="versioned" />
+      {imported && (
+        <div className="notice" role="status">
+          <span>
+            <b>Configuração importada.</b> Nenhum agente foi ativado.
+            {imported.agents.length > 0 && ' Para usar um agente, escolha-o em uma tarefa:'}
+          </span>
+          <div className="row wrap">
+            {imported.agents.slice(0, 4).map((a) => (
+              <Button
+                key={a.id}
+                onClick={() =>
+                  newTask(
+                    { agent: a.id, runtime: a.runtime, provider: a.provider, model: a.model },
+                    { navigateTo: 'editor' },
+                  )
+                }
+              >
+                Usar {a.name || a.id} na tarefa
               </Button>
-            </>
-          }
-        >
-          <textarea
-            className="code-input"
-            rows={24}
-            value={incoming}
-            onChange={(e) => show(e.target.value)}
-          />
-        </Dialog>
+            ))}
+          </div>
+        </div>
+      )}
+      {incoming !== undefined && (
+        <ConfigImport
+          initial={incoming}
+          onClose={() => show(undefined)}
+          onDone={(summary, next) => {
+            show(undefined)
+            done({ summary, agents: importedAgents(summary, next) })
+          }}
+        />
       )}
     </section>
   )
@@ -158,6 +167,13 @@ type PurgePreview = {
 function General() {
   const [index, setIndex] = useState<{ enabled: boolean; count?: number }>()
   const [indexBusy, building] = useState(false)
+  const target = useApp((s) => s.settingsTarget)
+  useEffect(() => {
+    if (!target) return
+    const section = document.getElementById(`setting-${target}`)
+    section?.scrollIntoView({ block: 'start' })
+    section?.focus({ preventScroll: true })
+  }, [target])
   const ws = useApp((s) => s.workspace!)
   async function fileIndex(enabled?: boolean) {
     building(true)
@@ -178,6 +194,10 @@ function General() {
   const [policy, change] = useState<Policy>(cfg.policy)
   useEffect(() => change(cfg.policy), [cfg.policy])
   const update = (key: keyof Policy, value: boolean | number) => change({ ...policy, [key]: value })
+  const blocked =
+    JSON.stringify(policy) === JSON.stringify(cfg.policy)
+      ? undefined
+      : 'Salve ou descarte as edições da política antes de restaurar.'
   const checks = [
     ['write', 'Permitir agentes em modo de escrita'],
     ['commands', 'Disponibilizar comandos e MCP ao runtime ADE'],
@@ -225,7 +245,7 @@ function General() {
   return (
     <div className="scroll config-scroll">
       <div className="form-body">
-        <section className="settings-section">
+        <section className="settings-section" id="setting-workspace" tabIndex={-1}>
           <h2>{ws.name}</h2>
           {ws.roots.map((p) => (
             <div key={p} className="root-line">
@@ -241,8 +261,38 @@ function General() {
               {ws.trusted ? 'Revogar confiança' : 'Confiar no workspace'}
             </Button>
           </div>
+          <SettingMeta id="workspace" />
         </section>
-        <section className="settings-section">
+        <section className="settings-section" id="setting-appearance" tabIndex={-1}>
+          <h2>Aparência</h2>
+          <div className="form-grid">
+            <Field label="Densidade da interface">
+              <Select
+                label="Densidade da interface"
+                value={options.density === 'compact' ? 'compact' : 'comfortable'}
+                options={[
+                  { id: 'comfortable', name: 'Confortável' },
+                  { id: 'compact', name: 'Compacta' },
+                ]}
+                onChange={(id) => layout({ density: id === 'compact' ? 'compact' : 'comfortable' })}
+              />
+            </Field>
+            <Field label="Zoom da interface">
+              <Select
+                label="Zoom da interface"
+                value={String(interfaceZoom(options.zoom))}
+                options={zoomLevels.map((zoom) => ({
+                  id: String(zoom),
+                  name: `${Math.round(zoom * 100)}%`,
+                }))}
+                onChange={(zoom) => layout({ zoom: Number(zoom) })}
+              />
+            </Field>
+          </div>
+          <SettingMeta id="density" />
+          <SettingMeta id="zoom" />
+        </section>
+        <section className="settings-section" id="setting-editor" tabIndex={-1}>
           <h2>Editor</h2>
           <div className="form-grid">
             <Field label="Tamanho da fonte">
@@ -263,6 +313,9 @@ function General() {
               Quebrar linhas longas
             </label>
           </div>
+          <SettingMeta id="fontSize" />
+          <SettingMeta id="wrap" />
+          <SettingMeta id="index" />
           {index && (
             <div className="row wrap">
               <label className="check">
@@ -291,17 +344,20 @@ function General() {
                 : 'A busca percorre os arquivos sob demanda.'}
           </small>
         </section>
-        <section className="settings-section">
+        <section className="settings-section" id="setting-policy" tabIndex={-1}>
           <h2>Política dos agentes</h2>
           {checks.map(([key, text]) => (
-            <label key={key} className="check">
-              <input
-                type="checkbox"
-                checked={!!policy[key]}
-                onChange={(e) => update(key, e.target.checked)}
-              />
-              {text}
-            </label>
+            <div key={key}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!!policy[key]}
+                  onChange={(e) => update(key, e.target.checked)}
+                />
+                {text}
+              </label>
+              <SettingMeta id={key} blocked={blocked} />
+            </div>
           ))}
           <div className="form-grid">
             <Field label="Tarefas em paralelo">
@@ -322,6 +378,8 @@ function General() {
               />
             </Field>
           </div>
+          <SettingMeta id="concurrency" blocked={blocked} />
+          <SettingMeta id="retentionDays" blocked={blocked} />
           <div className="row">
             <Button
               className="primary"
@@ -340,7 +398,7 @@ function General() {
         </section>
         <VersionedConfig />
         <Resources />
-        <section className="settings-section">
+        <section className="settings-section" id="setting-tools" tabIndex={-1}>
           <h2>Ferramentas detectadas</h2>
           {Object.entries(boot?.tools || {}).map(([tool, path]) => (
             <div className="detect" key={tool}>
@@ -348,6 +406,7 @@ function General() {
               <code>{path || 'Ausente no PATH'}</code>
             </div>
           ))}
+          <SettingMeta id="tools" />
         </section>
       </div>
       {purgePreview?.workspaceId === ws.id && (
@@ -415,6 +474,12 @@ function Collection({ kind }: { kind: Kind }) {
 
   const old = items.find((i) => i.id === selected)
   const dirty = draft && raw !== stringify(old)
+  const references = JSON.stringify(
+    items.map((i) => [i.id, 'credential' in i && i.credential, 'url' in i && i.url]),
+  )
+  useEffect(() => {
+    if (kind === 'providers') void refreshKeys(ws, items as Provider[])
+  }, [kind, ws, references])
   useEffect(() => {
     if (dirty) settingsDrafts.set(cacheKey, { selected, item: draft, json, raw })
     else settingsDrafts.delete(cacheKey)
@@ -507,16 +572,18 @@ function Collection({ kind }: { kind: Kind }) {
       change(saved)
       if (test) {
         const agent = saved as Agent
-        newTask({
-          agent: agent.id,
-          runtime: agent.runtime,
-          provider: agent.provider,
-          model: agent.model,
-          mode: 'read',
-          prompt:
-            'Analise a estrutura do projeto e resuma os principais pontos de entrada. Não altere arquivos.',
-        })
-        navigate('runs')
+        newTask(
+          {
+            agent: agent.id,
+            runtime: agent.runtime,
+            provider: agent.provider,
+            model: agent.model,
+            mode: 'read',
+            prompt:
+              'Analise a estrutura do projeto e resuma os principais pontos de entrada. Não altere arquivos.',
+          },
+          { navigateTo: 'runs' },
+        )
       }
     } catch (e) {
       fail(e)
@@ -555,7 +622,11 @@ function Collection({ kind }: { kind: Kind }) {
             <Icon size={16} />
             <span>
               {i.name}
-              <small>{'runtime' in i ? i.runtime : 'kind' in i ? i.kind : i.id}</small>
+              {kind === 'providers' ? (
+                <ProviderBadge item={i as Provider} />
+              ) : (
+                <small>{'runtime' in i ? i.runtime : 'kind' in i ? i.kind : i.id}</small>
+              )}
             </span>
             <ChevronRight size={14} />
           </button>
@@ -680,12 +751,25 @@ function Collection({ kind }: { kind: Kind }) {
                     />
                   </Field>
                 </div>
+                {kind === 'agents' && (
+                  <small>
+                    Salvar disponibiliza o agente na lista. Ele só é ativado e executa quando você o escolhe
+                    em uma tarefa.
+                  </small>
+                )}
                 {kind === 'agents' ? (
                   <AgentFields item={draft as Agent} change={change} config={config} />
                 ) : kind === 'profiles' ? (
                   <ProfileFields item={draft as Profile} change={change} config={config} />
                 ) : kind === 'providers' ? (
-                  <ProviderFields item={draft as Provider} change={change} config={config} />
+                  <ProviderFields
+                    key={JSON.stringify(
+                      old && 'credential' in old ? [draft.id, old.url, old.credential] : [draft.id],
+                    )}
+                    item={draft as Provider}
+                    change={change}
+                    config={config}
+                  />
                 ) : kind === 'environments' ? (
                   <EnvironmentFields item={draft as Environment} change={change} config={config} />
                 ) : (
@@ -715,15 +799,66 @@ function Collection({ kind }: { kind: Kind }) {
     </div>
   )
 }
+type NavItem = { label: string; tab?: string; target?: string; page?: 'agents' }
+const settingsNav: { label: string; items: NavItem[] }[] = [
+  { label: 'Geral', items: [{ label: 'Geral', tab: 'general', target: 'workspace' }] },
+  { label: 'Aparência', items: [{ label: 'Aparência', tab: 'general', target: 'appearance' }] },
+  { label: 'Editor', items: [{ label: 'Editor', tab: 'general', target: 'editor' }] },
+  {
+    label: 'IA',
+    items: [
+      { label: 'Provedores', tab: 'providers' },
+      { label: 'Agentes e perfis', page: 'agents' },
+      { label: 'Permissões dos agentes', tab: 'general', target: 'policy' },
+    ],
+  },
+  { label: 'Projeto', items: [{ label: 'Arquivo do projeto', tab: 'general', target: 'versioned' }] },
+  { label: 'Ambientes', items: [{ label: 'Ambientes', tab: 'environments' }] },
+  {
+    label: 'Avançado',
+    items: [
+      { label: 'Adaptadores', tab: 'adapters' },
+      { label: 'Ferramentas e recursos', tab: 'general', target: 'tools' },
+    ],
+  },
+]
+function SettingsNav({ query, change }: { query: string; change: (q: string) => void }) {
+  const tab = useApp((s) => s.settingsTab)
+  const target = useApp((s) => s.settingsTarget)
+  const current = (item: NavItem) =>
+    !query && item.tab === tab && (tab !== 'general' || (target || 'workspace') === item.target)
+  return (
+    <nav className="settings-nav" aria-label="Categorias de configurações">
+      <SearchBox query={query} change={change} />
+      {settingsNav.map((group) => (
+        <div key={group.label} role="group" aria-label={group.label}>
+          {group.items.length > 1 && <h2>{group.label}</h2>}
+          {group.items.map((item) => (
+            <button
+              key={item.label}
+              aria-current={current(item) ? 'page' : undefined}
+              onClick={() => {
+                change('')
+                if (item.page) navigate(item.page)
+                else settings(item.tab, item.target)
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  )
+}
 export default function Settings({ agents = false }: { agents?: boolean }) {
   const selected = useApp((s) => s.settingsTab)
   const [section, choose] = useState<Kind | 'general'>(agents ? 'agents' : (selected as Kind | 'general'))
+  const [query, search] = useState('')
   useEffect(() => {
     if (!agents) choose(selected as Kind | 'general')
   }, [selected, agents])
-  const tabs: (Kind | 'general')[] = agents
-    ? ['agents', 'profiles']
-    : ['general', 'environments', 'providers', 'adapters']
+  const tabs: (Kind | 'general')[] = ['agents', 'profiles']
   return (
     <section className="page">
       <PageTitle
@@ -731,29 +866,44 @@ export default function Settings({ agents = false }: { agents?: boolean }) {
         title={agents ? 'Agentes e perfis' : 'Configurações'}
         actions={
           <>
-            {agents && (
-              <Button icon={CodeXml} onClick={() => settings()}>
-                Arquivo do projeto
+            {!agents && (
+              <Button icon={ArrowLeft} onClick={() => navigate('editor')}>
+                Voltar ao editor
               </Button>
             )}
-            <div className="segments">
-              {tabs.map((t) => (
-                <button
-                  className={section === t ? 'selected' : ''}
-                  key={t}
-                  onClick={() => {
-                    choose(t)
-                    if (!agents) set({ settingsTab: t })
-                  }}
-                >
-                  {t === 'general' ? 'Workspace' : labels[t]}
-                </button>
-              ))}
-            </div>
+            {agents && (
+              <>
+                <Button icon={CodeXml} onClick={() => settings()}>
+                  Arquivo do projeto
+                </Button>
+                <div className="segments">
+                  {tabs.map((t) => (
+                    <button className={section === t ? 'selected' : ''} key={t} onClick={() => choose(t)}>
+                      {labels[t as Kind]}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </>
         }
       />
-      {section === 'general' ? <General /> : <Collection key={section} kind={section} />}
+      {agents ? (
+        <Collection key={section} kind={section as Kind} />
+      ) : (
+        <div className="settings-layout">
+          <SettingsNav query={query} change={search} />
+          <div className="settings-main">
+            {query.trim() ? (
+              <SearchResults query={query} done={() => search('')} />
+            ) : section === 'general' ? (
+              <General />
+            ) : (
+              <Collection key={section} kind={section} />
+            )}
+          </div>
+        </div>
+      )}
     </section>
   )
 }
