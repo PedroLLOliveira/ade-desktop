@@ -6,6 +6,8 @@ Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.3, atualiza para o
 
 ## Fluxo comum na janela
 
+O [roteiro de teclado e leitor de tela](acessibilidade.md) detalha os testes de foco, composição e zoom no Linux. Registre a tecnologia assistiva e a escala nas demais plataformas.
+
 Inclua a saída revisada de `ade bootstrap` na evidência de instalação.
 
 1. Crie um projeto descartável com o arquivo `teste.txt`. Abra a pasta na ADE, autorize a execução de processos e digite e salve `Órbita · Edição`. No terminal da ADE, leia o arquivo com `Get-Content -Encoding UTF8 teste.txt` no Windows ou `cat teste.txt` no macOS.
@@ -26,6 +28,12 @@ Inclua a saída revisada de `ade bootstrap` na evidência de instalação.
 3. Execute o fluxo comum, incluindo abertura e salvamento com ⌘, digitação de um acento por composição, acesso a uma pasta de teste sujeita à permissão do macOS e revisão do status de um repositório Git descartável antes e depois de aplicar o diff.
 
 ## Windows ↔ WSL · #3
+
+Para repetir com os pacotes públicos, abra **Actions → Validar pacotes publicados → Run workflow** e informe a tag. O workflow confere os arquivos, hashes e fontes da tag e extrai a CLI Windows do NSIS. Importa uma distribuição Ubuntu Base 24.04.5 amd64 em WSL 1 no [runner Windows Server 2025](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md). A [importação por tar](https://learn.microsoft.com/windows/wsl/use-custom-distro) usa uma distribuição com nome aleatório. A ADE instala o auxiliar extraído do DEB nessa distribuição e compara binários e versões com o manifesto. Ao final, o teste remove apenas a distribuição que criou e salva o resultado em `wsl.json`.
+
+Em uma PR que altera o processo ou o teste, o mesmo roteiro executa a CLI Windows compilada nessa PR com o auxiliar Linux publicado. O relatório separa a revisão e o hash de `windowsCandidate` dos hashes da distribuição. Uma execução manual por tag usa exclusivamente os dois pacotes publicados. A validação da v0.6.0-rc.1 [revelou uma falha de cancelamento](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/50873149082). A saída do `taskkill` podia interromper o protocolo JSON de `ade serve`. O teste também verifica a saída do processo Linux antes de encerrar o WSL.
+
+O [roteiro de preparação](../tests/wsl_candidate.py) fixa os hashes do [Ubuntu Base](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/) e da biblioteca D-Bus. Ao mudar a imagem, confira os hashes com os índices da distribuição. A prova cobre o transporte da CLI em WSL 1. A janela e o WSL 2 precisam de validações separadas.
 
 Use a instalação Windows validada na #1 e uma distribuição dedicada. Liste as distribuições e versões com `wsl.exe --list --verbose`. Instale nela o auxiliar Linux `ade` da mesma revisão, com arquitetura compatível. No PowerShell do Windows, aponte `ADE_BIN` para a CLI instalada e execute o teste abaixo. Ele para somente a distribuição informada e a chamada seguinte ao auxiliar a inicia novamente.
 

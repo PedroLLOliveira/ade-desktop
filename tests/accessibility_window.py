@@ -100,11 +100,41 @@ def measure(d):
     """)
 
 
+def composition(d, key, control=False):
+    for composing, code in [(True, 13), (False, 229)]:
+        assert d.js("""
+            return document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+                key: arguments[0], ctrlKey: arguments[1], isComposing: arguments[2],
+                keyCode: arguments[3], bubbles: true, cancelable: true,
+            }))
+        """, key, control, composing, code), key
+
+
 def audit(d):
+    # Ctrl+K belongs to the terminal. Escape then Tab moves focus back to the app.
+    d.focus(".xterm-helper-textarea")
+    assert d.js("return document.activeElement.getAttribute('aria-label') === 'Entrada do terminal'")
+    d.key(CTRL, "k")
+    assert d.js("return !document.querySelector('dialog') && document.activeElement.matches('.xterm-helper-textarea')")
+    d.key(CTRL, "u")  # Discard control characters echoed by a non-readline shell.
+    d.type_keys("printf 'AÇÃO %s' 'válida'")
+    d.key(ENTER)
+    d.wait("document.querySelector('.xterm-rows').innerText.includes('AÇÃO válida')")
+    d.key(ESC)
+    d.key(TAB)
+    assert d.js("return !document.activeElement.matches('.xterm-helper-textarea')")
     # Pressing escape in the editor gives the next Tab to the workbench.
     palette(d, "Voltar ao editor")
     d.focus(".cm-content")
     assert d.js("return document.activeElement.getAttribute('aria-label').includes('orbita.mjs')")
+    content = d.js("return document.activeElement.innerText")
+    composition(d, "k", True)
+    assert d.js("return document.activeElement.innerText") == content
+    assert d.js("return !document.querySelector('dialog')")
+    d.type_keys("// Ação válida")
+    d.wait("document.querySelector('.cm-content').innerText.includes('Ação válida')")
+    d.key(CTRL, "z")
+    d.wait("!document.querySelector('.cm-content').innerText.includes('Ação válida')")
     d.key(ESC)
     d.key(TAB)
     assert d.js("return !document.activeElement.matches('.cm-content')")
@@ -113,6 +143,9 @@ def audit(d):
     d.focus(".command-toggle")
     d.key(ENTER)
     d.wait("document.activeElement.matches('.palette-search input')")
+    d.wait("!!document.querySelector('.palette-list button')")
+    composition(d, "Enter")
+    assert d.js("return document.activeElement.matches('.palette-search input')")
     d.focus("dialog header button")
     d.key(SHIFT, TAB)
     assert d.js("return !!document.activeElement.closest('dialog')")

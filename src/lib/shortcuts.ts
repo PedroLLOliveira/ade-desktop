@@ -4,6 +4,11 @@ export function binding(base: string, options: Layout) {
   return options.shortcuts?.[base] || base
 }
 
+// Some WebViews report 229 for an IME keystroke even when isComposing is false.
+export function composingText(event: KeyboardEvent) {
+  return event.isComposing || event.keyCode === 229 || event.key === 'Dead' || event.key === 'Process'
+}
+
 export function keyChord(event: KeyboardEvent) {
   const key =
     event.code === 'Backquote'

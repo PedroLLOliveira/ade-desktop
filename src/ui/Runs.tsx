@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -224,7 +225,7 @@ function Conversation({ details, run, paused = false }: { details: Details; run:
         (details.permissionLocal ? (
           <InteractionCard key={String(permission.data.id)} event={permission} />
         ) : (
-          <div className="approval">
+          <div className="approval" role="status">
             <b>{String(permission.data.title)}</b>
             <p>
               Responda na instância que iniciou a tentativa
@@ -1195,7 +1196,8 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
                 onChange={(e) => change(e.target.value)}
                 onBlur={() => void persistDraft().catch(fail)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void send().catch(fail)
+                  if (!composingText(e.nativeEvent) && e.key === 'Enter' && (e.ctrlKey || e.metaKey))
+                    void send().catch(fail)
                 }}
               />
               <div className="row">

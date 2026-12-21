@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import { RotateCcw, Search } from 'lucide-react'
 import { fail, useApp } from '../lib/store'
 import {
@@ -54,7 +55,7 @@ export function SearchBox({ query, change }: { query: string; change: (q: string
         value={query}
         onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && query) {
+          if (!composingText(e.nativeEvent) && e.key === 'Escape' && query) {
             e.preventDefault()
             change('')
           }

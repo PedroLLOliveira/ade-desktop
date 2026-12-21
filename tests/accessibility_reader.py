@@ -40,7 +40,9 @@ def prove_focus(name):
     for _ in range(15):
         if item := focused_named(name):
             print("AT-SPI:", *item)
-            time.sleep(1)
+            # AT-SPI focus precedes Orca processing the corresponding announcement.
+            # Keep the control mounted until the reader has handled the focus event.
+            time.sleep(3)
             return
         time.sleep(0.15)
     raise AssertionError(f"Foco ausente na árvore AT-SPI: {name}")
@@ -52,7 +54,7 @@ def exercise(d):
     d.wait("!!document.querySelector('.example-link')")
     if shutil.which("xdotool") and os.environ.get("XDG_SESSION_TYPE") == "x11":
         subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^ADE$", "windowfocus"], check=True)
-    time.sleep(1)
+    time.sleep(2)
     d.key(TAB)
     d.wait("document.activeElement.matches('.skip-content')")
     prove_focus("Ir para o conteúdo principal")
@@ -73,7 +75,7 @@ def exercise(d):
     d.focus(".command-toggle")
     d.key(ENTER)
     d.wait("document.activeElement.matches('.palette-search input')")
-    time.sleep(1)
+    time.sleep(2)
     d.focus("dialog header button")
     d.key(TAB)
     prove_focus("Filtrar opções")
