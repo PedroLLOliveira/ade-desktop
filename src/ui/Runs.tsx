@@ -376,7 +376,7 @@ async function exportRun(details: Details) {
   const content = await requestText(
     'Revisar exportação',
     'Confira o objetivo, a resposta e os últimos eventos. Remova todo dado confidencial que restar antes de escolher a pasta.',
-    exportDraft(details),
+    exportDraft(details, get().boot),
     true,
   )
   if (!content) return

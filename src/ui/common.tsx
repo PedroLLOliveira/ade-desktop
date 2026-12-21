@@ -153,9 +153,14 @@ export function Dialog({
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current!
+    const previous = document.activeElement
     d.showModal() // O diálogo fechado impede que o campo receba foco.
     d.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
-    return () => d.close()
+    return () => {
+      d.close()
+      // A limpeza do React pode ocorrer depois da remoção do diálogo do DOM.
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
   }, [])
   return (
     <dialog
@@ -207,7 +212,9 @@ export function InputPrompt() {
             value={value}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') finish(value)
+              // O WebKit pode encerrar a composição antes do Enter e ainda informar 229.
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
+                finish(value)
             }}
           />
         )}

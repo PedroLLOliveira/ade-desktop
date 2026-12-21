@@ -29,7 +29,7 @@ Para desinstalar, remova o pacote `ade` pelo gerenciador de pacotes no Linux, us
 
 Compare a versão na janela com a versão retornada por `ade bootstrap`. Em **Configurações**, confira a seção de ferramentas detectadas e verifique se o runtime, o LSP ou o depurador corresponde ao ambiente selecionado. Se uma tentativa foi interrompida, inspecione o histórico e o estado do processo ou destino antes de repetir a ação.
 
-Para relatar um problema, informe versão, sistema, arquitetura, nome do instalador, passos e resultado observado. Revise a prévia em **Execuções → Exportar** e remova dados privados antes de anexar. [Roteiro de homologação nativa](homologacao-nativa.md)
+Para relatar um problema, use o modelo **Relatar um problema** e informe versão, sistema, arquitetura, nome do instalador, passos e resultado observado. Revise a prévia em **Execuções → Exportar** e remova dados privados antes de anexar. [Revisão do relato de suporte](relatos-de-suporte.md) · [Roteiro de homologação nativa](homologacao-nativa.md)
 
 ## Evidência disponível
 

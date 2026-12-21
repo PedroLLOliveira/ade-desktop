@@ -1,18 +1,23 @@
-import type { Details } from './types'
+import type { Bootstrap, Details } from './types'
 
 /** A first pass only. The user reviews every field before any file is written. */
 export function scrub(value: string) {
   return value
-    .replace(/-----BEGIN ([\w ]+PRIVATE KEY)-----[\s\S]*?-----END \1-----/gi, '[CHAVE REMOVIDA]')
-    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|Bearer\s+)[\w.-]{6,}/gi, '[REMOVIDO]')
+    .replace(/-----BEGIN ((?:\w+ )*PRIVATE KEY)-----[\s\S]*?-----END \1-----/gi, '[CHAVE REMOVIDA]')
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_)[\w.-]{6,}/gi, '[REMOVIDO]')
+    .replace(/\b(?:Bearer|Basic)\s+[\w.~+/-]+=*/gi, '[REMOVIDO]')
+    .replace(/(\b[a-z][\w+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REMOVIDO]@')
     .replace(/[\w.+-]+@[\w.-]+\.\w+/g, '[EMAIL]')
     .replace(
-      /(["']?(?:password|senha|api[_-]?key|token|secret|authorization)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+      /(["']?(?:password|senha|(?:x[_-]?)?api[_-]?key|(?:access[_-]|refresh[_-])?token|(?:client[_-])?secret|authorization)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi,
       '$1[REMOVIDO]',
     )
 }
 
-export function exportDraft({ run, input, result, events }: Details) {
+export function exportDraft(
+  { run, input, result, events }: Details,
+  app?: Pick<Bootstrap, 'version' | 'os'>,
+) {
   const {
     id,
     attempt,
@@ -34,6 +39,7 @@ export function exportDraft({ run, input, result, events }: Details) {
   } = run
   const report = {
     format: 'ade.run/1',
+    app: app && { version: app.version, os: app.os },
     run: {
       id,
       attempt,
