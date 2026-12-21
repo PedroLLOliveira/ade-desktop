@@ -552,6 +552,14 @@ export interface FlowBatch {
   taskId?: string | null
   sourceRun?: string | null
   cancelRequested?: boolean
+  trigger?: {
+    id: string
+    source: string
+    event: string
+    received: number
+    specHash: string
+    commits: Record<string, string | null>
+  }
 }
 export interface TaskNavEntry {
   page: Page

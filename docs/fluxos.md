@@ -149,6 +149,93 @@ Uma etapa com teto financeiro que ainda oferece delegação é bloqueada na comp
 
 No runtime ADE, uma resposta HTTP 429 pode repetir a mesma requisição de modelo, com espera exponencial, no máximo `attempts - 1` vezes por tentativa de execução. A espera considera `Retry-After` em segundos. Outros formatos de cabeçalho deixam o erro visível sem repetir. A espera permanece sujeita ao tempo e cancelamento do agente. Erros de transporte seguem o caminho de reconciliação, e a repetição não escolhe outro provedor nem executa novamente as ferramentas anteriores.
 
+Falhas permanentes não repetem a etapa inteira, mesmo com custo informado e `attempts > 1`. Esse campo limita as requisições elegíveis a repetição por HTTP 429 no Runtime ADE. Uma nova tentativa de etapa depende de revisão pela janela ou por `flowResume`/`flowStart`. Falhas de transporte ou cancelamentos após despacho podem ter efeitos incertos; o motor exige reconciliação antes de repetir.
+
+## Gatilhos locais por CLI e CI
+
+A primeira entrega da #54 recebe eventos explicitamente pela CLI ou por `ade serve`. O gatilho guarda uma cópia da especificação v2/v3, a época de confiança e as configurações efetivas dos executores no workspace. A ativação valida ferramentas, políticas e orçamento como na prévia de um fluxo manual. Mudanças no agente, perfil, provedor, destino, política ou confiança exigem revisar e salvar o gatilho novamente. O cofre continua fornecendo credenciais em execução.
+
+Revise a especificação versionada, por exemplo `.ade/flows/ci.json`, com `flowPreview`. Para ativar sua cópia local, substitua o ID do workspace e execute:
+
+```sh
+export ADE_WORKSPACE='ID_DO_WORKSPACE'
+python3 - "$ADE_WORKSPACE" .ade/flows/ci.json <<'PY' | ade flowTriggerSave -
+import json, sys
+from pathlib import Path
+print(json.dumps({"workspace": sys.argv[1], "trigger": {
+    "id": "ci", "source": "ci:projeto", "spec": json.loads(Path(sys.argv[2]).read_text())
+}}))
+PY
+```
+
+O arquivo de fluxo segue o mesmo contrato de **Exportar JSON**. A ativação é uma ação explícita local; editar o arquivo depois não modifica o gatilho ativo. Para registrar outra versão, revise a nova prévia e repita a ativação.
+
+Um job de CI no mesmo host e diretório `ADE_HOME` pode enviar um evento estável:
+
+```sh
+python3 - "$ADE_WORKSPACE" "$GITHUB_RUN_ID" <<'PY' | ade flowTrigger -
+import json, sys
+print(json.dumps({"workspace": sys.argv[1], "id": "ci", "event": "github-run:" + sys.argv[2]}))
+PY
+```
+
+O mesmo workspace, gatilho e evento sempre apontam para o mesmo fluxo persistido. Reentregas retornam `duplicate: true`; não consomem outra tentativa, orçamento ou aprovação. Uma reentrega de fluxo ativo pela CLI retorna seu estado imediatamente, sem cancelá-lo. A CLI aguarda a conclusão de um evento novo e retorna erro se o fluxo não concluir com sucesso. Quando uma etapa pede interação, o comando encerra o fluxo como no `flowStart`; use a janela ou `ade serve` para aprovar. Uma reentrega de resultado terminal conserva o resultado, inclusive falhas.
+
+Cada gatilho aceita um fluxo por vez. Um evento diferente recebido durante execução, aprovação ou reconciliação pendente é recusado antes do despacho e pode ser reenviado depois. Não há fila de eventos nem tentativas de entrega em segundo plano. Se o host estiver desligado ou o processo não iniciar, o emissor conserva o evento e o reenvia. Depois de uma queda, uma reentrega apenas consulta o estado reconciliado: a retomada exige `flowReconcile`/`flowResume`. Atualizar ou reativar o gatilho não apaga identidades de eventos anteriores. A deduplicação depende da preservação do SQLite em `ADE_HOME`; runners efêmeros precisam conservar o estado pelo mecanismo de backup da ADE.
+
+O registro `trigger` de `flowState` conserva origem, evento, horário do recebimento, hash da especificação normalizada, commit Git de cada raiz (ou `null`) e fingerprints dos executores. Os nós conservam políticas, limites e destino efetivos. O gatilho executa a cópia atual do projeto; não faz checkout do commit do evento. As bases efetivamente usadas ficam nas tentativas. Na tela **Fluxos**, abra a execução para consultar a origem e **Revogar gatilho**. Na CLI:
+
+```json
+{"id":1,"method":"flowTriggerList","params":{"workspace":"ID_DO_WORKSPACE"}}
+{"id":2,"method":"flowTriggerRevoke","params":{"workspace":"ID_DO_WORKSPACE","id":"ci"}}
+{"id":3,"method":"flowCancel","params":{"workspace":"ID_DO_WORKSPACE","id":"ID_DO_FLUXO"}}
+```
+
+Envie as linhas por `ade serve`. Revogar impede eventos novos; a execução em andamento tem cancelamento separado. Reentregas continuam consultando resultados existentes. O histórico de eventos permanece no estado do workspace e deve ser incluído no planejamento de privacidade e backup; evite segredos nos identificadores e na origem.
+
+### Agenda local delegada ao sistema
+
+A ADE não mantém um agendador próprio nesta fase. No Linux, um timer de usuário do systemd pode chamar a CLI com uma identidade por data local. Em um script local `disparar-ci.py`, configure caminhos absolutos e o workspace:
+
+```python
+import json, os, subprocess
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+event = "daily:" + datetime.now(ZoneInfo("America/Sao_Paulo")).date().isoformat()
+subprocess.run(["/caminho/ade", "flowTrigger", "-"], text=True, check=True,
+    env={**os.environ, "ADE_HOME": "/caminho/estado"},
+    input=json.dumps({"workspace": "ID_DO_WORKSPACE", "id": "ci", "event": event}))
+```
+
+Em `~/.config/systemd/user/ade-ci.service`, configure:
+
+```ini
+[Unit]
+Description=Fluxo local da ADE
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /caminho/disparar-ci.py
+```
+
+Em `~/.config/systemd/user/ade-ci.timer`:
+
+```ini
+[Unit]
+Description=Agenda diária da ADE
+[Timer]
+OnCalendar=*-*-* 09:00:00 America/Sao_Paulo
+Persistent=true
+[Install]
+WantedBy=timers.target
+```
+
+Confira a próxima ocorrência com `systemd-analyze calendar '*-*-* 09:00:00 America/Sao_Paulo'` antes de ativar o timer com `systemctl --user enable --now ade-ci.timer`. O fuso explícito acompanha as regras da base de fusos do sistema. `Persistent=true` dispara uma vez ao voltar de uma indisponibilidade, sem reproduzir todos os dias perdidos; o script usa a data local do disparo. Repetições nessa data são deduplicadas. Se o fluxo anterior ainda precisar de revisão, o serviço falha e o operador pode repetir o mesmo evento após resolver a pendência. Desative com `systemctl --user disable --now ade-ci.timer` e revogue o gatilho para bloquear chamadas diretas. Windows e macOS podem usar seus agendadores nativos com o mesmo contrato da CLI, sem homologação desses agendadores nesta entrega.
+
+`tests/flow_triggers.py` simula um evento de CI/agenda, reentrega por CLI, queda do controlador, reinício, reconciliação e despacho único após aprovação. `tests/models.py` verifica o orçamento, uso ausente, HTTP 429 e timeout pelos caminhos manual e de gatilho usando apenas um provedor local. Os testes Rust cobrem disputa entre instâncias, revogação, mudança de confiança e política e cancelamento sem despacho das dependências.
+
+Eventos remotos autenticados e webhooks ficam para uma fase que defina autenticação do emissor, autorização por repositório/commit, proteção contra replay, limites de entrada e persistência da entrega. O campo `source` é metadado local e não autentica serviços remotos.
+
 ## Regressões de qualidade e operação
 
 A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)

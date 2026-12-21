@@ -1,3 +1,5 @@
+mod trigger;
+
 use crate::{
     api::{flag, parse, string},
     jobs::Origin,
@@ -178,7 +180,7 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
         );
         ensure!(
             s.attempts == 1 || spec.max_cost.is_some(),
-            "Correção automática exige orçamento de tempo e custo"
+            "Repetição automática exige orçamento de tempo e custo"
         );
         ensure!(
             s.task.mode != Mode::Direct,
@@ -432,6 +434,8 @@ struct Batch {
     context: Option<FlowContext>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     confirmed_inputs: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trigger: Option<trigger::Event>,
 }
 impl Batch {
     fn active(&self) -> bool {
@@ -650,13 +654,7 @@ impl Core {
                         self.recover_run(child)?;
                     }
                     if !run.active() && matches!(node.state.as_str(), "running" | "dispatching") {
-                        self.settle(
-                            node,
-                            &run,
-                            step.attempts,
-                            &mut b.cost,
-                            b.spec.max_cost.is_some(),
-                        );
+                        self.settle(node, &run, &mut b.cost, b.spec.max_cost.is_some());
                         if node.done() {
                             continue;
                         }
@@ -732,7 +730,7 @@ impl Core {
             && self.flow_executor(&saved)?.fingerprint == self.flow_executor(&current)?.fingerprint)
     }
 
-    fn settle(&self, node: &mut Node, run: &Run, attempts: u32, cost: &mut f64, budgeted: bool) {
+    fn settle(&self, node: &mut Node, run: &Run, cost: &mut f64, budgeted: bool) {
         node.error = run.error.clone();
         node.fingerprint = run.fingerprint.clone();
         let possible_effect = run.dispatched.unwrap_or(run.started.is_some());
@@ -790,11 +788,6 @@ impl Core {
             "interrupted"
         } else if run.status == "cancelled" {
             "cancelled"
-        } else if run.status == "failed"
-            && (node.runs.len() as u32) < attempts
-            && run.cost.is_some()
-        {
-            "pending"
         } else {
             "failed"
         }
@@ -1271,91 +1264,116 @@ impl Core {
                 self.save_batch(&b)?;
                 Ok(json!(b))
             }
-            "flowStart" => {
-                let _guard = lock(&self.0.flow_guard);
-                let gate = self.trust_lock(ws)?;
-                gate.lock_shared()?;
-                let _retention = self.retention_lock(ws)?;
-                self.0.db.workspace(ws)?.require_trust()?;
-                let launch = self.flow_launch(ws, v)?;
-                let confirmed_inputs = if string(v, "specId").is_empty() {
-                    BTreeMap::new()
-                } else {
-                    let (preview, hashes) = launch.preview(self, ws)?;
-                    ensure!(
-                        preview["token"].as_str() == Some(string(v, "token")),
-                        "O fluxo ou o contexto mudou. Confira uma nova prévia."
-                    );
-                    ensure!(
-                        preview["steps"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .all(|s| s["blocked"].as_array().is_some_and(Vec::is_empty)),
-                        "Resolva os bloqueios da prévia antes de executar o fluxo"
-                    );
-                    hashes
-                };
-                let Launch {
-                    spec,
-                    redo,
-                    previous,
-                    task_id,
-                    source_run,
-                    context,
-                } = launch;
-                let batch_id = uid();
-                let task_id = task_id.or_else(|| Some(batch_id.clone()));
-                let mut executors = if spec.version >= 2 {
-                    let executors = self.flow_executors(ws, &spec)?;
-                    for (id, executor) in &executors {
-                        ensure!(
-                            executor.blocked.is_empty(),
-                            "Etapa {id}: {}",
-                            executor.blocked.join("; ")
-                        );
-                    }
-                    executors
-                } else {
-                    BTreeMap::new()
-                };
-                let batch = Batch {
-                    id: batch_id,
-                    workspace: ws.into(),
-                    status: "running".into(),
-                    started: now(),
-                    finished: None,
-                    nodes: spec
-                        .steps
-                        .iter()
-                        .map(|s| {
-                            (
-                                s.id.clone(),
-                                Node {
-                                    state: "pending".into(),
-                                    executor: executors.remove(&s.id),
-                                    ..Node::default()
-                                },
-                            )
-                        })
-                        .collect(),
-                    spec,
-                    error: None,
-                    cost: 0.0,
-                    previous: previous.as_ref().map(|b| b.id.clone()),
-                    redo,
-                    cancel_requested: false,
-                    resumed_at: None,
-                    task_id,
-                    source_run,
-                    context,
-                    confirmed_inputs,
-                };
-                let owner = self.locked(&format!("flow-{}", batch.id))?;
-                self.launch_flow(batch, owner)
+            "flowTriggerSave" | "flowTriggerList" | "flowTriggerRevoke" | "flowTrigger" => {
+                self.flow_trigger(action, v)
             }
+            "flowStart" => self.start_flow(ws, v, None),
             _ => bail!("Comando de fluxo inválido"),
         }
+    }
+    fn start_flow(
+        &self,
+        ws: &str,
+        v: &Value,
+        origin: Option<(String, trigger::Event)>,
+    ) -> Result<Value> {
+        let _guard = lock(&self.0.flow_guard);
+        let gate = self.trust_lock(ws)?;
+        gate.lock_shared()?;
+        let _retention = self.retention_lock(ws)?;
+        self.0.db.workspace(ws)?.require_trust()?;
+        let launch = self.flow_launch(ws, v)?;
+        let confirmed_inputs = if string(v, "specId").is_empty() {
+            BTreeMap::new()
+        } else {
+            let (preview, hashes) = launch.preview(self, ws)?;
+            ensure!(
+                preview["token"].as_str() == Some(string(v, "token")),
+                "O fluxo ou o contexto mudou. Confira uma nova prévia."
+            );
+            ensure!(
+                preview["steps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|s| s["blocked"].as_array().is_some_and(Vec::is_empty)),
+                "Resolva os bloqueios da prévia antes de executar o fluxo"
+            );
+            hashes
+        };
+        let Launch {
+            spec,
+            redo,
+            previous,
+            task_id,
+            source_run,
+            context,
+        } = launch;
+        let trigger = origin
+            .as_ref()
+            .map(|(_, event)| event.clone())
+            .or_else(|| previous.as_ref().and_then(|batch| batch.trigger.clone()));
+        let batch_id = origin
+            .as_ref()
+            .map(|(id, _)| id.clone())
+            .unwrap_or_else(uid);
+        let task_id = task_id.or_else(|| Some(batch_id.clone()));
+        let mut executors = if spec.version >= 2 {
+            let executors = self.flow_executors(ws, &spec)?;
+            for (id, executor) in &executors {
+                ensure!(
+                    executor.blocked.is_empty(),
+                    "Etapa {id}: {}",
+                    executor.blocked.join("; ")
+                );
+            }
+            executors
+        } else {
+            BTreeMap::new()
+        };
+        if let Some((_, event)) = &origin {
+            ensure!(
+                executors
+                    .iter()
+                    .all(|(id, e)| event.executors.get(id) == Some(&e.fingerprint)),
+                "A configuração ou política mudou. Revise e salve o gatilho novamente"
+            );
+        }
+        let batch = Batch {
+            id: batch_id,
+            workspace: ws.into(),
+            status: "running".into(),
+            started: now(),
+            finished: None,
+            nodes: spec
+                .steps
+                .iter()
+                .map(|s| {
+                    (
+                        s.id.clone(),
+                        Node {
+                            state: "pending".into(),
+                            executor: executors.remove(&s.id),
+                            ..Node::default()
+                        },
+                    )
+                })
+                .collect(),
+            spec,
+            error: None,
+            cost: 0.0,
+            previous: previous.as_ref().map(|b| b.id.clone()),
+            redo,
+            cancel_requested: false,
+            resumed_at: None,
+            task_id,
+            source_run,
+            context,
+            confirmed_inputs,
+            trigger,
+        };
+        let owner = self.locked(&format!("flow-{}", batch.id))?;
+        self.launch_flow(batch, owner)
     }
     fn launch_flow(&self, batch: Batch, owner: std::fs::File) -> Result<Value> {
         let previous = batch
@@ -1418,7 +1436,7 @@ impl Core {
                 && let Some(id) = &node.run
                 && let Some(run) = self.0.db.find_run(id)?
             {
-                self.settle(node, &run, 0, &mut b.cost, b.spec.max_cost.is_some());
+                self.settle(node, &run, &mut b.cost, b.spec.max_cost.is_some());
             } else {
                 node.state = "cancelled".into();
                 node.reserved = 0.;
@@ -1484,13 +1502,7 @@ impl Core {
                 continue;
             }
             changed = true;
-            self.settle(
-                node,
-                &r,
-                step.attempts,
-                &mut b.cost,
-                b.spec.max_cost.is_some(),
-            );
+            self.settle(node, &r, &mut b.cost, b.spec.max_cost.is_some());
         }
         if changed {
             self.save_batch(b)?;
@@ -1861,6 +1873,34 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failures_with_known_cost_do_not_repeat_the_whole_step() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let core = Core::silent(home.path())?;
+        for (exit_code, expected) in [(Some(1), "failed"), (None, "uncertain")] {
+            let mut node = Node {
+                state: "running".into(),
+                runs: vec!["first".into()],
+                reserved: 0.02,
+                ..Node::default()
+            };
+            let run = Run {
+                status: "failed".into(),
+                dispatched: Some(true),
+                cost: Some(0.01),
+                exit_code,
+                ..Run::default()
+            };
+            let mut cost = 0.;
+            core.settle(&mut node, &run, &mut cost, true);
+            assert_eq!(node.state, expected);
+            assert_eq!(node.runs, ["first"]);
+            assert_eq!(node.reserved, 0.);
+            assert_eq!(cost, 0.01);
+        }
+        Ok(())
+    }
 
     fn step(id: &str, after: &[&str], condition: &str, approval: bool) -> Step {
         Step {

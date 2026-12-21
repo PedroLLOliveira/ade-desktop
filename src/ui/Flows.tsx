@@ -934,7 +934,7 @@ function FlowStepInspector({
               }
             />
           </Field>
-          <Field label="Tentativas (máx. 8)">
+          <Field label="Tentativas por limite do provedor (máx. 8)">
             <input
               type="number"
               min={1}
@@ -1520,6 +1520,34 @@ export default function Flows() {
               </Button>
             )}
           </div>
+          {batch.trigger && (
+            <details className="notice">
+              <summary>
+                Gatilho {batch.trigger.id} · {batch.trigger.source}
+              </summary>
+              <p>
+                Evento {batch.trigger.event} · {timestamp(batch.trigger.received)}
+              </p>
+              <p>
+                Especificação: <code>{batch.trigger.specHash}</code>
+              </p>
+              {Object.entries(batch.trigger.commits).map(([root, commit]) => (
+                <p key={root}>
+                  Raiz {root}: <code>{commit || 'Sem commit Git'}</code>
+                </p>
+              ))}
+              <Button
+                onClick={() =>
+                  void perform(async () => {
+                    await call('flowTriggerRevoke', { workspace: ws.id, id: batch.trigger!.id })
+                    message('Gatilho revogado. A execução atual pode ser cancelada separadamente.')
+                  })
+                }
+              >
+                Revogar gatilho
+              </Button>
+            </details>
+          )}
           {batch.error && <p className="error-block">{batch.error}</p>}
           <FlowMonitor
             key={batch.id}
@@ -1609,7 +1637,7 @@ export default function Flows() {
                   <Field label="Orçamento total em US$">
                     <input
                       type="number"
-                      placeholder="Sem correções automáticas"
+                      placeholder="Sem teto financeiro"
                       value={spec.maxCost ?? ''}
                       onChange={(event) => change({ ...spec, maxCost: Number(event.target.value) || null })}
                     />
