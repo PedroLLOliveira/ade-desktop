@@ -125,11 +125,7 @@ impl Core {
                 ]
             }));
         if !provider.credential.is_empty() {
-            let key = tokio::task::spawn_blocking(move || -> Result<String> {
-                Ok(api::secret_key(&provider.credential, &provider.url)?.get_password()?)
-            })
-            .await?
-            .context("Não foi possível obter a chave do provedor")?;
+            let key = api::stored_secret(&provider).await?;
             request = request.bearer_auth(key);
         }
         let response = request

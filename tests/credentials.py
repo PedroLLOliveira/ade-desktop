@@ -25,6 +25,14 @@ class AuthHandler(Handler):
             return
         super().do_POST()
 
+    def chat(self, body):
+        if body["stream"]:
+            return super().chat(body)
+        assert body["max_tokens"] == 1 and body["messages"] == [{"role": "user", "content": "ping"}]
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
 
 def configure(client, server, reference):
     config = client.call("workspace", workspace=client.ws)["config"]
@@ -35,6 +43,39 @@ def configure(client, server, reference):
 
 def credential(client, **params):
     return client.call("credential", workspace=client.ws, id="test", **params)
+
+
+def test_connection(client, server, error=None):
+    contacts = server.contacts
+    outcome = client.call(
+        "testProvider", workspace=client.ws, id="test", model="luna",
+        expectedUrl=provider(server)["url"],
+    )
+    if error:
+        assert not outcome["ok"] and outcome["kind"] == "key" and error in outcome["message"]
+        assert server.contacts == contacts, "A verificação contatou o provedor sem a chave"
+    else:
+        assert outcome["ok"] and server.contacts == contacts + 1
+    return outcome
+
+
+def reject_stale(client, old, current, reference, key):
+    contacts = (old.contacts, current.contacts)
+    for expected in (
+        {"expectedUrl": provider(old)["url"], "expectedCredential": reference},
+        {"expectedUrl": provider(current)["url"], "expectedCredential": reference + "-outro"},
+    ):
+        for method, extra in [
+            ("credential", {"check": True}), ("credential", {"delete": True}),
+            ("credential", {"value": key}), ("testProvider", {"value": key, "model": "luna"}),
+        ]:
+            try:
+                client.call(method, workspace=client.ws, id="test", **expected, **extra)
+            except RuntimeError as error:
+                assert "Reabra o provedor" in str(error) and key not in str(error)
+            else:
+                raise AssertionError("Uma tela desatualizada conseguiu usar outro destino")
+    assert contacts == (old.contacts, current.contacts), "Um endereço recebeu uma chave de outro destino"
 
 
 def run(client, server, error=None):
@@ -59,20 +100,33 @@ def exercise(data, first, second, reference, keys):
     reports = []
     with Client(data) as client:
         configure(client, first, reference)
-        credential(client, value=keys[0])
+        assert credential(client, check=True) is False
+        credential(client, value=keys[0], expectedUrl=provider(first)["url"], expectedCredential=reference)
         first.expected = keys[0]
 
     with Client(data) as client:
         try:
+            assert credential(client, check=True) is True
+            reports.append(test_connection(client, first))
             reports.append(run(client, first))
             credential(client, value=keys[1])
             first.expected = keys[1]
             reports.append(run(client, first))
-            configure(client, second, reference)
+            config = client.call("workspace", workspace=client.ws)["config"]
+            client.call("write", workspace=client.ws, root=0, path=".ade/config.json",
+                        content=json.dumps(config, ensure_ascii=False) + "\n")
+            saved = json.loads((client.project / ".ade/config.json").read_text(encoding="utf-8"))
+            assert saved["providers"][0]["credential"] == reference
+            with Client(data) as other:
+                configure(other, second, reference)
+            reject_stale(client, first, second, reference, keys[1])
+            assert credential(client, check=True) is False
+            reports.append(test_connection(client, second, MISSING))
             reports.append(run(client, second, MISSING))
         finally:
             configure(client, first, reference)
             credential(client, delete=True)
+        assert credential(client, check=True) is False
         reports.append(run(client, first, MISSING))
         config = client.call("workspace", workspace=client.ws)["config"]
     assert_clean(data, keys, config, reports)
@@ -88,9 +142,16 @@ def exercise_unavailable(data, server, reference, keys):
         else:
             credential(client, delete=True)
             raise AssertionError("O cofre estava disponível durante a simulação de indisponibilidade")
+        try:
+            credential(client, check=True)
+        except RuntimeError as error:
+            assert UNAVAILABLE in str(error), "A consulta ao cofre não orientou como recuperar acesso"
+        else:
+            raise AssertionError("A consulta confundiu cofre indisponível com chave ausente")
+        outcome = test_connection(client, server, UNAVAILABLE)
         report = run(client, server, UNAVAILABLE)
         config = client.call("workspace", workspace=client.ws)["config"]
-    assert_clean(data, keys, config, [report])
+    assert_clean(data, keys, config, [report, outcome])
 
 
 def assert_clean(data, keys, config, reports):
