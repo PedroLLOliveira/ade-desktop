@@ -21,6 +21,8 @@ export function EventItem({ event }: { event: RunEvent }) {
     check: 'Verificação',
     plan: 'Plano',
     usage: 'Uso informado',
+    retry: 'Reenvio por limite do provedor',
+    providerFailure: 'Falha do provedor',
     applied: 'Aplicação aprovada',
     checkStarted: 'Verificação iniciada',
     cancelRequested: 'Cancelamento solicitado',
@@ -51,6 +53,12 @@ export function EventItem({ event }: { event: RunEvent }) {
     data.name ||
     data.title ||
     data.command ||
+    (kind === 'turn' && typeof data.estimatedMaxCost === 'number'
+      ? `Estimativa máxima de US$ ${data.estimatedMaxCost.toFixed(6)}`
+      : '') ||
+    (kind === 'retry' ? `HTTP 429 · espera de ${data.delaySeconds} s` : '') ||
+    (kind === 'providerFailure' ? (data.httpStatus ? `HTTP ${data.httpStatus}` : 'Falha de rede') : '') ||
+    (kind === 'usage' && data.cost == null ? 'Custo desconhecido' : '') ||
     (kind === 'decision' ? resolutions[String(data.state)] || String(data.state || '') : '') ||
     (kind === 'interactionError' ? String(data.error || '') : '') ||
     (kind === 'changes' ? String(data.count) : '')

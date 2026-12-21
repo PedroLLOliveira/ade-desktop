@@ -1,3 +1,4 @@
+import { describeFlowLimits, type FlowLimits } from '../lib/flowLimits'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -71,6 +72,7 @@ import { Combine } from './Review'
 import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
 
 type Executor = {
+  limits?: FlowLimits
   agent: string
   runtime: string
   model: string
@@ -934,7 +936,10 @@ function FlowStepInspector({
               }
             />
           </Field>
-          <Field label="Tentativas por limite do provedor (máx. 8)">
+          <Field
+            label="Tentativas por limite do provedor (máx. 8)"
+            hint="Somente o Runtime ADE reenvia requisições recusadas por HTTP 429. A primeira chamada conta como uma tentativa."
+          >
             <input
               type="number"
               min={1}
@@ -1500,6 +1505,10 @@ export default function Flows() {
               }}
             />
             {batch.spec.maxCost != null && <small>Teto de US$ {batch.spec.maxCost}</small>}
+            {batch.spec.maxCost != null &&
+              Object.values(batch.nodes).some(
+                (node) => node.state === 'uncertain' && (node.reserved ?? 0) > 0,
+              ) && <small>Uso pendente de confirmação</small>}
             {batch.cost > 0 && <small>Gasto informado US$ {batch.cost.toFixed(5)}</small>}
             {batch.spec.maxCost && (
               <small>
@@ -1866,11 +1875,11 @@ export default function Flows() {
                     : 'Sem dependências'}
                   {' · '}
                   {executor.mode === 'isolated' ? 'Entrega em cópia isolada' : 'Leitura'}
-                  {' · '}
-                  {executor.timeout} s por tentativa
+                  {!executor.limits && ` · ${executor.timeout} s por tentativa`}
                   {(step.approval || Object.values(step.transfer || {}).some((items) => items?.length)) &&
                     ' · Aprovação humana antes do envio'}
                 </p>
+                {executor.limits && <small>{describeFlowLimits(executor.limits)}</small>}
                 <p>{step.task.prompt}</p>
                 {step.verification && (
                   <p>
