@@ -161,15 +161,22 @@ function useEvents() {
       on<{ workspace: string; message: string }>('watchError', (e) => {
         if (e.workspace === get().workspace?.id) fail(e.message)
       }),
-      on<Source & { workspace: string; rows: Diagnostic[] }>('diagnostics', (ev) => {
+      on<Source & { workspace: string; environment: string; rows: Diagnostic[] }>('diagnostics', (ev) => {
         if (ev.workspace !== get().workspace?.id) return
         set((s) => ({
-          diagnostics: [...s.diagnostics.filter((d) => keyOf(d) !== keyOf(ev)), ...ev.rows].slice(-3000),
+          diagnostics: [
+            ...s.diagnostics.filter(
+              (d) => d.environment !== ev.environment || d.root !== ev.root || d.path !== ev.path,
+            ),
+            ...ev.rows,
+          ].slice(-3000),
         }))
       }),
       on<Parameters<typeof dapEvent>[0]>('dap', dapEvent),
       on<{ id: string; error?: string; workspace: string }>('protocolExit', (e) => {
         if (e.id === useDebug.getState().active) resetDebug()
+        if (get().diagnostics.some((row) => row.server === e.id))
+          set((s) => ({ diagnostics: s.diagnostics.filter((row) => row.server !== e.id) }))
         if (e.workspace === get().workspace?.id && e.error) fail(e.error)
       }),
     ]

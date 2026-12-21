@@ -186,3 +186,18 @@ O manifesto registra SHA-256 dos instaladores, do SDK, do ZIP e dos lockfiles. P
 ## Pendências e escopo da comprovação
 
 A execução de `tests/wsl_transport.py` verifica os argumentos e o fluxo de operações por meio de um substituto de `wsl.exe`. O caminho nativo Windows ↔ WSL ainda precisa de validação. Testes de teclado, composição de texto, terminal, cofre de credenciais e atalhos nas WebViews de Windows e macOS dependem dessas plataformas. A integração com um provedor pago e o comportamento com credenciais pessoais não foram testados. A importação da estrutura real do `stack-docs` permanece condicionada a uma cópia autorizada, como previsto no [plano](plano-tecnico.md). A publicação externa e a assinatura dos instaladores ficam fora desta entrega local.
+
+
+## Editor, servidores e terminal em várias raízes
+
+Em **Problemas**, o número e o nome da raiz distinguem arquivos de mesmo caminho. Ao trocar de ambiente, a lista passa a mostrar os diagnósticos daquele ambiente. Para reabrir o servidor da raiz atual sem fechar os outros, selecione o arquivo, abra a paleta com **Ctrl K** e escolha **Reiniciar servidor de linguagem**. A ADE sincroniza o conteúdo que está no editor, inclusive um rascunho ainda não gravado. Se a ferramenta estiver ausente, confira o comando do ambiente em **Configurações → Adaptadores** e instale a dependência nesse ambiente. Adaptadores desativados precisam de ativação explícita.
+
+A verificação local em Ubuntu 24.04 x64 usou TypeScript Language Server 6.1.0, TypeScript 5.9.3, GCC e GDB 15.1. A janela roda sob WebKitGTK 2.52.6 em Xvfb. Os jobs nativos de distribuição registram a revisão e os hashes dos executáveis em `distribution.json`. Ao validar um instalador, a matriz usa os binários extraídos do pacote.
+
+| Roteiro | Onde executar | O que conferir |
+| --- | --- | --- |
+| [Terminal](../tests/terminal_native.py) | Linux, Windows e macOS | `checks.terminal` valida um comando com processo filho, o tamanho observado pelo programa após a mudança para 108 × 27, o encerramento dos três processos e a rejeição de entradas tardias |
+| [Janela](../tests/tools_window.py) | Linux, Xvfb | `checks.editorTools` testa dois arquivos `main.ts`, alterações em memória e em disco, navegação a partir de um diagnóstico, reinício de um servidor e duas sessões GDB com paradas diferentes enquanto os servidores continuam ativos |
+| [Protocolos](../tests/protocols.py) | Linux | Diagnósticos e definição por raiz, comando ausente, revogação de confiança em outra instância, DAP com e sem parada em `main`, rejeição da sessão antiga e de comandos de outra raiz |
+
+Para reproduzir, instale as ferramentas de validação listadas acima, rode `npm run prepare:tests` e aponte `ADE_APP` e `ADE_BIN` para a janela e a CLI da mesma compilação. O teste de terminal precisa apenas da CLI e do Python. A validação completa do Linux pode ser executada com `ADE_TEST_NATIVE_TOOLS=1 python3 tests/distribution.py --installer 'caminho/relativo/*.deb' --report .local/validation/distribution.json`. A matriz de terminal em três sistemas não implica cobertura dos depuradores no Windows ou no macOS.
