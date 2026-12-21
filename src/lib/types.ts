@@ -612,6 +612,7 @@ export interface Layout {
   defaults: Partial<TaskRequest>
 }
 export interface TestCase extends Named {
+  origin?: { traceId: string; spanId: string }
   input: string
   expected: string
 }

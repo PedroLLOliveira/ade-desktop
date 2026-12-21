@@ -5,6 +5,8 @@
 3. Salve em uma pasta adequada. Reabra o JSON salvo e confira o conteúdo antes de anexar o arquivo ao chamado. Se precisar enviar uma captura de tela ou saída de terminal, faça a mesma revisão nesse material.
 4. Para criar um caso no **Laboratório de IA** a partir da execução, use **Criar caso**. Revise a entrada e o resultado esperado nas duas telas de confirmação. Use exemplos sintéticos quando precisar compartilhar o caso.
 
+Para investigar uma aplicação externa, [importe um trace local](traces.md) no Laboratório e substitua o conteúdo por um exemplo mínimo antes de salvar. Evite anexar o trace original ao chamado.
+
 Se uma prévia contiver dados que você prefere omitir, cancele e descreva os passos para reproduzir o problema usando um workspace descartável.
 
 ## Modelo de relato

@@ -2015,3 +2015,87 @@ td.positive {
   overflow-wrap: anywhere;
   font-family: var(--mono);
 }
+
+.trace-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--panel-gap);
+  min-height: 190px;
+}
+.trace-list,
+.trace-detail {
+  max-height: 48vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.trace-list button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 11px;
+}
+.trace-list button[aria-pressed='true'] {
+  background: var(--selected);
+  color: var(--mint);
+}
+.trace-list button:hover {
+  background: var(--hover);
+}
+.trace-list button svg {
+  flex-shrink: 0;
+}
+.trace-list button span {
+  min-width: 0;
+}
+.trace-list b,
+.trace-list small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.trace-list small {
+  margin-top: 3px;
+}
+.trace-detail {
+  padding: var(--panel-padding);
+}
+.trace-detail > * {
+  flex-shrink: 0;
+}
+.trace-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  margin: 0;
+}
+.trace-detail dt {
+  color: var(--muted);
+}
+.trace-detail dd {
+  margin: 0;
+}
+.trace-detail dd button {
+  text-align: left;
+  color: var(--mint);
+}
+.trace-detail,
+.trace-ids {
+  overflow-wrap: anywhere;
+}
+.trace-detail pre {
+  white-space: pre-wrap;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  .trace-panel {
+    display: block;
+  }
+  .trace-list {
+    max-height: 24vh;
+    margin-bottom: var(--panel-gap);
+  }
+}

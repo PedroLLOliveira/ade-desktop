@@ -1,0 +1,61 @@
+{
+  "resourceSpans": [
+    {
+      "resource": {
+        "attributes": [{ "key": "service.name", "value": { "stringValue": "SYNTHETIC_PRIVATE_SERVICE" } }]
+      },
+      "scopeSpans": [
+        {
+          "scope": { "name": "ade-sample" },
+          "spans": [
+            {
+              "traceId": "aabbccdd1234567890abcdef01234567",
+              "spanId": "0000000000000002",
+              "parentSpanId": "0000000000000001",
+              "name": "execute_tool buscar_planeta",
+              "startTimeUnixNano": "1753000000010000000",
+              "endTimeUnixNano": "1753000000033500000",
+              "status": { "code": 2, "message": "Tempo esgotado. Bearer SYNTHETIC_PRIVATE_ERROR" },
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
+                { "key": "gen_ai.tool.name", "value": { "stringValue": "buscar_planeta" } },
+                {
+                  "key": "gen_ai.tool.call.arguments",
+                  "value": {
+                    "stringValue": "{\"pergunta\":\"Qual é o quarto planeta?\",\"token\":\"SYNTHETIC_PRIVATE_ARGUMENT\"}"
+                  }
+                },
+                { "key": "internal.account", "value": { "stringValue": "SYNTHETIC_PRIVATE_ACCOUNT" } }
+              ]
+            },
+            {
+              "traceId": "aabbccdd1234567890abcdef01234567",
+              "spanId": "0000000000000001",
+              "name": "chat astrônomo",
+              "startTimeUnixNano": "1753000000000000001",
+              "endTimeUnixNano": "1753000000099000124",
+              "attributes": [
+                { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
+                { "key": "gen_ai.request.model", "value": { "stringValue": "atlas" } },
+                { "key": "gen_ai.usage.input_tokens", "value": { "intValue": "25" } },
+                { "key": "gen_ai.usage.output_tokens", "value": { "intValue": 0 } },
+                {
+                  "key": "gen_ai.input.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"system\",\"parts\":[{\"type\":\"text\",\"content\":\"SYNTHETIC_PRIVATE_INSTRUCTIONS\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"Qual é o quarto planeta?\"}]}]"
+                  }
+                },
+                {
+                  "key": "gen_ai.output.messages",
+                  "value": {
+                    "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Consulta indisponível\"}]}]"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

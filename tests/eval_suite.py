@@ -87,8 +87,12 @@ def exercise(client, reports):
     client.call("saveState", workspace=client.ws, key="lab", data=lab)
     assert client.call("suiteImport", workspace=client.ws, suite=suite)["promptVersion"] == imported["promptVersion"]
     assert client.call("workspace", workspace=client.ws)["lab"]["evaluations"] == lab["evaluations"]
+    lab = client.call("workspace", workspace=client.ws)["lab"]
+    lab["cases"][0]["origin"] = {"traceId": "f" * 32, "spanId": "a" * 16}
+    client.call("saveState", workspace=client.ws, key="lab", data=lab)
     exported = client.call("suiteExport", workspace=client.ws, version=suite["version"], promptVersion=imported["promptVersion"])
     assert exported == suite
+    assert client.call("workspace", workspace=client.ws)["lab"]["cases"] == lab["cases"]
 
     model = copy.deepcopy(suite)
     model["criteria"][0]["evaluator"] = {"kind": "model", "judge": "mock"}

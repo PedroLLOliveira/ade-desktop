@@ -50,7 +50,7 @@ O guia acompanha o ajuste em uma nova tentativa, a correção a partir de um com
 - **Execuções** — inspecione a conversa, as ferramentas, os artefatos e as autorizações. Você pode cancelar, reproduzir, transferir contexto ou retomar uma sessão quando o runtime oferecer esse recurso.
 - **Revisão** — compare arquivos e trechos, comente uma versão, rode verificações e integre tentativas de várias raízes. Se houver um buffer modificado, revise a mesclagem de três vias. Salve o buffer para gravar o resultado.
 - **Fluxos** — monte etapas com dependências, condições, aprovações e limites. Ao refazer uma etapa, compare o que mudou e veja os resultados reaproveitados.
-- **Laboratório de IA** — salve versões de um prompt com `{{entrada}}`, cadastre casos e compare os mesmos casos entre agentes. Abra os detalhes para investigar uma regressão pela justificativa e pelas execuções.
+- **Laboratório de IA** — salve versões de um prompt com `{{entrada}}`, cadastre casos e compare os mesmos casos entre agentes. Abra os detalhes para investigar uma regressão pela justificativa e pelas execuções. No código da `main`, [importe um trace OTLP JSON](docs/traces.md) e transforme uma operação com erro em um caso de teste.
 - **Configurações** — escolha ambientes, provedores, adaptadores, limites e retenção. A configuração ativa fica no banco local. **Gravar configuração** cria a versão para Git. **Importar e revisar** permite decidir quando ativar um arquivo recebido.
 
 ### Atalhos principais
