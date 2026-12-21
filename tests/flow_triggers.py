@@ -88,6 +88,47 @@ def exercise(path):
     print("OK evento de CI/agenda, CLI duplicada, queda, reconciliação, aprovação e despacho único")
 
 
+def cli_results(path):
+    with Client(path) as owner:
+        ws = owner.ws
+        config = owner.call("workspace", workspace=ws)["config"]
+        config["adapters"] = [
+            adapter("success", "setTimeout(()=>console.log('CI aprovado'),250)"),
+            adapter("failure", "console.error('CI reprovado');process.exitCode=2"),
+        ]
+        owner.call("saveConfig", workspace=ws, config=config)
+        spec = {
+            "id": "ci", "name": "Resultado da CLI", "version": 3, "timeout": 10,
+            "steps": [{
+                "id": "test", "name": "Conferir", "after": [], "condition": "success",
+                "approval": False, "attempts": 1,
+                "task": {"runtime": "success", "mode": "read", "prompt": "Confira o resultado."},
+            }],
+        }
+        env = {**os.environ, "ADE_HOME": str(path / "state")}
+        for runtime, status, code in [("success", "completed", 0), ("failure", "failed", 1)]:
+            spec["steps"][0]["task"]["runtime"] = runtime
+            owner.call("flowTriggerSave", workspace=ws,
+                       trigger={"id": "ci", "source": "ci:cli", "spec": spec})
+            event = {"workspace": ws, "id": "ci", "event": runtime}
+            results = []
+            for duplicate in (False, True):
+                result = subprocess.run([str(CLI), "flowTrigger", "-"], input=json.dumps(event),
+                                        text=True, capture_output=True, env=env, timeout=15)
+                assert result.returncode == code, (result.returncode, result.stderr)
+                final = json.loads(result.stdout)
+                assert final["status"] == status and final["finished"] is not None, final
+                assert final.get("duplicate", False) == duplicate, final
+                assert len(final["nodes"]["test"]["runs"]) == 1, final
+                results.append(final)
+            assert results[0]["id"] == results[1]["id"]
+            assert results[0]["nodes"] == results[1]["nodes"]
+        assert len(owner.call("flowList", workspace=ws)) == 2
+    print("OK CLI aguarda evento inédito e conserva resultado, código de saída e duplicata terminal")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ade-flow-triggers-") as data:
         exercise(Path(data))
+    with tempfile.TemporaryDirectory(prefix="ade-flow-trigger-cli-") as data:
+        cli_results(Path(data))

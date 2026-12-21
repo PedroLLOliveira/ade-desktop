@@ -30,6 +30,26 @@ pub(super) struct Event {
 }
 
 impl Core {
+    pub(super) fn check_trigger_available(
+        &self,
+        ws: &str,
+        id: &str,
+        except: Option<&str>,
+    ) -> Result<()> {
+        for flow_id in self.0.db.trigger_flows(ws, id)? {
+            let successor = self.0.db.flow_successor(ws, &flow_id)?;
+            if except == Some(successor.as_str()) {
+                continue;
+            }
+            let batch = self.batch(ws, &successor)?;
+            ensure!(
+                !batch.active() && !matches!(batch.status.as_str(), "uncertain" | "interrupted"),
+                "O gatilho tem um fluxo ativo ou sem reconciliação. Aguarde, cancele ou reconcilie antes de reenviar o evento"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn flow_trigger(&self, action: &str, v: &Value) -> Result<Value> {
         let ws = string(v, "workspace");
         let gate = self.trust_lock(ws)?;
@@ -38,7 +58,6 @@ impl Core {
         if action != "flowTriggerList" {
             workspace.require_trust()?;
         }
-        let _guard = self.locked("flow-triggers")?;
         let mut triggers: Vec<Trigger> = self.0.db.get(ws, "flowTriggers")?;
         if action == "flowTriggerList" {
             return Ok(json!(triggers));
@@ -122,14 +141,6 @@ impl Core {
             current == trigger.executors,
             "A configuração ou política mudou. Revise e salve o gatilho novamente"
         );
-        for flow_id in self.0.db.trigger_flows(ws, id)? {
-            let successor = self.0.db.flow_successor(ws, &flow_id)?;
-            let batch = self.refresh_batch(ws, &successor)?;
-            ensure!(
-                !batch.active() && !matches!(batch.status.as_str(), "uncertain" | "interrupted"),
-                "O gatilho tem um fluxo ativo ou sem reconciliação. Aguarde, cancele ou reconcilie antes de reenviar o evento"
-            );
-        }
         let mut commits = BTreeMap::new();
         for step in &spec.steps {
             let root = workspace.root(step.task.root)?;

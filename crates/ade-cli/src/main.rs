@@ -145,7 +145,8 @@ async fn main() -> Result<()> {
         }
         let payload: Value = serde_json::from_str(&input).context("Use JSON válido")?;
         let mut result = core.dispatch(&action, payload).await?;
-        if action == "flowTrigger" && result["duplicate"] == true && result["finished"].is_null() {
+        let duplicate = result["duplicate"] == true;
+        if action == "flowTrigger" && duplicate && result["finished"].is_null() {
             send(result);
             core.close().await;
             return Ok(());
@@ -160,6 +161,9 @@ async fn main() -> Result<()> {
                 result = core
                     .dispatch("flowState", json!({"id":id,"workspace":ws}))
                     .await?;
+                if duplicate {
+                    result["duplicate"] = json!(true);
+                }
                 if result["finished"].is_i64() {
                     if result["status"] != "completed" {
                         send(result);

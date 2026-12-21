@@ -1137,6 +1137,19 @@ impl Core {
     pub(super) fn flow(&self, action: &str, v: &Value) -> Result<Value> {
         let ws = string(v, "workspace");
         let id = string(v, "id");
+        let _triggers = if matches!(
+            action,
+            "flowStart"
+                | "flowResume"
+                | "flowTriggerSave"
+                | "flowTriggerList"
+                | "flowTriggerRevoke"
+                | "flowTrigger"
+        ) {
+            Some(self.locked("flow-triggers")?)
+        } else {
+            None
+        };
         match action {
             "validateFlow" => Ok(json!(order(&parse_spec(&v["spec"])?)?)),
             "flowPreview" => {
@@ -1169,7 +1182,10 @@ impl Core {
                 let gate = self.trust_lock(ws)?;
                 gate.lock_shared()?;
                 self.0.db.workspace(ws)?.require_trust()?;
-                self.refresh_batch(ws, id)?;
+                let batch = self.refresh_batch(ws, id)?;
+                if let Some(event) = &batch.trigger {
+                    self.check_trigger_available(ws, &event.id, Some(id))?;
+                }
                 let owner = self.state_lock(&format!("flow-{id}"))?;
                 owner
                     .try_lock()
@@ -1313,6 +1329,9 @@ impl Core {
             .as_ref()
             .map(|(_, event)| event.clone())
             .or_else(|| previous.as_ref().and_then(|batch| batch.trigger.clone()));
+        if let Some(event) = &trigger {
+            self.check_trigger_available(ws, &event.id, previous.as_ref().map(|b| b.id.as_str()))?;
+        }
         let batch_id = origin
             .as_ref()
             .map(|(id, _)| id.clone())
