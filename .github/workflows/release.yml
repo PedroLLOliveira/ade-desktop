@@ -168,7 +168,8 @@ jobs:
           flags=()
           if [[ "$CHANNEL" == prerelease ]]; then
             validation="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/homologacao-nativa.md"
-            notes="Candidato de teste. Baixe o instalador da sua plataforma e confira seu SHA-256 em SHA256SUMS. Siga o [roteiro de homologação]($validation) para registrar os resultados."
+            backup="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/backup.md"
+            notes="Candidato de teste para Linux x64, Windows x64 e macOS ARM64. Antes de abrir, [preserve seu histórico]($backup). O formato do banco local mudou. Confira o pacote em SHA256SUMS e a revisão em distribution.json. Os instaladores estão sem assinatura de distribuição e o DMG não é notarizado. Siga o [roteiro de homologação]($validation)."
             flags+=(--prerelease --latest=false --notes "$notes")
           fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \

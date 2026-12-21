@@ -125,8 +125,9 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ steps.version.outputs.number }}
         run: |
-          if [[ -n "$RELEASE_TAG" ]]; then
+          if [[ -n "$RELEASE_TAG" || "$BUILD_VERSION" == *-* ]]; then
             python scripts/normalize-build.py
             source "$RUNNER_TEMP/ade-build-env.sh"
           fi
@@ -167,7 +168,7 @@ jobs:
           python -u tests/distribution.py "${args[@]}"
 
       - name: Registrar cadeia de compilação e inventário extraído
-        if: inputs.release_tag != ''
+        if: steps.installer.outcome == 'success' && (inputs.release_tag != '' || contains(steps.version.outputs.number, '-'))
         shell: bash
         env:
           PLATFORM: ${{ matrix.artifact }}

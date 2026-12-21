@@ -4,11 +4,11 @@ Ambiente de desenvolvimento para editar código, abrir terminais, executar agent
 
 ![Editor da ADE no Linux com a biblioteca Órbita](docs/images/workspace.png)
 
-**[Última publicação (v0.5.0)](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.5.0)** · [Todas as releases](https://github.com/PedroLLOliveira/ade-desktop/releases) · [Pendências do projeto](https://github.com/PedroLLOliveira/ade-desktop/issues) · [Validação da versão](docs/validacao.md)
+**[Versão estável (v0.5.0)](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.5.0)** · [Todas as releases](https://github.com/PedroLLOliveira/ade-desktop/releases) · [Pendências do projeto](https://github.com/PedroLLOliveira/ade-desktop/issues) · [Validação da versão](docs/validacao.md)
 
 ## Abrir no Linux
 
-### Última versão publicada (v0.5.0)
+### Instalar a v0.5.0
 
 No Ubuntu amd64, baixe `ADE_0.5.0_amd64.deb` e `SHA256SUMS` na mesma pasta (ou substitua pela versão escolhida em [Releases](https://github.com/PedroLLOliveira/ade-desktop/releases)). Confira o resultado da primeira linha antes de instalar.
 
@@ -19,9 +19,13 @@ sudo apt install ./ADE_0.5.0_amd64.deb
 
 Abra **ADE** no menu de aplicativos ou execute `ade-desktop`. A instalação via `.deb` fornece `/usr/bin/ade-desktop`, `/usr/bin/ade` e um atalho no menu de aplicativos.
 
-### Código local deste repositório (0.5.0 em desenvolvimento)
+### Testar a pré-release v0.6.0-rc.1
 
-Os cinco manifestos deste repositório apontam para a versão local `0.5.0` (confira com `npm run check:version`). Em um clone local, siga as instruções de compilação abaixo ou use a pasta `artifacts/` se já tiver gerado os pacotes. Para iniciar na raiz do projeto, execute:
+A [pré-release](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.6.0-rc.1) traz o guia interativo do Órbita, tarefas com várias tentativas, comentários na revisão e retomada de fluxos. Os pacotes de teste para Linux x64, Windows x64 e macOS ARM64 usam download direto e SHA-256. Antes de abrir o candidato, feche a ADE e [preserve seus dados](docs/backup.md). A versão atualiza o formato do histórico. Veja o [guia de instalação](docs/instalacao.md) e o [roteiro de teste](docs/homologacao-nativa.md).
+
+### Código local deste repositório
+
+Os cinco manifestos deste repositório apontam para a versão local `0.6.0-rc.1` (confira com `npm run check:version`). Em um clone local, siga as instruções de compilação abaixo ou use a pasta `artifacts/` se já tiver gerado os pacotes. Para iniciar na raiz do projeto, execute:
 
 ```sh
 ./scripts/start-linux.sh

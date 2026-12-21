@@ -40,8 +40,8 @@ ADE_BIN=target/debug/ade ADE_APP=target/debug/ade-desktop \
 Para reproduzir a falha, use uma cópia da base e aplique nela apenas a alteração de `tests/canteiro_window.py` do commit do piloto. Depois aplique a alteração de `src/ui/common.tsx` e repita. A validação desta mudança usou a janela Linux e executores locais controlados, sem credenciais de provedores. O roteiro completo de leitores de tela, composição de texto e outros sistemas segue na #19.
 ## Versão publicada e código local
 
-- **Versão de referência desta integração:** ADE Desktop 0.5.0. A sprint de experiência está em validação local.
-- **Referência local em desenvolvimento:** versão `0.5.0` nos cinco manifestos conferidos por `npm run check:version`, desenvolvida localmente na branch `feat/interacoes-no-chat`.
+- A pré-release `0.6.0-rc.1` parte da v0.5.0. Confira os cinco manifestos com `npm run check:version`. Consulte também as [instruções para preservar o histórico antes da migração](backup.md).
+- A distribuição inclui os instaladores, o SDK, o ZIP das fontes, `distribution.json` e `SHA256SUMS`. Compare a tag e o commit com o manifesto. O SHA-256 permite detectar divergências de conteúdo. Esta pré-release não contém assinaturas de distribuição nem notarização.
 - **Como distinguir as origens:** o pacote publicado instala `/usr/bin/ade-desktop` e `/usr/bin/ade`; o script `./scripts/start-linux.sh` escolhe entre binário local (`artifacts/ade-desktop` ou `target/release/ade-desktop`) e código em desenvolvimento (`npm run desktop`), imprimindo origem, caminho e versão antes de abrir a janela e alertando divergência com os manifestos. Use `--dry-run` para inspecionar e `--dev` para forçar o código em desenvolvimento.
 
 ## ADE 0.4.0

@@ -53,6 +53,14 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def installed_files(root):
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_symlink() or path.is_file()
+    )
+
+
 def nsis_install(installer, install_dir):
     # NSIS requires /D to be last and unquoted, even when the path contains spaces.
     command = subprocess.list2cmdline([str(installer), "/S"])
@@ -97,6 +105,8 @@ def windows_upgrade(previous, installer, data, result):
         reopened = call_installed(cli, state, "workspace", workspace=workspace)["workspace"]
         assert reopened["id"] == workspace and reopened["trusted"]
         assert document.read_text(encoding="utf-8") == "Órbita"
+        # The state directory and the sample project are outside the NSIS installation.
+        result["installer"]["files"] = installed_files(install_dir)
         checks["nsis_upgrade"] = "success"
         yield app, cli
     finally:
@@ -162,11 +172,9 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
                     app, cli = stack.enter_context(windows_upgrade(previous_installer, installer, data, result))
                 else:
                     app, cli = extract(installer, data)
-                    result["installer"]["files"] = sorted(
-                        path.relative_to(data).as_posix()
-                        for path in data.rglob("*")
-                        if path.is_symlink() or path.is_file()
-                    )
+                    result["installer"]["files"] = installed_files(data)
+                files = result["installer"]["files"]
+                assert all(any(Path(item).name == binary.name for item in files) for binary in (app, cli)), files
             else:
                 suffix = ".exe" if os.name == "nt" else ""
                 release = ROOT / "target/release"
