@@ -1,4 +1,4 @@
-"""Open a real older ADE database in the 0.4 CLI. Uses only temporary test data."""
+"""Check migration, backup and rollback with real CLIs and temporary data."""
 
 import argparse
 import json
@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 def backup_restore(current, directory):
+    directory.mkdir(parents=True, exist_ok=True)
     home = directory / "state"
     source = home / "ade.sqlite3"
     backup = directory / "backup"
@@ -87,8 +88,16 @@ def backup_restore(current, directory):
     (partial / "runs/example/checks.json").unlink()
     run("restore", partial, state=directory / "rejected", ok=False)
     assert not (directory / "rejected").exists()
+    altered = directory / "altered"
+    shutil.copytree(backup, altered)
+    (altered / "runs/example/checks.json").write_text("[]")
+    run("restore", altered, state=directory / "rejected", ok=False)
+    assert not (directory / "rejected").exists()
     assert dump(backup / source.name) == expected
+    restored_before = dump(restored / source.name)
     run("restore", backup, state=restored, ok=False)
+    assert dump(restored / source.name) == restored_before
+    assert (restored / "runs/example/checks.json").read_bytes() == artifact.read_bytes()
 
     with sqlite3.connect(source) as db:
         db.execute("PRAGMA user_version=999")
@@ -115,9 +124,12 @@ def exercise(old, current, state):
         return request(current, method, **payload)
 
     version = before("bootstrap")["version"]
-    assert version in {"0.2.0", "0.3.0"}, version
+    assert version in {"0.2.0", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.4.3"}, version
     ws = before("sample")["id"]
     before("trust", workspace=ws, trusted=True)
+    document = before("read", workspace=ws, path="README.md")
+    edited = document["content"] + "\nEdição preservada durante a atualização.\n"
+    before("write", workspace=ws, path="README.md", content=edited, hash=document["hash"])
     cfg = before("workspace", workspace=ws)["config"]
     cfg["adapters"] = [
         {
@@ -148,7 +160,11 @@ def exercise(old, current, state):
     for index in range(150):
         run = before("start", **task, prompt=f"Exemplo {index}")["run"]
         assert run["status"] == "completed"
+    # Older versions have no backup command: preserve the closed profile before migration.
+    rollback = state.parent / "rollback"
+    shutil.copytree(state, rollback)
     current_version = after("bootstrap")["version"]
+    assert after("read", workspace=ws, path="README.md")["content"] == edited
     layout = after("workspace", workspace=ws)["layout"]
     assert layout["selection"] == first["id"]
     assert after("details", id=first["id"])["result"].strip() == "Resultado preservado"
@@ -180,10 +196,23 @@ def exercise(old, current, state):
         ("details", {"id": first["id"]}),
         ("details", {"id": third["id"]}),
     ):
-        assert request(current, action, home=restored, **payload) == after(action, **payload)
+        actual = request(current, action, home=restored, **payload)
+        expected = after(action, **payload)
+        if action == "workspace":
+            # Opening a workspace updates its last-access time in each profile.
+            actual["workspace"].pop("updated")
+            expected["workspace"].pop("updated")
+        elif action == "details":
+            assert Path(actual.pop("directory")) == restored / "runs" / payload["id"]
+            assert Path(expected.pop("directory")) == state / "runs" / payload["id"]
+        assert actual == expected, (action, actual, expected)
     for original in (state / "runs").glob("*/*"):
         if original.is_file() and original.name != "owner.lock":
             assert (restored / original.relative_to(state)).read_bytes() == original.read_bytes()
+    assert request(old, "bootstrap", home=rollback)["version"] == version
+    assert request(old, "workspace", home=rollback, workspace=ws)["layout"]["selection"] == first["id"]
+    assert request(old, "details", home=rollback, id=first["id"])["result"].strip() == "Resultado preservado"
+    assert request(old, "read", home=rollback, workspace=ws, path="README.md")["content"] == edited
     print(
         f"OK ADE {version} → {current_version}, 152 tentativas antigas, paginação, busca, layout e nova continuação"
     )

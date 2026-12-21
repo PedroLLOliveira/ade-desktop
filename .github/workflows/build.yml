@@ -133,16 +133,22 @@ jobs:
           fi
           npm run ${{ matrix.command }}
 
-      - name: Download the reference Windows installer
-        if: runner.os == 'Windows' && (github.event_name == 'pull_request' || inputs.upload_installers)
-        shell: pwsh
+      - name: Baixar e conferir o instalador de referência da v0.4.3
+        if: steps.installer.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $reference = Join-Path $env:RUNNER_TEMP ADE_0.4.3_x64-setup.exe
-          Invoke-WebRequest -Uri 'https://github.com/PedroLLOliveira/ade-desktop/releases/download/v0.4.3/ADE_0.4.3_x64-setup.exe' -OutFile $reference
-          if ((Get-FileHash $reference -Algorithm SHA256).Hash -ne 'd4386c28736aa2db801fdab9cfc4bf3d8c3425bf0c4f2e92d2420096b56c223e') {
-            throw 'O SHA-256 do instalador de referência não confere.'
-          }
-          "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV
+          case "$RUNNER_OS" in
+            Linux) asset=ADE_0.4.3_amd64.deb; digest=2eca48ec99d406ce14f1b2bb9d478afcf1669cb6f3bd2a17329473faaa0cb836 ;;
+            Windows) asset=ADE_0.4.3_x64-setup.exe; digest=d4386c28736aa2db801fdab9cfc4bf3d8c3425bf0c4f2e92d2420096b56c223e ;;
+            macOS) asset=ADE_0.4.3_aarch64.dmg; digest=b28c4ae9d9704f87f53fc7348d941eae3fedd356806fe60cf79b2858e1c787c7 ;;
+            *) exit 1 ;;
+          esac
+          gh release download v0.4.3 --repo PedroLLOliveira/ade-desktop --pattern "$asset" --dir "$RUNNER_TEMP/ade-reference"
+          reference="$RUNNER_TEMP/ade-reference/$asset"
+          python -c 'import hashlib, pathlib, sys; actual = hashlib.file_digest(pathlib.Path(sys.argv[1]).open("rb"), "sha256").hexdigest(); sys.exit(0 if actual == sys.argv[2] else "SHA-256 do instalador de referência divergente")' "$reference" "$digest"
+          echo "PREVIOUS_INSTALLER=$reference" >> "$GITHUB_ENV"
 
       - name: Validate desktop and CLI on the native runner
         id: distribution
