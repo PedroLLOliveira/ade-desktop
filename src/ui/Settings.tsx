@@ -236,7 +236,7 @@ function General() {
       })
       if (get().workspace?.id === preview.workspaceId)
         set({ runs: get().runs.filter((r) => !removed.includes(r.id)) })
-      message(removed.length + ' tentativas removidas.')
+      message(removed.length === 1 ? '1 tentativa removida.' : removed.length + ' tentativas removidas.')
     } finally {
       setPurging(false)
       reviewPurge(null)
@@ -432,8 +432,9 @@ function General() {
           }
         >
           <p>
-            {purgePreview.workspace} · {purgePreview.attempts.length} tentativas · retenção de{' '}
-            {purgePreview.retentionDays} dias
+            {purgePreview.workspace} · {purgePreview.attempts.length}{' '}
+            {purgePreview.attempts.length === 1 ? 'tentativa' : 'tentativas'} · retenção de{' '}
+            {purgePreview.retentionDays} {purgePreview.retentionDays === 1 ? 'dia' : 'dias'}
           </p>
           <p>
             A limpeza remove metadados, eventos, comentários, artefatos e cópias isoladas da ADE destas
@@ -441,12 +442,12 @@ function General() {
           </p>
           <pre className="text-preview">{purgePreview.attempts.join('\n')}</pre>
           <p>
-            {purgePreview.pinnedAttempts} tentativas fixadas e {purgePreview.flowAttempts} referenciadas por
-            fluxos serão preservadas.
+            A ADE preserva as tentativas de tarefas fixadas ({purgePreview.pinnedAttempts}) e as usadas por
+            fluxos ({purgePreview.flowAttempts}). Tarefas arquivadas seguem a retenção.
           </p>
           <p>
-            Arquivos do usuário, worktrees externas, outros workspaces, casos do Laboratório e rascunhos
-            locais serão preservados.
+            Arquivos do usuário, worktrees externas, outros workspaces, relatórios exportados, casos do
+            Laboratório e rascunhos locais serão preservados.
           </p>
         </Dialog>
       )}
