@@ -224,12 +224,18 @@ pub fn search(
     Ok(json!({"results":rows,"truncated":false}))
 }
 
-pub const SAMPLE_CONFIG: &str = include_str!("../../../examples/orbita/.ade/config.json");
+const SAMPLE_CONFIG: &str = include_str!("../../../examples/orbita/.ade/config.json");
 pub const SAMPLE_FLOW: &str = include_str!("../../../examples/orbita/.ade/flows/canteiro.json");
+
+pub fn tutorial_config() -> String {
+    SAMPLE_CONFIG.replace(".ade/demo.mjs", ".ade/tutorial.mjs")
+}
 
 pub fn sample(home: &Path) -> Result<PathBuf> {
     let dir = home.join("exemplo").join("orbita");
     fs::create_dir_all(&dir)?;
+    // Give existing samples the extended exercise without replacing their local files.
+    let tutorial = tutorial_config();
     for (name, text) in [
         (
             "README.md",
@@ -252,6 +258,11 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
             include_str!("../../../examples/orbita/docs/contrato.md"),
         ),
         (".ade/config.json", SAMPLE_CONFIG),
+        (".ade/tutorial.json", tutorial.as_str()),
+        (
+            ".ade/tutorial.mjs",
+            include_str!("../../../examples/orbita/.ade/tutorial.mjs"),
+        ),
         (
             ".ade/demo.mjs",
             include_str!("../../../examples/orbita/.ade/demo.mjs"),
@@ -276,6 +287,26 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sample_adds_tutorial_to_an_existing_project() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let root = home.path().join("exemplo/orbita");
+        fs::create_dir_all(root.join(".ade"))?;
+        fs::write(root.join(".ade/demo.mjs"), "roteiro existente")?;
+        assert_eq!(sample(home.path())?, root);
+        assert_eq!(
+            fs::read_to_string(root.join(".ade/demo.mjs"))?,
+            "roteiro existente"
+        );
+        let config: crate::Config =
+            serde_json::from_str(&fs::read_to_string(root.join(".ade/tutorial.json"))?)?;
+        config.validate()?;
+        assert_eq!(config.adapters[0].command, ["node", ".ade/tutorial.mjs"]);
+        assert!(root.join(".ade/tutorial.mjs").is_file());
+        assert!(!root.join("tests/limites.test.mjs").exists());
+        Ok(())
+    }
+
     #[test]
     fn save_checks_hash_and_blocks_escape() -> Result<()> {
         let root = tempfile::tempdir()?;

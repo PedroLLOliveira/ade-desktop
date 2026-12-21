@@ -2,6 +2,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open, ask } from '@tauri-apps/plugin-dialog'
+import { scrub } from './privacy'
 
 declare global {
   interface Window {
@@ -40,4 +41,4 @@ export async function confirmAction(message: string, label = 'Confirmar', title 
 export const windowControl = (action: 'minimize' | 'toggleMaximize' | 'close') => {
   if (desktop) void getCurrentWindow()[action]()
 }
-export const describe = (e: unknown) => (e instanceof Error ? e.message : String(e))
+export const describe = (e: unknown) => scrub(e instanceof Error ? e.message : String(e))

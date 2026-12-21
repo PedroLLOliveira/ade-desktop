@@ -116,3 +116,73 @@ async fn real_pty_needs_trust_supports_resize_and_closes() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn draft_state_persists_per_workspace_and_stays_isolated() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().join("state");
+    let a = tmp.path().join("alpha");
+    let b = tmp.path().join("beta");
+    fs::create_dir(&a)?;
+    fs::create_dir(&b)?;
+
+    let core = Core::silent(&home)?;
+    let ws_a = core.dispatch("open", json!({"roots":[a]})).await?;
+    let ws_b = core.dispatch("open", json!({"roots":[b]})).await?;
+    let id_a = ws_a["id"].as_str().unwrap().to_string();
+    let id_b = ws_b["id"].as_str().unwrap().to_string();
+
+    let draft_payload = json!({
+        "version": 1,
+        "task": {
+            "prompt": "Rascunho isolado do projeto Alpha",
+            "agent": "",
+            "profile": "",
+            "runtime": "claude",
+            "provider": "",
+            "model": "",
+            "mode": "isolated",
+            "environment": "local",
+            "root": 0,
+            "previous": "",
+            "resume": false,
+            "handoff": "full",
+            "inputs": [],
+            "required": ["history"],
+            "sources": [{"root": 0, "path": "src/main.ts"}]
+        },
+        "recoverable": null,
+        "replies": {"run-1": "Continuar ajuste"},
+        "open": true,
+        "updated": 123456
+    });
+
+    core.dispatch(
+        "saveState",
+        json!({"workspace": &id_a, "key": "draft", "data": draft_payload}),
+    )
+    .await?;
+
+    assert!(
+        core.dispatch(
+            "saveState",
+            json!({"workspace": &id_a, "key": "unknown", "data": {}}),
+        )
+        .await
+        .is_err()
+    );
+
+    drop(core);
+
+    let reopened = Core::silent(&home)?;
+    let info_a = reopened
+        .dispatch("workspace", json!({"workspace": &id_a}))
+        .await?;
+    let info_b = reopened
+        .dispatch("workspace", json!({"workspace": &id_b}))
+        .await?;
+
+    assert_eq!(info_a["draft"], draft_payload);
+    assert_eq!(info_b["draft"], serde_json::Value::Null);
+    Ok(())
+}

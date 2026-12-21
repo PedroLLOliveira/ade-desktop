@@ -1,4 +1,4 @@
-import type { Extension } from '@codemirror/state'
+import type { LanguageSupport } from '@codemirror/language'
 
 const map: Record<string, string> = {
   ts: 'TypeScript',
@@ -29,7 +29,7 @@ const map: Record<string, string> = {
   sh: 'Shell',
 }
 export const languageName = (name: string) => map[name.split('.').at(-1)?.toLowerCase() || ''] || 'Texto'
-export async function language(name: string): Promise<Extension> {
+export async function language(name: string): Promise<LanguageSupport | null> {
   const lang = languageName(name)
   switch (lang) {
     case 'JavaScript':
@@ -65,6 +65,6 @@ export async function language(name: string): Promise<Extension> {
     case 'C++':
       return (await import('@codemirror/lang-cpp')).cpp()
     default:
-      return []
+      return null
   }
 }

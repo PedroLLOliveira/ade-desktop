@@ -1,26 +1,47 @@
 import { create } from 'zustand'
-import { mergeRun } from './runs'
+import { mergeRun, pruneRecord, pushNavEntry, resolveTaskSelection, taskIdOf } from './runs'
 import { call, confirmAction, describe, pickFolders } from './bridge'
-import { discardDraft, draftKey, loadDrafts, saveDraft, useDrafts, type DraftInput } from './drafts'
+import { discardDraft, draftKey, loadDrafts, saveDraft, useDrafts, type DraftInput } from './editorDrafts'
+import { scrub } from './privacy'
+import {
+  baseEmptyTask,
+  baselineTask,
+  cloneTask,
+  describeDraft,
+  hasTaskDraft,
+  isComposerVisible,
+  visibleAuxiliary,
+  restoreWorkspaceDraft,
+  serializeWorkspaceDraft,
+} from './drafts'
 import type {
   Bootstrap,
   Config,
   Details,
   Diagnostic,
+  EditorExcerpt,
   Git,
   Lab,
   Layout,
+  Mode,
   Page,
+  ProposalCheck,
+  ProposalConflictPolicy,
   Restored,
   Run,
   Side,
   Source,
   Tab,
+  TaskContext,
+  TaskNavEntry,
   TaskRequest,
+  TaskSection,
   TerminalSession,
   TextFile,
   Workflow,
   Workspace,
+  EditorPosition,
+  WorkbenchPanel,
 } from './types'
 
 export const basename = (s: string) => s.replace(/\\/g, '/').split('/').at(-1) || s
@@ -64,24 +85,9 @@ export const runtimeOptions = (cfg: Config) => [
   ...runtimeList,
   ...cfg.adapters.filter((a) => !a.disabled && ['acp', 'cli', 'provider'].includes(a.kind)),
 ]
-export const emptyTask: TaskRequest = {
-  workspace: '',
-  root: 0,
-  prompt: '',
-  agent: '',
-  profile: '',
-  environment: 'local',
-  runtime: 'claude',
-  provider: '',
-  model: '',
-  mode: 'read',
-  previous: '',
-  resume: false,
-  inputs: [],
-  required: [],
-  sources: [],
-  directApproved: false,
-}
+export const emptyTask: TaskRequest = baseEmptyTask
+export const zoomLevels = Array.from({ length: 13 }, (_, i) => (8 + i) / 10)
+export const interfaceZoom = (zoom = 1) => Math.min(2, Math.max(0.8, zoom))
 export const defaultLayout: Layout = {
   side: 'files',
   showSide: true,
@@ -101,6 +107,10 @@ export const defaultLayout: Layout = {
   wrap: false,
   explorer: [],
   selection: '',
+  activeTask: '',
+  taskSelections: {},
+  taskSections: {},
+  activeFlow: '',
   defaults: {},
 }
 const emptyLab: Lab = { versions: [], cases: [], evaluations: [] }
@@ -112,7 +122,17 @@ type InputDialog = {
   multiline: boolean
   resolve: (text: string | null) => void
 }
-export type Palette = 'commands' | 'files' | 'shortcuts' | 'folders' | 'workspace' | 'symbols'
+export type DraftPrompt = {
+  title: string
+  body: string
+  summary: string[]
+  actionLabel: string
+  hasExcerpt: boolean
+  confirm: () => void
+  cancel: () => void
+}
+export type Palette =
+  'commands' | 'files' | 'shortcuts' | 'folders' | 'workspace' | 'symbols' | 'history' | 'notifications'
 type State = {
   boot?: Bootstrap
   loading: boolean
@@ -125,17 +145,27 @@ type State = {
   palette?: Palette
   modal?: InputDialog
   toasts: Toast[]
+  notifications: Toast[]
+  maximized?: WorkbenchPanel
   tabs: Tab[]
   focused: 'active' | 'second'
   jump?: { id: string; line: number; column: number }
   cursor: { line: number; column: number }
   runs: Run[]
   replies: Record<string, string>
+  taskContext?: TaskContext
+  taskContextLoading: boolean
+  navBack: TaskNavEntry[]
+  navForward: TaskNavEntry[]
   git?: Git
   refresh: number
   task: TaskRequest
+  recoverableDraft?: TaskRequest
+  draftPrompt?: DraftPrompt
+  taskError?: string
   taskOpen: boolean
   taskFocus: number
+  assistantHistory: boolean
   closedTabs: Source[]
   draftConflict?: { tab: Tab; disk: TextFile; merged: string; conflict: boolean }
   terminals: TerminalSession[]
@@ -144,21 +174,27 @@ type State = {
   output: string
   events: number
   settingsTab: string
+  settingsTarget?: string
 }
 export const useApp = create<State>(() => ({
   loading: true,
   layout: defaultLayout,
   page: 'editor',
   toasts: [],
+  notifications: [],
   tabs: [],
   focused: 'active',
   cursor: { line: 1, column: 1 },
   runs: [],
   replies: {},
+  taskContextLoading: false,
+  navBack: [],
+  navForward: [],
   refresh: 0,
   task: emptyTask,
   taskOpen: false,
   taskFocus: 0,
+  assistantHistory: false,
   closedTabs: [],
   terminals: [],
   terminalId: '',
@@ -175,23 +211,46 @@ export const layout = (patch: Partial<Layout>) =>
   set((s) => ({
     layout: {
       ...s.layout,
-      ...(innerWidth <= 1000
-        ? patch.assistant
-          ? { showSide: false }
-          : patch.showSide
-            ? { assistant: false }
-            : {}
-        : {}),
+      ...(patch.assistant ? { auxiliary: 'assistant' } : patch.showSide ? { auxiliary: 'sidebar' } : {}),
       ...patch,
     },
+    ...((patch.assistant && s.maximized && s.maximized !== 'assistant') ||
+    (s.maximized === 'sidebar' && patch.showSide === false) ||
+    (s.maximized === 'assistant' && patch.assistant === false) ||
+    (s.maximized === 'bottom' && patch.showBottom === false)
+      ? { maximized: undefined }
+      : {}),
   }))
+
+export const toggleMaximized = (panel: WorkbenchPanel) =>
+  set((s) => ({ maximized: s.maximized === panel ? undefined : panel }))
+
+export function recordEditorPosition(key: string, position: EditorPosition) {
+  const saved = get().layout.editorPositions
+  const previous = saved?.[key]
+  if (
+    previous &&
+    previous.anchor === position.anchor &&
+    previous.head === position.head &&
+    previous.top === position.top &&
+    previous.left === position.left
+  )
+    return
+  layout({ editorPositions: pruneRecord(saved, key, position, 100) })
+}
+
 export const settingsDrafts = new Map<
   string,
   { selected?: string; item: unknown; json: boolean; raw: string }
 >()
 export function message(text: string, error = false) {
+  const safe = error ? scrub(text) : text
   const id = Date.now() + Math.random()
-  set((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text).slice(-2), { id, text, error }] }))
+  const notice = { id, text: safe, error }
+  set((s) => ({
+    toasts: [...s.toasts.filter((t) => t.text !== safe).slice(-2), notice],
+    notifications: [...s.notifications.filter((t) => t.text !== safe).slice(-29), notice],
+  }))
   window.setTimeout(
     () => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
     error ? 8500 : 3500,
@@ -202,12 +261,27 @@ export function fail(error: unknown) {
 }
 export const requestText = (title: string, label: string, initial = '', multiline = false) =>
   new Promise<string | null>((resolve) => set({ modal: { title, label, initial, multiline, resolve } }))
-export function navigate(page: Page) {
-  if (!get().workspace && page !== 'editor') {
+export function navigate(page: Page, record = true) {
+  const state = get()
+  if (!state.workspace && page !== 'editor') {
     set({ palette: 'workspace' })
     return
   }
-  set({ page, palette: undefined })
+  const from = record && page !== state.page ? currentNavEntry() : undefined
+  if (page === 'review' && !state.layout.reviewOpen) layout({ reviewOpen: true })
+  if (record && page === 'flows' && state.page !== 'flows' && state.layout.activeFlow) {
+    layout({ activeFlow: '' })
+  }
+  set({
+    page,
+    palette: undefined,
+    ...(page !== state.page ? { maximized: undefined } : {}),
+    ...(from ? { navBack: pushNavEntry(state.navBack, from), navForward: [] } : {}),
+  })
+}
+export function closeReviewTab() {
+  if (get().page === 'review') navigate('editor')
+  layout({ reviewOpen: false })
 }
 export function showSide(side: Side, toggle = true) {
   const s = get()
@@ -215,30 +289,124 @@ export function showSide(side: Side, toggle = true) {
     set({ palette: 'workspace' })
     return
   }
-  navigate('editor')
-  layout({ showSide: !toggle || s.page !== 'editor' || s.layout.side !== side || !s.layout.showSide, side })
+  const dock = s.page === 'editor' || s.page === 'review'
+  const visible =
+    dock && visibleAuxiliary(s.layout, innerWidth).sidebar && (!s.maximized || s.maximized === 'sidebar')
+  if (!dock) navigate('editor')
+  if (s.maximized && s.maximized !== 'sidebar') set({ maximized: undefined })
+  layout({ showSide: !toggle || !visible || s.layout.side !== side, side })
 }
-export function settings(tab = 'general') {
-  set({ settingsTab: tab })
+export function settings(tab = 'general', target?: string) {
+  const s = get()
+  if (s.page === 'settings' && (s.settingsTab !== tab || s.settingsTarget !== target)) {
+    set({ navBack: pushNavEntry(s.navBack, currentNavEntry()), navForward: [] })
+  }
   navigate('settings')
+  set({ settingsTab: tab, settingsTarget: target })
 }
-export async function persist() {
-  const { workspace, layout, tabs } = get()
+let saveTimer: number | undefined
+let layoutWrite = Promise.resolve()
+let draftTimer: number | undefined
+export async function persistDraft() {
+  window.clearTimeout(draftTimer)
+  draftTimer = undefined
+  const { workspace, task, recoverableDraft, replies, layout, taskOpen } = get()
   if (!workspace) return
   await call('saveState', {
     workspace: workspace.id,
-    key: 'layout',
-    data: {
-      ...layout,
-      tabs: tabs.map(({ root, path, remote, remoteKey }) => ({ root, path, remote, remoteKey })),
-    },
+    key: 'draft',
+    data: serializeWorkspaceDraft({ task, recoverableDraft, replies, layout, taskOpen }),
   })
 }
-let saveTimer: number | undefined
-useApp.subscribe((s, old) => {
-  if (s.loading || !s.workspace || (old.layout === s.layout && old.tabs.length === s.tabs.length)) return
+export async function persistLayout() {
   window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => void persist().catch(fail), 320)
+  saveTimer = undefined
+  const { workspace, layout, tabs, page, navBack, navForward, focused, settingsTab } = get()
+  if (!workspace) return
+  const data = {
+    ...layout,
+    page,
+    navBack,
+    navForward,
+    focused,
+    settingsTab,
+    tabs: tabs.map(({ root, path, remote, remoteKey }) => ({ root, path, remote, remoteKey })),
+  }
+  // Keep a later navigation or close from being overwritten by an older IPC write.
+  const next = layoutWrite.then(() => call('saveState', { workspace: workspace.id, key: 'layout', data }))
+  layoutWrite = next.catch(() => {})
+  await next
+}
+export async function persist() {
+  window.clearTimeout(saveTimer)
+  window.clearTimeout(draftTimer)
+  saveTimer = undefined
+  draftTimer = undefined
+  const { workspace } = get()
+  if (!workspace) return
+  await Promise.all([persistLayout(), persistDraft()])
+}
+useApp.subscribe((s, old) => {
+  if (s.loading || !s.workspace || old.workspace?.id !== s.workspace.id) return
+  if (
+    old.layout !== s.layout ||
+    old.tabs.length !== s.tabs.length ||
+    old.page !== s.page ||
+    old.navBack !== s.navBack ||
+    old.navForward !== s.navForward ||
+    old.focused !== s.focused ||
+    old.settingsTab !== s.settingsTab
+  ) {
+    const structuralLayout =
+      old.layout.selection !== s.layout.selection ||
+      old.layout.activeTask !== s.layout.activeTask ||
+      old.layout.taskSelections !== s.layout.taskSelections ||
+      old.layout.taskSections !== s.layout.taskSections ||
+      old.layout.activeFlow !== s.layout.activeFlow ||
+      old.page !== s.page
+    window.clearTimeout(saveTimer)
+    if (structuralLayout) {
+      saveTimer = undefined
+      void persistLayout().catch(fail)
+    } else {
+      saveTimer = window.setTimeout(() => void persist().catch(fail), 320)
+    }
+  }
+  const draftChanged =
+    old.task !== s.task ||
+    old.replies !== s.replies ||
+    old.recoverableDraft !== s.recoverableDraft ||
+    old.taskOpen !== s.taskOpen
+  if (draftChanged) {
+    const structural =
+      old.recoverableDraft !== s.recoverableDraft ||
+      old.taskOpen !== s.taskOpen ||
+      old.task.sources !== s.task.sources ||
+      old.task.inputs !== s.task.inputs ||
+      old.task.previous !== s.task.previous ||
+      old.task.proposalFrom !== s.task.proposalFrom ||
+      old.task.proposalVersion !== s.task.proposalVersion ||
+      old.task.proposalConflict !== s.task.proposalConflict ||
+      old.task.resume !== s.task.resume ||
+      old.task.handoff !== s.task.handoff ||
+      old.task.agent !== s.task.agent ||
+      old.task.profile !== s.task.profile ||
+      old.task.runtime !== s.task.runtime ||
+      old.task.provider !== s.task.provider ||
+      old.task.model !== s.task.model ||
+      old.task.mode !== s.task.mode ||
+      old.task.root !== s.task.root ||
+      old.task.environment !== s.task.environment ||
+      old.task.required !== s.task.required ||
+      (old.task.prompt !== s.task.prompt && !s.task.prompt.trim())
+    window.clearTimeout(draftTimer)
+    if (structural) {
+      draftTimer = undefined
+      void persistDraft().catch(fail)
+    } else {
+      draftTimer = window.setTimeout(() => void persistDraft().catch(fail), 150)
+    }
+  }
 })
 export async function syncWorkspaceTrust() {
   const current = get().workspace
@@ -267,15 +435,14 @@ export async function trust() {
     ))
   )
     return false
-  if (get().workspace?.id !== ws.id) return false
-  const workspace = await call<Workspace>('trust', {
-    workspace: ws.id,
-    trusted: true,
-    trustEpoch: ws.trustEpoch,
-  })
-  if (get().workspace?.id !== ws.id) return false
+  return authorizeWorkspace(ws.id, ws.trustEpoch)
+}
+export async function authorizeWorkspace(id: string, trustEpoch = get().workspace?.trustEpoch) {
+  if (get().workspace?.id !== id) return false
+  const workspace = await call<Workspace>('trust', { workspace: id, trusted: true, trustEpoch })
+  if (get().workspace?.id !== id) return false
   set({ workspace })
-  await refreshGit()
+  await refreshGit().catch(fail)
   return true
 }
 export async function saveConfig(config: Config, feedback = true) {
@@ -301,8 +468,9 @@ export async function saveLab(lab: Lab) {
   if (get().workspace?.id === workspace) set({ lab })
 }
 export async function saveFlows(flows: Workflow[]) {
-  await call('saveState', { workspace: get().workspace!.id, key: 'flows', data: flows })
-  set({ flows })
+  const workspace = get().workspace!.id
+  await call('saveState', { workspace, key: 'flows', data: flows })
+  if (get().workspace?.id === workspace) set({ flows })
 }
 export async function refreshGit() {
   const {
@@ -372,6 +540,14 @@ export async function canLeave() {
     ))
   )
     return false
+  if (
+    get().task.excerpt &&
+    !(await confirmAction(
+      'Há um trecho selecionado do editor anexado à tarefa. Por privacidade, trechos de buffers não são gravados em disco. Descartar o trecho ao sair?',
+      'Descartar trecho',
+    ))
+  )
+    return false
   for (const key of unsaved) settingsDrafts.delete(key)
   return true
 }
@@ -390,7 +566,9 @@ export async function activate(id: string, sample = false) {
   try {
     const data = await call<Restored>('workspace', { workspace: id })
     const options = { ...defaultLayout, ...data.layout }
-    if (innerWidth <= 1000 && options.showSide && options.assistant) options.assistant = false
+    if (data.layout?.activeFlow === undefined && data.layout?.flowSelection?.batch) {
+      options.activeFlow = data.layout.flowSelection.batch
+    }
     const sources =
       sample && !options.tabs.length
         ? [
@@ -422,13 +600,7 @@ export async function activate(id: string, sample = false) {
       options.environment = 'local'
     if (!data.workspace.roots[options.root]) options.root = 0
     if (sample && !data.layout) options.explorer = ['0:src', '0:tests', '0:docs']
-    const task = {
-      ...emptyTask,
-      ...options.defaults,
-      workspace: id,
-      root: options.root,
-      environment: options.environment,
-    }
+    const restoredDraft = restoreWorkspaceDraft(data.draft, data.workspace, data.config, options)
     await closeTerminals()
     const runs = await call<Run[]>('runs', { workspace: id, limit: 150 })
     if (runs.length === 150) {
@@ -438,8 +610,19 @@ export async function activate(id: string, sample = false) {
     if (options.selection && !runs.some((r) => r.id === options.selection)) {
       const previous = await call<Run>('run', { id: options.selection }).catch(() => null)
       if (previous?.workspace === id) runs.push(previous)
+      else options.selection = ''
     }
-    if (!runs.some((r) => r.id === options.selection)) options.selection = ''
+    const selectedRun = runs.find((r) => r.id === options.selection)
+    if (selectedRun) {
+      options.activeTask = taskIdOf(selectedRun)
+      options.taskSelections = pruneRecord(options.taskSelections, options.activeTask, selectedRun.id)
+    } else if (options.activeTask && !runs.some((r) => taskIdOf(r) === options.activeTask)) {
+      const check = await call<TaskContext>('task', { workspace: id, taskId: options.activeTask }).catch(
+        () => null,
+      )
+      if (!check || check.workspace !== id) options.activeTask = ''
+    }
+    taskReqSeq++
     set({
       workspace: data.workspace,
       layout: options,
@@ -447,19 +630,33 @@ export async function activate(id: string, sample = false) {
       lab: data.lab || emptyLab,
       flows: data.flows || [],
       tabs,
-      page: 'editor',
-      task,
-      taskOpen: false,
+      page: isPage(options.page) ? options.page : 'editor',
+      settingsTab: settingsSection(options.settingsTab),
+      settingsTarget: undefined,
+      maximized: undefined,
+      notifications: [],
+      toasts: [],
+      task: restoredDraft.task,
+      recoverableDraft: restoredDraft.recoverableDraft,
+      draftPrompt: undefined,
+      taskError: undefined,
+      taskOpen: restoredDraft.taskOpen,
+      assistantHistory: false,
       closedTabs: [],
       draftConflict: undefined,
-      focused: 'active',
+      focused: options.split && options.focused === 'second' ? 'second' : 'active',
       runs,
-      replies: {},
+      replies: restoredDraft.replies,
+      taskContext: undefined,
+      taskContextLoading: false,
+      navBack: restoreNav(options.navBack),
+      navForward: restoreNav(options.navForward),
       output: '',
       diagnostics: [],
       git: undefined,
       refresh: get().refresh + 1,
     })
+    if (options.activeTask) void loadTaskContext(options.activeTask)
     void call('watch', { workspace: id }).catch(fail)
     void refreshGit().catch(fail)
     await reload()
@@ -479,6 +676,10 @@ export async function sample() {
   if (!(await canLeave())) return
   const ws = await call<Workspace>('sample')
   await activate(ws.id, true)
+  if (get().layout.orbitaStep === undefined) {
+    layout({ orbitaStep: 0 })
+    await persistLayout()
+  }
 }
 export async function createWorkspace() {
   const [parent] = await pickFolders()
@@ -493,17 +694,29 @@ export async function closeWorkspace() {
   await persist()
   await closeTerminals()
   await call('closeWorkspace')
+  taskReqSeq++
   set({
     workspace: undefined,
+    maximized: undefined,
+    notifications: [],
+    toasts: [],
     config: undefined,
     git: undefined,
     layout: defaultLayout,
     tabs: [],
     runs: [],
     replies: {},
+    taskContext: undefined,
+    taskContextLoading: false,
+    navBack: [],
+    navForward: [],
     page: 'editor',
     task: emptyTask,
+    recoverableDraft: undefined,
+    draftPrompt: undefined,
+    taskError: undefined,
     taskOpen: false,
+    assistantHistory: false,
   })
   await reload()
 }
@@ -528,10 +741,26 @@ export async function openFile(source: Source, line = 0, column = 1, pane?: 'act
     }
     const s = get()
     const target = pane ?? (s.layout.split ? s.focused : 'active')
-    layout({ [target]: id, ...(target === 'second' ? { split: true } : {}) })
+    const prev = s.page !== 'editor' || s.layout[s.focused] !== id ? currentNavEntry() : undefined
+    const recent = {
+      root: source.root,
+      path: source.path,
+      remote: source.remote,
+      remoteKey: source.remoteKey,
+    }
+    layout({
+      [target]: id,
+      recentFiles: [recent, ...(s.layout.recentFiles || []).filter((file) => keyOf(file) !== id)].slice(
+        0,
+        20,
+      ),
+      ...(target === 'second' ? { split: true } : {}),
+    })
     if (s.layout.root !== source.root) setRoot(source.root)
     set({
       page: 'editor',
+      ...(s.page !== 'editor' || (s.maximized && s.maximized !== 'editor') ? { maximized: undefined } : {}),
+      ...(prev ? { navBack: pushNavEntry(s.navBack, prev), navForward: [] } : {}),
       focused: target,
       palette: undefined,
       jump: line ? { id, line, column } : undefined,
@@ -660,12 +889,17 @@ export async function goToLine() {
 }
 export function toggleAssistant() {
   const s = get()
-  const visible = s.page === 'editor' && s.layout.assistant && (!s.layout.showSide || innerWidth > 1000)
-  navigate('editor')
+  const editor = s.page === 'editor' || s.page === 'review'
+  const visible =
+    editor &&
+    visibleAuxiliary(s.layout, innerWidth).assistant &&
+    (!s.maximized || s.maximized === 'assistant')
+  if (!editor) navigate('editor')
+  if (s.maximized && s.maximized !== 'assistant') set({ maximized: undefined })
   layout({ assistant: !visible })
 }
 export function sendSelection() {
-  if (!currentTab()) return message('Abra um arquivo e selecione o código.')
+  if (get().page !== 'editor' || !currentTab()) return message('Abra um arquivo e selecione o código.')
   window.dispatchEvent(new CustomEvent('ade:selection', { detail: get().focused }))
 }
 export async function newFile(dir = '', root = get().layout.root, folder = false) {
@@ -696,7 +930,7 @@ export function setTask(patch: Partial<TaskRequest>) {
   const after = taskDraft(task)
   if (patch.prompt === undefined && before && after && draftKey(before) !== draftKey(after))
     task.prompt = ''
-  set({ task })
+  set({ task, taskError: undefined })
   if (patch.prompt !== undefined && after) storeDraft(after, !task.prompt)
 }
 
@@ -750,34 +984,413 @@ export function setReply(run: Run, text: string) {
   set((s) => ({ replies: { ...s.replies, [run.id]: text } }))
   storeDraft({ ...address, kind: 'reply', attempt: run.id, text }, !text)
 }
-export function newTask(patch: Partial<TaskRequest> = {}) {
+export function clearTaskError() {
+  set({ taskError: undefined })
+}
+export function attachExcerpt(root: number, excerpt: EditorExcerpt) {
   const s = get()
+  if (!s.workspace) return
   set({
     task: {
-      ...emptyTask,
-      ...s.layout.defaults,
-      workspace: s.workspace?.id || '',
-      root: s.layout.root,
-      environment: s.layout.environment,
-      ...patch,
+      ...s.task,
+      workspace: s.workspace.id,
+      root,
+      environment: 'local',
+      intent: 'implement',
+      mode: 'read',
+      excerpt,
     },
     taskOpen: true,
+    assistantHistory: false,
+    taskError: undefined,
+    taskFocus: s.taskFocus + 1,
+  })
+  layout({ assistant: true, selection: '' })
+  navigate('editor')
+}
+export function recoverDraft() {
+  const s = get()
+  if (!s.workspace || !s.recoverableDraft) return
+  const restored = { ...cloneTask(s.recoverableDraft), workspace: s.workspace.id }
+  const swap = hasTaskDraft(s.task, s.layout) ? cloneTask(s.task) : undefined
+  set({
+    task: restored,
+    recoverableDraft: swap,
+    taskOpen: true,
+    assistantHistory: false,
+    taskError: undefined,
     taskFocus: s.taskFocus + 1,
   })
   layout({ assistant: true, selection: '' })
 }
-export function selectRun(id: string, open = false) {
-  layout({ selection: id, assistant: true })
-  set({ taskOpen: false, ...(open ? { page: 'runs' as const } : {}) })
-  if (!get().runs.some((r) => r.id === id)) void call<Run>('run', { id }).then(updateRun).catch(fail)
+export function dismissRecoverableDraft() {
+  set({ recoverableDraft: undefined })
+}
+export function newTask(
+  patch: Partial<TaskRequest> = {},
+  options: { navigateTo?: Page; force?: boolean } = {},
+) {
+  const s = get()
+  if (!s.workspace) {
+    set({ palette: 'workspace' })
+    return
+  }
+  if (s.draftPrompt) return
+  const hasPatch = Object.keys(patch).length > 0
+  const hasDraft = hasTaskDraft(s.task, s.layout)
+  const visible = isComposerVisible(s)
+  const openComposer = (nextTask?: TaskRequest, recoverable?: TaskRequest) => {
+    const current = get()
+    set({
+      ...(nextTask ? { task: nextTask, taskError: undefined } : {}),
+      ...(recoverable !== undefined ? { recoverableDraft: recoverable } : {}),
+      draftPrompt: undefined,
+      taskOpen: true,
+      assistantHistory: false,
+      taskFocus: current.taskFocus + 1,
+    })
+    layout({ assistant: true, selection: '' })
+    if (options.navigateTo) navigate(options.navigateTo)
+  }
+  if (!options.force && hasDraft && !hasPatch && !visible) {
+    openComposer()
+    return
+  }
+  if (!options.force && hasDraft && (hasPatch || visible)) {
+    const summary = describeDraft(s.task, s.layout, s.config)
+    set({
+      draftPrompt: {
+        title: hasPatch ? 'Substituir rascunho atual?' : 'Descartar rascunho atual?',
+        body: 'O rascunho atual será guardado para recuperação até o próximo descarte ou envio.',
+        summary,
+        actionLabel: hasPatch ? 'Substituir rascunho' : 'Descartar e nova tarefa',
+        hasExcerpt: !!s.task.excerpt,
+        confirm: () => {
+          const cur = get()
+          if (!cur.workspace) {
+            set({ draftPrompt: undefined })
+            return
+          }
+          const preserved = cloneTask(cur.task)
+          const next = { ...baselineTask(cur.workspace.id, cur.layout), ...patch }
+          openComposer(next, preserved)
+        },
+        cancel: () => {
+          const cur = get()
+          set({ draftPrompt: undefined, taskFocus: cur.taskFocus + 1 })
+        },
+      },
+    })
+    return
+  }
+  const next = { ...baselineTask(s.workspace.id, s.layout), ...patch }
+  const recoverable = options.force && hasDraft ? cloneTask(s.task) : undefined
+  openComposer(next, recoverable)
+}
+let taskReqSeq = 0
+export function activeTaskId(): string {
+  const s = get()
+  const selected = s.runs.find((r) => r.id === s.layout.selection)
+  return taskIdOf(selected) || s.layout.activeTask || s.taskContext?.taskId || ''
+}
+export function currentNavEntry(): TaskNavEntry {
+  const s = get()
+  const tid = activeTaskId()
+  return {
+    page: s.page,
+    ...(s.page === 'editor'
+      ? {
+          editorTab: s.layout[s.focused],
+          editorPane: s.focused,
+          label: currentTab()?.path,
+        }
+      : {}),
+    ...(s.page === 'settings' ? { settingsTab: s.settingsTab, settingsTarget: s.settingsTarget } : {}),
+    taskOpen: s.taskOpen,
+    ...(tid ? { taskId: tid } : {}),
+    ...(s.layout.selection ? { runId: s.layout.selection } : {}),
+    ...(s.layout.activeFlow ? { flowId: s.layout.activeFlow } : {}),
+    ...(tid && s.layout.taskSections?.[tid] ? { section: s.layout.taskSections[tid] } : {}),
+  }
+}
+function settingsSection(tab: unknown) {
+  return typeof tab === 'string' && ['general', 'environments', 'providers', 'adapters'].includes(tab)
+    ? tab
+    : 'general'
+}
+function isPage(page: unknown): page is Page {
+  return (
+    typeof page === 'string' &&
+    ['editor', 'review', 'settings', 'agents', 'runs', 'lab', 'flows'].includes(page)
+  )
+}
+function restoreNav(value: unknown): TaskNavEntry[] {
+  return Array.isArray(value) ? value.filter((entry) => entry && isPage(entry.page)).slice(-24) : []
+}
+export async function loadTaskContext(taskId = activeTaskId()) {
+  const workspace = get().workspace?.id
+  if (!workspace || !taskId) {
+    set({ taskContext: undefined, taskContextLoading: false })
+    return
+  }
+  const seq = ++taskReqSeq
+  set({ taskContextLoading: true })
+  try {
+    const ctx = await call<TaskContext>('task', { workspace, taskId })
+    if (seq !== taskReqSeq || get().workspace?.id !== workspace) return
+    if (!ctx || !Array.isArray(ctx.runs)) {
+      set({ taskContext: undefined, taskContextLoading: false })
+      return
+    }
+    const currentTask = activeTaskId()
+    if (currentTask && currentTask !== ctx.taskId && currentTask !== taskId) return
+    set((s) => {
+      let runs = s.runs
+      for (const r of ctx.runs) runs = mergeRun(runs, r)
+      return { taskContext: ctx, taskContextLoading: false, runs }
+    })
+    return ctx
+  } catch {
+    if (seq === taskReqSeq) set({ taskContextLoading: false })
+  }
+}
+export function setTaskSection(taskId: string, section: TaskSection) {
+  if (!taskId) return
+  layout({ taskSections: pruneRecord(get().layout.taskSections, taskId, section) })
+}
+export function selectRun(
+  id: string,
+  open = false,
+  options: { taskId?: string; section?: TaskSection; pushHistory?: boolean } = {},
+) {
+  const s = get()
+  const prev = options.pushHistory ? currentNavEntry() : undefined
+  const existing = s.runs.find((r) => r.id === id)
+  const resolvedTask = options.taskId || taskIdOf(existing) || s.layout.activeTask || ''
+  layout({
+    selection: id,
+    assistant: true,
+    ...(resolvedTask
+      ? {
+          activeTask: resolvedTask,
+          taskSelections: pruneRecord(s.layout.taskSelections, resolvedTask, id),
+          ...(options.section
+            ? { taskSections: pruneRecord(s.layout.taskSections, resolvedTask, options.section) }
+            : {}),
+        }
+      : {}),
+  })
+  set((cur) => ({
+    taskOpen: false,
+    assistantHistory: false,
+    ...(open ? { page: 'runs' as const, palette: undefined } : {}),
+    ...(prev ? { navBack: pushNavEntry(cur.navBack, prev), navForward: [] } : {}),
+  }))
+  if (!existing) {
+    void call<Run>('run', { id })
+      .then((run) => {
+        if (!run || run.workspace !== get().workspace?.id) return
+        updateRun(run)
+        if (get().layout.selection !== id) return
+        const tid = options.taskId || taskIdOf(run)
+        if (tid) {
+          layout({
+            activeTask: tid,
+            taskSelections: pruneRecord(get().layout.taskSelections, tid, run.id),
+            ...(options.section
+              ? { taskSections: pruneRecord(get().layout.taskSections, tid, options.section) }
+              : {}),
+          })
+          void loadTaskContext(tid)
+        }
+      })
+      .catch(fail)
+  } else if (resolvedTask) {
+    void loadTaskContext(resolvedTask)
+  }
+}
+export function selectTask(
+  taskId: string,
+  preferredRunId?: string,
+  open = false,
+  options: { section?: TaskSection; pushHistory?: boolean } = {},
+) {
+  const s = get()
+  const saved = s.layout.taskSelections?.[taskId]
+  const runId = resolveTaskSelection(s.runs, taskId, preferredRunId || saved)
+  if (runId) {
+    selectRun(runId, open, {
+      taskId,
+      section: options.section,
+      pushHistory: options.pushHistory ?? true,
+    })
+    return
+  }
+  const prev = (options.pushHistory ?? true) ? currentNavEntry() : undefined
+  const workspace = s.workspace?.id
+  if (!workspace) return
+  void call<TaskContext>('task', { workspace, taskId })
+    .then((ctx) => {
+      if (!ctx || get().workspace?.id !== workspace) return
+      set((cur) => {
+        let runs = cur.runs
+        for (const r of ctx.runs) runs = mergeRun(runs, r)
+        return {
+          runs,
+          taskContext: ctx,
+          ...(prev ? { navBack: pushNavEntry(cur.navBack, prev), navForward: [] } : {}),
+        }
+      })
+      const target = preferredRunId || saved || ctx.activeRunId || ctx.runs[0]?.id
+      if (target) {
+        selectRun(target, open, { taskId: ctx.taskId, section: options.section, pushHistory: false })
+      } else {
+        layout({
+          activeTask: ctx.taskId,
+          ...(ctx.latestFlowId ? { activeFlow: ctx.latestFlowId } : {}),
+          ...(options.section
+            ? { taskSections: pruneRecord(get().layout.taskSections, ctx.taskId, options.section) }
+            : {}),
+        })
+        if (open) navigate('runs', false)
+      }
+    })
+    .catch(fail)
+}
+export function openTaskReview(runId?: string) {
+  const prev = currentNavEntry()
+  const s = get()
+  const target = runId || s.layout.selection
+  const run = s.runs.find((r) => r.id === target)
+  const tid = taskIdOf(run) || activeTaskId()
+  set((cur) => ({ navBack: pushNavEntry(cur.navBack, prev), navForward: [] }))
+  if (target) {
+    layout({
+      selection: target,
+      ...(tid
+        ? {
+            activeTask: tid,
+            taskSelections: pruneRecord(get().layout.taskSelections, tid, target),
+          }
+        : {}),
+    })
+  }
+  navigate('review', false)
+}
+export function openTaskFlow(flowId?: string) {
+  const prev = currentNavEntry()
+  set((cur) => ({ navBack: pushNavEntry(cur.navBack, prev), navForward: [] }))
+  if (flowId) layout({ activeFlow: flowId })
+  navigate('flows', false)
+}
+export function openTaskRuns(taskId?: string, runId?: string, section?: TaskSection) {
+  if (taskId) {
+    selectTask(taskId, runId, true, { section, pushHistory: true })
+    return
+  }
+  if (runId) {
+    selectRun(runId, true, { section, pushHistory: true })
+    return
+  }
+  const prev = currentNavEntry()
+  set((cur) => ({ navBack: pushNavEntry(cur.navBack, prev), navForward: [], taskOpen: false }))
+  navigate('runs', false)
+}
+function applyNavEntry(entry: TaskNavEntry) {
+  const s = get()
+  const tid = entry.taskId || ''
+  const pane = entry.editorPane === 'second' && s.layout.split ? 'second' : 'active'
+  const tab = s.tabs.find((item) => item.id === entry.editorTab)
+  layout({
+    selection: entry.runId || '',
+    activeTask: tid,
+    ...(tab ? { [pane]: tab.id } : {}),
+    ...(entry.page === 'review' ? { reviewOpen: true } : {}),
+    ...(entry.flowId !== undefined ? { activeFlow: entry.flowId } : {}),
+    ...(tid && entry.runId
+      ? { taskSelections: pruneRecord(s.layout.taskSelections, tid, entry.runId) }
+      : {}),
+    ...(tid && entry.section
+      ? { taskSections: pruneRecord(s.layout.taskSections, tid, entry.section) }
+      : {}),
+  })
+  set({
+    taskOpen: !!entry.taskOpen,
+    assistantHistory: false,
+    page: entry.page,
+    palette: undefined,
+    maximized: undefined,
+    ...(tab ? { focused: pane } : {}),
+    ...(entry.page === 'settings'
+      ? { settingsTab: settingsSection(entry.settingsTab), settingsTarget: entry.settingsTarget }
+      : {}),
+  })
+  if (tab && tab.root !== s.layout.root) setRoot(tab.root)
+  if (tid) void loadTaskContext(tid)
+  else {
+    taskReqSeq++
+    set({ taskContext: undefined, taskContextLoading: false })
+  }
+}
+export function openHistoryEntry(entry: TaskNavEntry) {
+  set((s) => ({ navBack: pushNavEntry(s.navBack, currentNavEntry()), navForward: [] }))
+  applyNavEntry(entry)
+}
+export function goBack() {
+  const s = get()
+  if (!s.navBack.length) return
+  const target = s.navBack.at(-1)!
+  const current = currentNavEntry()
+  set({
+    navBack: s.navBack.slice(0, -1),
+    navForward: pushNavEntry(s.navForward, current),
+  })
+  applyNavEntry(target)
+}
+export function goForward() {
+  const s = get()
+  if (!s.navForward.length) return
+  const target = s.navForward.at(-1)!
+  const current = currentNavEntry()
+  set({
+    navForward: s.navForward.slice(0, -1),
+    navBack: pushNavEntry(s.navBack, current),
+  })
+  applyNavEntry(target)
 }
 export function updateRun(run: Run) {
   if (run.workspace !== get().workspace?.id) return
   set((s) => ({ runs: mergeRun(s.runs, run) }))
+  const tid = taskIdOf(run)
+  if (
+    !['queued', 'running', 'waiting', 'delegating', 'cancelling'].includes(run.status) &&
+    tid &&
+    get().taskContext?.taskId === tid
+  ) {
+    void loadTaskContext(tid)
+  }
 }
-export async function startTask(task = get().task) {
-  const fromComposer = task === get().task
+export async function startReviewAdjustments(request: TaskRequest): Promise<Run | undefined> {
+  if (request.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
+  if (!request.proposalFrom) throw Error('Proposta de origem ausente.')
+  if (!request.reviewComments?.length) throw Error('Selecione ao menos um comentário.')
+  if (!(await trust())) return
+  const run = await call<Run>('start', { ...request, directApproved: false })
+  if (run.workspace !== get().workspace?.id) return run
+  updateRun(run)
+  if (run.status === 'blocked' || run.status === 'failed') {
+    throw Error(run.error || 'Não foi possível iniciar a tentativa de ajuste.')
+  }
+  const tid = taskIdOf(run)
+  openTaskRuns(tid, run.id, 'conversation')
+  if (tid) void loadTaskContext(tid)
+  return run
+}
+export async function startTask(task = get().task, options: { fromComposer?: boolean } = {}) {
+  const composerTask = get().task
+  const fromComposer = options.fromComposer ?? task === composerTask
   if (task.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
+  if (fromComposer) set({ taskError: undefined })
   if (!(await trust())) return
   const directTrustEpoch = get().workspace?.trustEpoch
   if (
@@ -788,52 +1401,144 @@ export async function startTask(task = get().task) {
     ))
   )
     return
-  const run = await call<Run>('start', {
-    ...task,
-    directApproved: task.mode === 'direct',
-    directTrustEpoch,
-  })
+  if (task.workspace !== get().workspace?.id) throw Error('O workspace da tarefa mudou.')
+  let run: Run
+  try {
+    run = await call<Run>('start', { ...task, directApproved: task.mode === 'direct', directTrustEpoch })
+  } catch (error) {
+    if (fromComposer) set({ taskError: describe(error) })
+    throw error
+  }
   if (run.workspace !== get().workspace?.id) return run
-  const { agent, profile, runtime, provider, model } = task
-  layout({ defaults: { agent, profile, runtime, provider, model } })
   updateRun(run)
-  selectRun(run.id)
-  if (fromComposer && task === get().task)
-    setTask({
-      prompt: '',
-      sources: [],
-      inputs: [],
-      previous: '',
-      handoff: 'full',
-      resume: false,
-      directApproved: false,
-      excerpt: undefined,
-      webEvidence: undefined,
-      webApproval: undefined,
+  if (run.status === 'blocked' || run.status === 'failed') {
+    const reason = scrub(run.error || 'Não foi possível iniciar a tarefa.')
+    if (fromComposer) set({ taskOpen: true, assistantHistory: false, taskError: reason })
+    message(reason, true)
+    return run
+  }
+  selectRun(run.id, false, { taskId: taskIdOf(run) })
+  if (fromComposer && get().task === composerTask) {
+    const draft = taskDraft(task)
+    if (draft) storeDraft(draft, true)
+    const { agent, profile, runtime, provider, model } = task
+    layout({ defaults: { agent, profile, runtime, provider, model } })
+    set({
+      task: baselineTask(run.workspace, get().layout),
+      recoverableDraft: undefined,
+      taskError: undefined,
     })
+  }
   if (get().page !== 'editor') navigate('runs')
   return run
 }
-export async function continueTask(run: Run, resume = false) {
-  const { input } = await call<Details>('details', { id: run.id })
+export function dirtyPathsForRoot(root: number): string[] {
+  return get()
+    .tabs.filter((t) => !t.remote && t.root === root && t.dirty)
+    .map((t) => t.path)
+}
+export async function checkProposal(
+  run: Pick<Run, 'id' | 'root'>,
+  options: { root?: number; mode?: Mode; version?: string } = {},
+): Promise<ProposalCheck> {
+  const workspace = get().workspace?.id
+  if (!workspace) throw Error('Workspace não selecionado.')
+  const root = options.root ?? run.root
+  return call<ProposalCheck>('proposalCheck', {
+    workspace,
+    id: run.id,
+    root,
+    mode: options.mode ?? 'isolated',
+    ...(options.version ? { version: options.version } : {}),
+    dirtyPaths: dirtyPathsForRoot(root),
+  })
+}
+export async function continueFromProposal(
+  run: Run,
+  options: {
+    version?: string
+    conflictPolicy?: ProposalConflictPolicy
+    prompt?: string
+    withoutCopy?: boolean
+  } = {},
+) {
+  let req: Partial<TaskRequest> | undefined
+  try {
+    const details = await call<Details>('details', { id: run.id })
+    req = details.input?.request
+  } catch {
+    req = undefined
+  }
+  const withoutCopy = !!options.withoutCopy
   newTask({
-    ...input?.request,
+    ...req,
+    taskId: taskIdOf(run),
     webEvidence: undefined,
     webApproval: undefined,
     workspace: run.workspace,
+    root: run.root,
+    environment: req?.environment || run.environment,
+    agent: req?.agent || run.agent,
+    profile: req?.profile || run.profile,
+    runtime: req?.runtime || run.runtime,
+    provider: req?.provider || '',
+    model: req?.model || run.model,
+    intent: 'implement',
+    mode: 'isolated',
     excerpt: undefined,
     sources: [],
-    prompt: '',
+    prompt: options.prompt ?? '',
     previous: run.id,
-    handoff: resume ? 'full' : input?.request.handoff,
-    resume,
+    proposalFrom: withoutCopy ? undefined : run.id,
+    proposalVersion: withoutCopy ? undefined : options.version,
+    proposalConflict: withoutCopy ? undefined : (options.conflictPolicy ?? 'fail'),
+    handoff: req?.handoff,
+    resume: false,
     inputs: [],
     directApproved: false,
   })
 }
+export async function continueTask(run: Run, resume = false, adjustment?: string) {
+  const { input, run: current, artifacts } = await call<Details>('details', { id: run.id })
+  if (get().workspace?.id !== current.workspace) return
+  const stillRunning = adjustment !== undefined && activeRun(current)
+  const proposalFrom =
+    adjustment !== undefined &&
+    !stillRunning &&
+    current.mode === 'isolated' &&
+    current.started &&
+    artifacts.includes('base.json') &&
+    !artifacts.includes('remote-base.json')
+      ? current.id
+      : undefined
+  newTask({
+    ...input?.request,
+    taskId: taskIdOf(current),
+    workspace: current.workspace,
+    excerpt: undefined,
+    sources: [],
+    prompt: stillRunning
+      ? `${input?.request.prompt || current.prompt}\n\nAjuste:\n${adjustment}`
+      : adjustment || '',
+    previous: stillRunning ? '' : current.id,
+    handoff: resume ? 'full' : adjustment !== undefined ? 'answer' : input?.request.handoff,
+    resume,
+    inputs: [],
+    directApproved: false,
+    ...(adjustment === undefined
+      ? {}
+      : {
+          proposalFrom,
+          proposalVersion: undefined,
+          proposalConflict: proposalFrom ? 'fail' : undefined,
+          reviewComments: undefined,
+        }),
+  })
+}
 export async function openTerminal(create = false) {
   if (!(await trust())) return
-  navigate('editor')
+  if (get().page !== 'review') navigate('editor')
+  if (get().maximized !== 'bottom') set({ maximized: undefined })
   layout({ bottom: 'terminal', showBottom: true })
   const s = get()
   if (create || !s.terminals.length) {

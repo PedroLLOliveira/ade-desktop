@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ArrowUp,
   BookOpen,
@@ -13,22 +13,27 @@ import {
   LockKeyhole,
   Paperclip,
   Plus,
+  RotateCcw,
   Settings2,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { call } from '../lib/bridge'
-import { activeRun } from '../lib/store'
+import { call, describe } from '../lib/bridge'
+import { describeDraft, taskIntents } from '../lib/drafts'
 import {
+  activeRun,
   basename,
+  checkProposal,
+  clearTaskError,
+  dismissRecoverableDraft,
   fail,
   get,
   keyOf,
   layout,
   navigate,
+  persistDraft,
+  recoverDraft,
   requestText,
   runtimeOptions,
   setEnvironment,
@@ -40,8 +45,18 @@ import {
   trust,
   useApp,
 } from '../lib/store'
-import type { Composed, Source, TaskRequest } from '../lib/types'
-import { Button, CheckList, Chip, Dialog, Field, IconButton, Select } from './common'
+import type {
+  Composed,
+  ProposalCheck,
+  ProposalConflictPolicy,
+  Source,
+  TaskIntent,
+  TaskRequest,
+} from '../lib/types'
+import { FlowLaunch } from './FlowLaunch'
+import { ProjectTrust } from './ProjectTrust'
+import { ProposalDecisionDialog } from './ProposalDialog'
+import { Button, CheckList, Chip, Dialog, ErrorRecoveryCard, Field, IconButton, Select } from './common'
 import { SavedEvidence } from './WebEvidence'
 
 export const capabilities = [
@@ -77,16 +92,10 @@ export const modes = [
   { id: 'direct', name: 'Checkout atual' },
 ]
 
-export function ContextPreview({ input }: { input: Composed }) {
+export function ContextPreview({ input, compact = false }: { input: Composed; compact?: boolean }) {
   const environments = useApp((s) => s.config?.environments)
-  return (
-    <div className="stack context-preview">
-      {input.blocked.map((b) => (
-        <div className="notice" key={b}>
-          <TriangleAlert size={15} />
-          {b}
-        </div>
-      ))}
+  const technical = (
+    <>
       <h3>Ferramentas disponíveis</h3>
       <div className="row wrap">
         {input.tools.map((t) => (
@@ -115,6 +124,24 @@ export function ContextPreview({ input }: { input: Composed }) {
           )
         })}
       </div>
+    </>
+  )
+  return (
+    <div className="stack context-preview">
+      {input.blocked.map((b) => (
+        <div className="notice" key={b}>
+          <TriangleAlert size={15} />
+          {b}
+        </div>
+      ))}
+      {compact ? (
+        <details>
+          <summary>Ferramentas e capacidades</summary>
+          <div className="stack">{technical}</div>
+        </details>
+      ) : (
+        technical
+      )}
       {!!input.documents.length && (
         <>
           <h3>Documentos</h3>
@@ -167,32 +194,66 @@ export function Attachments({
   const tabs = useApp((s) => s.tabs)
   const root = useApp((s) => s.layout.root)
   const [options, expand] = useState(false)
+  const optionsId = useId()
+  const attachments = useRef<HTMLDivElement>(null)
+  const close = () => {
+    expand(false)
+    attachments.current?.querySelector<HTMLButtonElement>('button[aria-expanded]')?.focus()
+  }
   const add = (file: Source) => {
     if (!sources.some((s) => keyOf(s) === keyOf(file)))
       onChange([
         ...sources,
         { root: file.root, path: file.path, remote: file.remote, remoteKey: file.remoteKey },
       ])
-    expand(false)
+    close()
   }
   const byPath = async () => {
-    expand(false)
+    close()
     const path = await requestText('Anexar documento', 'Caminho relativo à raiz ativa')
     if (path?.trim()) add({ root, path })
   }
   return (
-    <div className="attachments">
-      {sources.map((file) => (
-        <Chip key={keyOf(file)} onRemove={() => onChange(sources.filter((f) => f !== file))}>
-          {file.remote ? file.remote + ' · ' : ''}
-          {basename(file.path)}
-        </Chip>
-      ))}
-      <Button className="flat small" icon={Paperclip} onClick={() => expand(!options)}>
-        Anexar
+    <div
+      className="attachments"
+      ref={attachments}
+      onKeyDown={(event) => {
+        if (options && event.key === 'Escape') {
+          event.stopPropagation()
+          close()
+        }
+      }}
+    >
+      {sources.map((file) => {
+        const isDirty = tabs.some((t) => t.id === keyOf(file) && t.dirty)
+        return (
+          <Chip
+            key={keyOf(file)}
+            title={
+              isDirty
+                ? 'Versão salva no disco (alterações não salvas no editor permanecem privadas)'
+                : file.path
+            }
+            removeLabel={`Remover anexo ${file.path}`}
+            onRemove={() => onChange(sources.filter((f) => f !== file))}
+          >
+            {file.remote ? file.remote + ' · ' : ''}
+            {basename(file.path)}
+          </Chip>
+        )
+      })}
+      <Button
+        className="flat small"
+        icon={Paperclip}
+        title="Anexar"
+        aria-expanded={options}
+        aria-controls={options ? optionsId : undefined}
+        onClick={() => expand(!options)}
+      >
+        <span className="sr-only">Anexar</span>
       </Button>
       {options && (
-        <div className="sheet-options">
+        <div className="sheet-options" id={optionsId} role="group" aria-label="Opções de anexo">
           <small>Versão salva no disco</small>
           {tabs
             .filter((t) => !t.remote || (t.remoteKey && !t.remoteUnloaded && !t.remoteError))
@@ -214,18 +275,54 @@ export function Attachments({
 }
 export function Composer({ compact = false }: { compact?: boolean }) {
   const runs = useApp((s) => s.runs)
+  const hasSavedFlows = useApp((s) => s.flows.length > 0)
   const config = useApp((s) => s.config!)
   const workspace = useApp((s) => s.workspace!)
   const task = useApp((s) => s.task)
+  const recoverableDraft = useApp((s) => s.recoverableDraft)
+  const taskError = useApp((s) => s.taskError)
+  const currentLayout = useApp((s) => s.layout)
+  const activePage = useApp((s) => s.page)
+  const isVisibleComposer = compact ? ['editor', 'review'].includes(activePage) : activePage === 'runs'
   const focus = useApp((s) => s.taskFocus)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (!focus || !get().taskOpen || (compact ? get().page !== 'editor' : get().page !== 'runs')) return
+    if (
+      !focus ||
+      !get().taskOpen ||
+      (compact ? !['editor', 'review'].includes(get().page) : get().page !== 'runs')
+    )
+      return
     input.current?.focus()
   }, [focus, compact])
-  const [more, toggle] = useState(!compact)
+  const [more, toggle] = useState(false)
+  const advancedRef = useRef<HTMLDivElement>(null)
+  const flowAction = useRef<HTMLDivElement>(null)
+  const [previewOpen, openPreview] = useState(false)
+  const [previewError, setPreviewError] = useState('')
+  const draftIntent = task.intent ?? (task.excerpt || task.mode !== 'read' ? 'implement' : 'ask')
+  const intent = draftIntent === 'flow' && !hasSavedFlows ? 'ask' : draftIntent
+  const flow = intent === 'flow'
+  const access = intent === 'implement' ? task.mode : 'read'
+  const taskRequest = { ...task, intent, mode: access, directApproved: false }
+  const protectedAccess = access === 'direct' ? { mode: 'isolated' as const } : {}
+  const changeIntent = (id: string) =>
+    setTask({
+      intent: id as TaskIntent,
+      mode: id === 'implement' ? 'isolated' : 'read',
+      directApproved: false,
+      resume: false,
+    })
   const [busy, working] = useState(false)
   const [preview, show] = useState<Composed>()
+  const [proposalPrompt, setProposalPrompt] = useState<ProposalCheck>()
+  const [confirmedProposal, setConfirmedProposal] = useState<{
+    id: string
+    version: string
+    policy: ProposalConflictPolicy
+  }>()
+  const proposalSource = task.proposalFrom ? runs.find((r) => r.id === task.proposalFrom) : undefined
+  const wrongProposalRoot = !!proposalSource && proposalSource.root !== task.root
   const runtimes = runtimeOptions(config)
   const selected = config.agents.find((a) => a.id === task.agent)
   const runtime = task.runtime || selected?.runtime || 'claude'
@@ -235,9 +332,18 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   )
   const provider = config.providers.find((p) => p.id === task.provider)
   const modelEnabled = !config.adapters.some((a) => a.id === runtime && a.kind === 'cli')
+  const modelOptions = [...new Set([...(provider?.models ?? []), task.model])]
+    .filter(Boolean)
+    .map((id) => ({ id, name: id }))
+  const changeModel = (model: string) => setTask({ ...protectedAccess, model, resume: false })
+  const enterModel = async () => {
+    const model = await requestText('Modelo personalizado', 'ID do modelo', task.model)
+    if (model?.trim()) changeModel(model.trim())
+  }
   const handleAgent = (id: string) => {
     const a = config.agents.find((i) => i.id === id)
     setTask({
+      ...protectedAccess,
       agent: id,
       runtime: a?.runtime || 'claude',
       provider: a?.provider || '',
@@ -245,43 +351,152 @@ export function Composer({ compact = false }: { compact?: boolean }) {
       resume: false,
     })
   }
-  const run = async (simulate = false) => {
-    if (!task.prompt.trim() || busy) return
+  const closePreview = () => {
+    openPreview(false)
+    show(undefined)
+  }
+  const run = async (simulate = false, fromPreview = false) => {
+    if (!task.prompt.trim() || busy || flow) return
+    simulate ||= !fromPreview && (!workspace.trusted || access === 'direct')
+    if (simulate) {
+      openPreview(true)
+      show(undefined)
+      setPreviewError('')
+    }
     working(true)
     try {
       if (simulate || (task.webEvidence && !preview?.webReview)) {
         if (task.webEvidence && !(await trust())) return
         show(
           await call<Composed>('compose', {
-            ...task,
-            directApproved: !!task.webEvidence && task.mode === 'direct',
+            ...taskRequest,
+            directApproved: !!task.webEvidence && access === 'direct',
+            directTrustEpoch: get().workspace?.trustEpoch,
             webApproval: undefined,
           }),
         )
+        openPreview(true)
       } else {
-        show(undefined)
-        await startTask({ ...task, webApproval: preview?.webReview })
+        let taskToRun = { ...taskRequest, webApproval: preview?.webReview }
+        if (task.proposalFrom) {
+          if (wrongProposalRoot) throw Error('A proposta selecionada pertence a outra raiz do projeto.')
+          if (access === 'direct')
+            throw Error('Continuar a partir da proposta exige cópia isolada ou somente leitura.')
+          const check = await checkProposal(
+            { id: task.proposalFrom, root: proposalSource?.root ?? task.root },
+            { root: task.root, mode: access, version: task.proposalVersion },
+          )
+          const currentPolicy = task.proposalConflict || 'fail'
+          const alreadyConfirmed =
+            confirmedProposal?.id === task.proposalFrom &&
+            confirmedProposal.version === check.version &&
+            confirmedProposal.policy === currentPolicy
+          if (check.requiresDecision && !alreadyConfirmed) {
+            closePreview()
+            setProposalPrompt(check)
+            return
+          }
+          if (!task.proposalVersion && check.version) {
+            taskToRun = { ...taskToRun, proposalVersion: check.version, proposalConflict: currentPolicy }
+            setTask({ proposalVersion: check.version, proposalConflict: currentPolicy })
+          }
+        }
+        closePreview()
+        await startTask(taskToRun, { fromComposer: true })
+        setConfirmedProposal(undefined)
       }
     } catch (e) {
-      fail(e)
+      if (simulate) setPreviewError(describe(e))
+      else fail(e)
     } finally {
       working(false)
     }
   }
   return (
     <div className={'composer ' + (compact ? 'compact' : '')}>
-      {compact && !task.previous && (
-        <div className="agent-intro">
-          <span className="agent-symbol">
-            <Sparkles size={21} />
-          </span>
-          <h2>{task.excerpt ? 'Trecho do editor' : 'Nova tarefa'}</h2>
-          <p>
-            {task.excerpt
-              ? 'Revise a sugestão antes de alterar o editor.'
-              : 'Para trabalhar em um trecho, selecione o código e use Ctrl I.'}
-          </p>
+      {recoverableDraft && (
+        <div className="notice draft-banner" role="status">
+          <RotateCcw size={15} />
+          <div className="grow">
+            <b>Rascunho anterior disponível</b>
+            <small>
+              {describeDraft(recoverableDraft, currentLayout, config).join(' · ') || 'Seleções salvas'}
+            </small>
+            <div className="row wrap">
+              <Button className="small" icon={RotateCcw} onClick={recoverDraft}>
+                Recuperar rascunho
+              </Button>
+            </div>
+          </div>
+          <IconButton
+            icon={X}
+            size={14}
+            title="Dispensar rascunho anterior"
+            onClick={dismissRecoverableDraft}
+          />
         </div>
+      )}
+      {taskError && (
+        <ErrorRecoveryCard
+          className="composer-error"
+          error={taskError}
+          runtime={runtime}
+          agent={selected?.name}
+          preservedNote="Seu rascunho foi preservado."
+          autoFocus={isVisibleComposer}
+          onRetry={() => void run()}
+          onSwitchAgent={() => {
+            toggle(true)
+            window.requestAnimationFrame(() => {
+              advancedRef.current
+                ?.querySelector<HTMLSelectElement>(
+                  'select[aria-label="Agente"], select[aria-label="Runtime"]',
+                )
+                ?.focus()
+            })
+          }}
+          onInspectContext={() => void run(true)}
+          onDismiss={clearTaskError}
+        />
+      )}
+      {compact && !task.previous && (
+        <h2 className="agent-intro">{task.excerpt ? 'Trecho do editor' : 'Nova tarefa'}</h2>
+      )}
+      {!flow && task.proposalFrom && (
+        <div className="handoff">
+          <Layers3 size={16} />
+          <div>
+            <b>Continuar da proposta isolada</b>
+            <small>
+              Proposta {short(task.proposalFrom)}
+              {task.proposalVersion ? ' · v' + short(task.proposalVersion) : ''}
+              {task.proposalConflict === 'keepProposal'
+                ? ' · manter proposta em conflitos'
+                : task.proposalConflict === 'preferOriginal'
+                  ? ' · manter original em conflitos'
+                  : ''}
+            </small>
+          </div>
+          <IconButton
+            title="Remover proposta isolada"
+            icon={X}
+            onClick={() => {
+              setConfirmedProposal(undefined)
+              setTask({
+                proposalFrom: undefined,
+                proposalVersion: undefined,
+                proposalConflict: undefined,
+              })
+            }}
+          />
+        </div>
+      )}
+      {!flow && task.proposalFrom && (wrongProposalRoot || task.mode === 'direct') && (
+        <p className="warning">
+          {wrongProposalRoot
+            ? 'A proposta selecionada pertence a outra raiz do projeto.'
+            : 'Continuar a partir da proposta exige cópia isolada ou somente leitura.'}
+        </p>
       )}
       {task.previous && (
         <div className="handoff">
@@ -299,7 +514,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           />
         </div>
       )}
-      {!task.resume && (task.previous || task.inputs.length > 0) && (
+      {!flow && !task.resume && (task.previous || task.inputs.length > 0) && (
         <Field
           label="Compartilhar das execuções anteriores"
           hint="Confira a composição em Ver contexto. A resposta do agente pode conter trechos de código."
@@ -312,183 +527,14 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           />
         </Field>
       )}
-      <div className="task-fields">
-        <div className="task-row">
-          <Bot />
-          <span>Agente</span>
-          <Select
-            value={task.agent}
-            options={config.agents}
-            onChange={handleAgent}
-            empty="Personalizado"
-            label="Agente"
-          />
-          <IconButton
-            icon={Settings2}
-            size={14}
-            title="Configurar agentes"
-            onClick={() => navigate('agents')}
-          />
-        </div>
-        <div className="task-row">
-          <Layers3 />
-          <span>Runtime</span>
-          <Select
-            value={runtime}
-            options={runtimes}
-            onChange={(id) => {
-              setTask({
-                runtime: id,
-                model: '',
-                provider: id === 'builtin' ? config.providers[0]?.id || '' : '',
-                resume: false,
-              })
-              if (id === 'builtin') toggle(true)
-            }}
-            label="Runtime"
-          />
-        </div>
-        <div className="task-row">
-          <BookOpen />
-          <span>Perfil</span>
-          <Select
-            value={task.profile}
-            options={config.profiles}
-            onChange={(profile) => setTask({ profile })}
-            empty="Sem perfil"
-            label="Perfil de engenharia"
-          />
-        </div>
-        <div className="task-row">
-          <FolderTree />
-          <span>Ambiente</span>
-          <Select
-            value={task.environment}
-            options={config.environments.filter((env) => !env.disabled)}
-            onChange={setEnvironment}
-            label="Ambiente da tarefa"
-            disabled={!!task.excerpt}
-          />
-        </div>
-        {workspace.roots.length > 1 && (
-          <div className="task-row">
-            <FileCode2 />
-            <span>Raiz</span>
-            <Select
-              value={String(task.root)}
-              options={workspace.roots.map((p, i) => ({ id: String(i), name: basename(p) }))}
-              onChange={(v) => setRoot(Number(v))}
-              label="Raiz da tarefa"
-              disabled={!!task.excerpt}
-            />
-          </div>
-        )}
-        <div className="task-row">
-          <LockKeyhole />
-          <span>Acesso</span>
-          <Select
-            value={task.mode}
-            options={modes}
-            onChange={(mode) => setTask({ mode: mode as TaskRequest['mode'] })}
-            label="Acesso"
-            disabled={!!task.excerpt}
-          />
-        </div>
-      </div>
-      {remote && (
-        <p className="warning">
-          {task.mode === 'direct'
-            ? 'Com sua confirmação, o agente poderá alterar o checkout em ' +
-              (remote.path || remote.name) +
-              '.'
-            : 'Este ambiente exige um checkout remoto dedicado. Para usar uma cópia isolada, selecione Local ou Docker.'}{' '}
-          Confira a origem dos documentos em Ver contexto.
-        </p>
-      )}
-      {!remote && task.mode === 'direct' && (
-        <p className="warning">O agente poderá alterar os arquivos da pasta atual.</p>
-      )}
-      {task.mode === 'isolated' && (
-        <small>As alterações ficarão em uma worktree ou cópia para revisão.</small>
-      )}
-      <button className="show-more" onClick={() => toggle(!more)}>
-        <SlidersHorizontal size={14} />
-        Modelo e restrições
-        <ChevronDown size={14} className={more ? 'rotate' : ''} />
-      </button>
-      {(more || native) && (
-        <div className="stack advanced-fields">
-          {native && (
-            <Field label="Provedor">
-              <div className="row">
-                <Select
-                  value={task.provider}
-                  options={config.providers}
-                  label="Provedor"
-                  onChange={(provider) => setTask({ provider, model: '' })}
-                  empty="Selecionar…"
-                />
-                <IconButton
-                  icon={Settings2}
-                  title="Configurar provedores"
-                  onClick={() => settings('providers')}
-                />
-              </div>
-            </Field>
-          )}
-          {modelEnabled && (
-            <Field label={native ? 'Modelo' : 'Modelo opcional'}>
-              <input
-                placeholder={native ? 'ID do modelo' : 'Padrão do runtime'}
-                list="available-models"
-                value={task.model}
-                onChange={(e) => setTask({ model: e.target.value })}
-              />
-              <datalist id="available-models">
-                {provider?.models.map((m) => (
-                  <option value={m} key={m} />
-                ))}
-              </datalist>
-            </Field>
-          )}
-          {more && (
-            <details>
-              <summary>Exigir capacidades ({task.required.length})</summary>
-              <CheckList
-                values={task.required}
-                options={capabilities}
-                onChange={(required) => setTask({ required })}
-              />
-            </details>
-          )}
-          {more && runs.some((r) => !activeRun(r)) && (
-            <Field label="Resultados anteriores" hint="Escolha os dados a compartilhar após anexar.">
-              <Select
-                label="Anexar execução"
-                value=""
-                empty="Anexar execução…"
-                options={runs
-                  .filter((r) => !activeRun(r) && r.id !== task.previous && !task.inputs.includes(r.id))
-                  .map((r) => ({ id: r.id, name: short(r.id) + ' · ' + r.prompt.slice(0, 70) }))}
-                onChange={(id) => {
-                  if (id) setTask({ inputs: [...task.inputs, id] })
-                }}
-              />
-            </Field>
-          )}
-        </div>
-      )}
-      <div className="grow" />
-      {!workspace.trusted && (
-        <button className="trust-line" onClick={() => void trust().catch(fail)}>
-          <ShieldCheck size={14} />
-          Revisar confiança do projeto
-        </button>
-      )}
       {!!task.inputs.length && (
         <div className="row wrap">
           {task.inputs.map((id) => (
-            <Chip key={id} onRemove={() => setTask({ inputs: task.inputs.filter((i) => i !== id) })}>
+            <Chip
+              key={id}
+              removeLabel={`Remover resultado da execução ${short(id)}`}
+              onRemove={() => setTask({ inputs: task.inputs.filter((i) => i !== id) })}
+            >
               Execução {short(id)}
             </Chip>
           ))}
@@ -508,65 +554,362 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             <pre className="scroll">{task.excerpt.text}</pre>
           </div>
         )}
-        <textarea
-          ref={input}
-          aria-label="Tarefa"
-          placeholder={
-            task.excerpt ? 'Como o trecho deve mudar?' : 'Descreva uma tarefa ou faça uma pergunta…'
-          }
-          rows={4}
-          value={task.prompt}
-          onChange={(e) => setTask({ prompt: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void run()
-          }}
-        />
-        {task.webEvidence && (
-          <Chip onRemove={() => setTask({ webEvidence: undefined, webApproval: undefined })}>
-            Evidência web · {short(task.webEvidence.run)}
-          </Chip>
-        )}
-        <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />
-        <div className="row">
-          <Button
-            className="flat small"
-            icon={FileSearch}
-            disabled={!task.prompt.trim() || busy}
-            onClick={() => void run(true)}
-          >
-            Ver contexto
-          </Button>
-          <div className="grow" />
-          <Button
-            className="primary send"
-            title="Executar tarefa (Ctrl Enter)"
-            disabled={!task.prompt.trim() || busy}
-            onClick={() => void run()}
-          >
-            {busy ? 'Aguarde' : 'Executar'}
-            <ArrowUp size={15} />
-          </Button>
+        <div className="composer-editor">
+          <textarea
+            ref={input}
+            aria-label="Tarefa"
+            placeholder={
+              task.excerpt ? 'Como o trecho deve mudar?' : 'Descreva uma tarefa ou faça uma pergunta…'
+            }
+            rows={3}
+            value={task.prompt}
+            onChange={(e) => setTask({ prompt: e.target.value })}
+            onBlur={() => void persistDraft().catch(fail)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault()
+                if (flow) flowAction.current?.querySelector('button')?.click()
+                else void run()
+              }
+            }}
+          />
+          {task.webEvidence && (
+            <Chip onRemove={() => setTask({ webEvidence: undefined, webApproval: undefined })}>
+              Evidência web · {short(task.webEvidence.run)}
+            </Chip>
+          )}
+          <div className="row wrap composer-actions">
+            <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />
+            <div className="row composer-selectors">
+              <Select
+                label="Modo da tarefa"
+                title=""
+                value={intent}
+                options={taskIntents.filter(({ id }) => id !== 'flow' || hasSavedFlows)}
+                disabled={!!task.excerpt}
+                onChange={changeIntent}
+              />
+              {!flow && modelEnabled && (
+                <Select
+                  label="Modelo"
+                  title={task.model || 'Modelo padrão'}
+                  value={task.model}
+                  options={modelOptions}
+                  empty="Padrão"
+                  onChange={changeModel}
+                />
+              )}
+            </div>
+            {flow ? (
+              <div ref={flowAction} className="composer-flow-action">
+                <FlowLaunch
+                  primary
+                  instruction={task.prompt}
+                  sources={task.sources}
+                  taskId={task.taskId}
+                  sourceRun={task.previous || undefined}
+                  runs={runs.filter((run) => run.id === task.previous || task.inputs.includes(run.id))}
+                />
+              </div>
+            ) : (
+              <div className="row wrap composer-submit">
+                {!!task.prompt.trim() && (
+                  <Button
+                    className="flat small"
+                    icon={FileSearch}
+                    title="Ver contexto"
+                    disabled={busy}
+                    onClick={() => void run(true)}
+                  >
+                    <span className="sr-only">Ver contexto</span>
+                  </Button>
+                )}
+                <Button
+                  className="primary send"
+                  icon={ArrowUp}
+                  title="Executar tarefa (Ctrl Enter)"
+                  disabled={!task.prompt.trim()}
+                  busy={busy}
+                  onClick={() => void run()}
+                >
+                  <span className="sr-only">{busy ? 'Aguarde…' : 'Executar'}</span>
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
+        <small className="composer-access" role="status">
+          {flow
+            ? 'Configuração definida nas etapas'
+            : task.excerpt
+              ? 'Somente leitura · sugestão no editor'
+              : access === 'isolated'
+                ? 'Alterações em cópia isolada'
+                : access === 'direct'
+                  ? 'Checkout atual · requer confirmação'
+                  : 'Somente leitura'}
+        </small>
       </div>
-      {preview && (
+      {!flow && (
+        <>
+          <button className="show-more" aria-expanded={more} onClick={() => toggle(!more)}>
+            <SlidersHorizontal size={14} />
+            Opções avançadas
+            <ChevronDown size={14} className={more ? 'rotate' : ''} />
+          </button>
+          {more && (
+            <div className="stack advanced-fields" ref={advancedRef}>
+              <div className="task-fields">
+                <div className="task-row">
+                  <Bot />
+                  <span>Agente</span>
+                  <Select
+                    value={task.agent}
+                    options={config.agents}
+                    onChange={handleAgent}
+                    empty="Personalizado"
+                    label="Agente"
+                  />
+                  <IconButton
+                    icon={Settings2}
+                    size={14}
+                    title="Configurar agentes"
+                    onClick={() => navigate('agents')}
+                  />
+                </div>
+                <div className="task-row">
+                  <Layers3 />
+                  <span>Runtime</span>
+                  <Select
+                    value={runtime}
+                    options={runtimes}
+                    onChange={(id) => {
+                      setTask({
+                        ...protectedAccess,
+                        runtime: id,
+                        model: '',
+                        provider: id === 'builtin' ? config.providers[0]?.id || '' : '',
+                        resume: false,
+                      })
+                    }}
+                    label="Runtime"
+                  />
+                </div>
+                <div className="task-row">
+                  <BookOpen />
+                  <span>Perfil</span>
+                  <Select
+                    value={task.profile}
+                    options={config.profiles}
+                    onChange={(profile) => setTask({ ...protectedAccess, profile })}
+                    empty="Sem perfil"
+                    label="Perfil de engenharia"
+                  />
+                </div>
+                <div className="task-row">
+                  <FolderTree />
+                  <span>Ambiente</span>
+                  <Select
+                    value={task.environment}
+                    options={config.environments.filter((env) => !env.disabled)}
+                    onChange={(id) => {
+                      setEnvironment(id)
+                      setTask(protectedAccess)
+                    }}
+                    label="Ambiente da tarefa"
+                    disabled={!!task.excerpt}
+                  />
+                </div>
+                {workspace.roots.length > 1 && (
+                  <div className="task-row">
+                    <FileCode2 />
+                    <span>Raiz</span>
+                    <Select
+                      value={String(task.root)}
+                      options={workspace.roots.map((p, i) => ({ id: String(i), name: basename(p) }))}
+                      onChange={(v) => {
+                        setRoot(Number(v))
+                        setTask(protectedAccess)
+                      }}
+                      label="Raiz da tarefa"
+                      disabled={!!task.excerpt}
+                    />
+                  </div>
+                )}
+                <div className="task-row">
+                  <LockKeyhole />
+                  <span>Acesso</span>
+                  <Select
+                    value={access}
+                    options={modes}
+                    onChange={(mode) => setTask({ intent: 'implement', mode: mode as TaskRequest['mode'] })}
+                    label="Acesso"
+                    disabled={!!task.excerpt || intent !== 'implement'}
+                  />
+                </div>
+              </div>
+              {remote && access !== 'direct' && (
+                <p className="warning">Use Local ou Docker para leitura ou cópia isolada.</p>
+              )}
+              {native && (
+                <Field label="Provedor">
+                  <div className="row">
+                    <Select
+                      value={task.provider}
+                      options={config.providers}
+                      label="Provedor"
+                      onChange={(provider) => setTask({ ...protectedAccess, provider, model: '' })}
+                      empty="Selecionar…"
+                    />
+                    <IconButton
+                      icon={Settings2}
+                      title="Configurar provedores"
+                      onClick={() => settings('providers')}
+                    />
+                  </div>
+                </Field>
+              )}
+              {modelEnabled && (
+                <Button className="flat small" onClick={() => void enterModel().catch(fail)}>
+                  Informar ID do modelo…
+                </Button>
+              )}
+              <details>
+                <summary>Exigir capacidades ({task.required.length})</summary>
+                <CheckList
+                  values={task.required}
+                  options={capabilities}
+                  onChange={(required) => setTask({ required })}
+                />
+              </details>
+              {runs.some((r) => !activeRun(r)) && (
+                <Field label="Resultados anteriores" hint="Escolha os dados a compartilhar após anexar.">
+                  <Select
+                    label="Anexar execução"
+                    value=""
+                    empty="Anexar execução…"
+                    options={runs
+                      .filter((r) => !activeRun(r) && r.id !== task.previous && !task.inputs.includes(r.id))
+                      .map((r) => ({ id: r.id, name: short(r.id) + ' · ' + r.prompt.slice(0, 70) }))}
+                    onChange={(id) => {
+                      if (id) setTask({ inputs: [...task.inputs, id] })
+                    }}
+                  />
+                </Field>
+              )}
+            </div>
+          )}
+        </>
+      )}
+      {previewOpen && (
         <Dialog
           title="Inspecionar contexto"
           wide
-          onClose={() => show(undefined)}
+          onClose={closePreview}
           actions={
             <>
-              <Button onClick={() => show(undefined)}>Voltar</Button>
-              <Button className="primary" disabled={!!preview.blocked.length} onClick={() => void run()}>
+              <Button onClick={closePreview}>Voltar</Button>
+              <Button
+                className="primary"
+                disabled={
+                  !workspace.trusted ||
+                  !preview ||
+                  busy ||
+                  preview.blocked.some(
+                    (reason) => access !== 'direct' || reason !== 'Confirme o uso do checkout atual.',
+                  )
+                }
+                onClick={() => void run(false, true)}
+              >
                 Executar tarefa
               </Button>
             </>
           }
         >
-          <ContextPreview input={preview} />
+          {!busy && <ProjectTrust onAuthorized={() => void run(true)} />}
+          {busy && <p role="status">Preparando prévia…</p>}
+          {previewError && (
+            <ErrorRecoveryCard
+              error={previewError}
+              runtime={runtime}
+              agent={selected?.name}
+              primaryActions={false}
+              preservedNote="Seu rascunho foi preservado."
+              onRetry={() => void run(true)}
+              onSwitchAgent={() => {
+                closePreview()
+                toggle(true)
+              }}
+            />
+          )}
+          {preview && (
+            <>
+              <div className="stack preview-access">
+                <h3>Destino e permissões</h3>
+                <p>
+                  {preview.environment.name} · {remote?.path || workspace.roots[task.root]}
+                </p>
+                <p>
+                  {access === 'read'
+                    ? 'Sem escrita na raiz do projeto'
+                    : access === 'isolated'
+                      ? 'Alterações em uma worktree ou cópia para revisão'
+                      : 'Alterações no checkout atual após confirmação'}
+                </p>
+                <small>
+                  {preview.capabilities.write ? 'Escrita gerenciada disponível' : 'Sem escrita gerenciada'}
+                  {' · '}
+                  {preview.capabilities.command
+                    ? 'Comandos sujeitos a aprovação'
+                    : 'Sem comandos gerenciados'}
+                  {preview.capabilities.offline && ' · Sem rede'}
+                </small>
+                {runtime !== 'builtin' && (
+                  <small>O executor externo aplica suas próprias permissões de processo.</small>
+                )}
+              </div>
+              <ContextPreview input={preview} compact />
+            </>
+          )}
           <small>
             Os documentos são relidos ao iniciar. O snapshot da execução registra o conteúdo usado.
           </small>
         </Dialog>
+      )}
+      {proposalPrompt && (
+        <ProposalDecisionDialog
+          check={proposalPrompt}
+          busy={busy}
+          onCancel={() => setProposalPrompt(undefined)}
+          onConfirm={(policy, version) => {
+            if (!task.proposalFrom) return
+            setConfirmedProposal({ id: task.proposalFrom, version, policy })
+            setTask({ proposalConflict: policy, proposalVersion: version })
+            setProposalPrompt(undefined)
+            const nextTask = { ...taskRequest, proposalConflict: policy, proposalVersion: version }
+            closePreview()
+            void startTask(nextTask, { fromComposer: true })
+              .then(() => setConfirmedProposal(undefined))
+              .catch(fail)
+          }}
+          onFallbackWithoutCopy={() => {
+            setConfirmedProposal(undefined)
+            setTask({
+              proposalFrom: undefined,
+              proposalVersion: undefined,
+              proposalConflict: undefined,
+            })
+            setProposalPrompt(undefined)
+            const nextTask = {
+              ...taskRequest,
+              proposalFrom: undefined,
+              proposalVersion: undefined,
+              proposalConflict: undefined,
+            }
+            closePreview()
+            void startTask(nextTask, { fromComposer: true }).catch(fail)
+          }}
+        />
       )}
     </div>
   )

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   EditorView,
   lineNumbers,
@@ -23,17 +23,18 @@ import {
   foldGutter,
   indentOnInput,
   foldKeymap,
-  HighlightStyle,
   syntaxHighlighting,
 } from '@codemirror/language'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { lintKeymap } from '@codemirror/lint'
-import { tags as t } from '@lezer/highlight'
+import { codeHighlight } from '../lib/codeHighlight'
 import {
   ChevronRight,
   Columns2,
   Ellipsis,
   FilePlus2,
+  FileDiff,
+  WrapText,
   PanelRightClose,
   Save,
   Sparkles,
@@ -44,41 +45,29 @@ import { language } from '../lib/languages'
 import { excerptFrom } from '../lib/excerpts'
 import { languageServer, lsp } from '../lib/protocol'
 import {
+  attachExcerpt,
   basename,
   closeTab,
+  closeReviewTab,
   editTab,
   fail,
   get,
   layout,
   newFile,
-  newTask,
-  navigate,
   sendSelection,
-  goToLine,
+  navigate,
+  recordEditorPosition,
   openFile,
   saveTab,
   set,
   toggleSplit,
   useApp,
 } from '../lib/store'
-import { Button, FileIcon, IconButton } from './common'
+import { Button, Dialog, FileIcon, IconButton, PanelMaximize } from './common'
 import { reconnectFile } from './Remote'
 import { EditorHome } from './Welcome'
 import type { Tab } from '../lib/types'
 
-const highlight = HighlightStyle.define([
-  { tag: [t.keyword, t.controlKeyword, t.modifier, t.operatorKeyword], color: '#c3a0f4' },
-  { tag: [t.variableName, t.propertyName, t.definition(t.propertyName)], color: '#d3dce5' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName), t.labelName], color: '#80c6ff' },
-  { tag: [t.number, t.bool, t.null, t.atom, t.constant(t.variableName)], color: '#eeb483' },
-  { tag: [t.typeName, t.className, t.namespace, t.tagName], color: '#efc878' },
-  { tag: [t.string, t.regexp, t.special(t.string), t.attributeValue], color: '#90d4aa' },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: '#818c99', fontStyle: 'italic' },
-  { tag: [t.heading, t.strong], color: '#6fdfc0', fontWeight: '600' },
-  { tag: [t.link, t.url, t.attributeName], color: '#86bbff' },
-  { tag: [t.operator, t.bracket, t.punctuation], color: '#9dafc2' },
-  { tag: t.invalid, color: '#ff8795' },
-])
 const theme = EditorView.theme(
   {
     '&': { height: '100%', color: '#d9dfe6', backgroundColor: 'var(--code)', fontSize: 'var(--size)' },
@@ -117,10 +106,15 @@ const external = Annotation.define<boolean>()
 const langComp = new Compartment(),
   wrapComp = new Compartment()
 const serverComp = new Compartment()
-const cache = new Map<string, { state: EditorState; scroll: number }>()
-function makeState(tab: Tab) {
+const cache = new Map<string, EditorState>()
+function makeState(tab: Tab, key: string) {
+  const position = get().layout.editorPositions?.[key]
+  const length = tab.content.replaceAll('\r\n', '\n').length
+  const offset = (value: number | undefined) =>
+    Number.isSafeInteger(value) ? Math.min(length, Math.max(0, value!)) : 0
   return EditorState.create({
     doc: tab.content,
+    selection: { anchor: offset(position?.anchor), head: offset(position?.head) },
     extensions: [
       lineNumbers(),
       highlightActiveLineGutter(),
@@ -131,6 +125,10 @@ function makeState(tab: Tab) {
       dropCursor(),
       EditorState.allowMultipleSelections.of(true),
       EditorState.tabSize.of(2),
+      EditorView.contentAttributes.of({
+        'aria-label': `Editor de código · ${tab.path}`,
+        'aria-describedby': 'editor-tab-help',
+      }),
       indentOnInput(),
       bracketMatching(),
       closeBrackets(),
@@ -138,27 +136,13 @@ function makeState(tab: Tab) {
       rectangularSelection(),
       highlightActiveLine(),
       highlightSelectionMatches(),
-      syntaxHighlighting(highlight),
+      syntaxHighlighting(codeHighlight),
       theme,
       langComp.of([]),
       wrapComp.of([]),
       serverComp.of([]),
       ...(tab.content.includes('\r\n') ? [EditorState.lineSeparator.of('\r\n')] : []),
       keymap.of([
-        {
-          key: 'Mod-i',
-          run: () => {
-            sendSelection()
-            return true
-          },
-        },
-        {
-          key: 'Mod-g',
-          run: () => {
-            void goToLine().catch(fail)
-            return true
-          },
-        },
         ...closeBracketsKeymap,
         ...defaultKeymap,
         ...searchKeymap,
@@ -190,10 +174,25 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
   const trusted = useApp((s) => s.workspace!.trusted)
   const config = useApp((s) => s.config)
   const environment = useApp((s) => s.layout.environment)
+  const visible = useApp((s) => s.page === 'editor' && (!s.maximized || s.maximized === 'editor'))
+  const restoreScroll = useRef(true)
+  const positionKey = `${pane}:${tab.id}`
   useEffect(() => {
-    const key = workspace + pane + tab.id
+    const key = `${workspace}:${positionKey}`
     const cached = cache.get(key)
-    const state = cached?.state.sliceDoc() === tab.content ? cached.state : makeState(tab)
+    const state = cached?.sliceDoc() === tab.content ? cached : makeState(tab, positionKey)
+    let pending = 0
+    restoreScroll.current = true
+    const savePosition = (view: EditorView) => {
+      if (restoreScroll.current || get().workspace?.id !== workspace || !view.scrollDOM.clientHeight) return
+      const { anchor, head } = view.state.selection.main
+      recordEditorPosition(positionKey, {
+        anchor,
+        head,
+        top: Math.round(view.scrollDOM.scrollTop),
+        left: Math.round(view.scrollDOM.scrollLeft),
+      })
+    }
     const view = new EditorView({
       state,
       parent: host.current!,
@@ -202,6 +201,7 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
         if (transactions.some((tr) => tr.docChanged && !tr.annotation(external)))
           editTab(tab.id, { content: view.state.sliceDoc() })
         if (view.hasFocus) updateCursor(view)
+        if (transactions.some((tr) => tr.selection || tr.docChanged)) savePosition(view)
       },
     })
     ref.current = view
@@ -219,32 +219,63 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
       )
       if (view !== ref.current || view.state.sliceDoc() !== content || workspace !== get().workspace?.id)
         return
-      const draft = get().task
-      navigate('editor')
-      newTask({ ...draft, root: tab.root, environment: 'local', mode: 'read', excerpt })
+      attachExcerpt(tab.root, excerpt)
     }
     const listener = (e: Event) => void attach(e).catch(fail)
     window.addEventListener('ade:selection', listener)
-    if (cached) view.scrollDOM.scrollTop = cached.scroll
-    if (get().focused === pane && get().page === 'editor' && !get().modal) {
-      view.focus()
-      updateCursor(view)
+    const scroll = () => {
+      if (!pending)
+        pending = window.requestAnimationFrame(() => {
+          pending = 0
+          savePosition(view)
+        })
     }
+    view.scrollDOM.addEventListener('scroll', scroll, { passive: true })
     void language(tab.path)
       .then((ext) => {
-        if (view === ref.current) view.dispatch({ effects: langComp.reconfigure(ext) })
+        if (view === ref.current) view.dispatch({ effects: langComp.reconfigure(ext || []) })
       })
       .catch(fail)
     return () => {
       if (get().workspace?.id === workspace && get().tabs.some((t) => t.id === tab.id)) {
-        cache.set(key, { state: view.state, scroll: view.scrollDOM.scrollTop })
+        savePosition(view)
+        cache.set(key, view.state)
         if (cache.size > 24) cache.delete(cache.keys().next().value!)
       } else cache.delete(key)
       ref.current = null
       window.removeEventListener('ade:selection', listener)
+      view.scrollDOM.removeEventListener('scroll', scroll)
+      window.cancelAnimationFrame(pending)
       view.destroy()
     }
-  }, [tab.id, pane, workspace])
+  }, [tab.id, pane, workspace, positionKey])
+  useEffect(() => {
+    const view = ref.current
+    if (!view || !visible) return
+    view.requestMeasure({
+      read: () => get().layout.editorPositions?.[positionKey],
+      write(position) {
+        if (view !== ref.current) return
+        if (restoreScroll.current) {
+          if (position) view.scrollDOM.scrollTo(position.left, position.top)
+          restoreScroll.current = false
+        }
+        const current = get()
+        const focusWasInEditorChrome = document.activeElement?.closest('.tab-line')
+        if (
+          focused &&
+          !focusWasInEditorChrome &&
+          !current.modal &&
+          !current.palette &&
+          !document.querySelector('dialog[open]') &&
+          !(current.layout.assistant && current.taskOpen)
+        ) {
+          view.focus()
+          updateCursor(view)
+        }
+      },
+    })
+  }, [visible, focused, tab.id, positionKey])
   useEffect(() => {
     ref.current?.dispatch({ effects: wrapComp.reconfigure(wrap ? EditorView.lineWrapping : []) })
   }, [wrap, tab.id])
@@ -307,17 +338,28 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
     />
   )
 }
-function Pane({ pane }: { pane: 'active' | 'second' }) {
+function Pane({
+  pane,
+  review = false,
+  reviewContent,
+  hidden,
+}: {
+  pane: 'active' | 'second'
+  review?: boolean
+  reviewContent?: ReactNode
+  hidden?: boolean
+}) {
   const tabs = useApp((s) => s.tabs)
   const options = useApp((s) => s.layout)
   const workspace = useApp((s) => s.workspace!)
   const file = tabs.find((t) => t.id === options[pane])
   const active = useRef<HTMLButtonElement>(null)
+  const [context, showContext] = useState<Tab>()
   useEffect(() => {
     active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [file?.id])
   return (
-    <section className="editor-pane">
+    <section className="editor-pane" hidden={hidden}>
       <div className="tab-line">
         <div
           className="tabs"
@@ -327,10 +369,22 @@ function Pane({ pane }: { pane: 'active' | 'second' }) {
         >
           {tabs.map((t) => (
             <button
-              className={'file-tab ' + (t === file ? 'selected' : '')}
+              className={'file-tab ' + (t === file && !review ? 'selected' : '')}
               key={t.id}
               ref={t === file ? active : null}
               title={t.path}
+              aria-current={t === file && !review ? 'true' : undefined}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.currentTarget.focus()
+                showContext(t)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                  event.preventDefault()
+                  showContext(t)
+                }
+              }}
               onClick={() => void openFile(t, 0, 1, pane)}
               onAuxClick={(e) => {
                 if (e.button === 1) void closeTab(t.id)
@@ -353,64 +407,118 @@ function Pane({ pane }: { pane: 'active' | 'second' }) {
               </span>
             </button>
           ))}
+          {pane === 'active' && (options.reviewOpen || review) && (
+            <button
+              className={'file-tab review-tab ' + (review ? 'selected' : '')}
+              aria-current={review ? 'true' : undefined}
+              onClick={() => navigate('review')}
+            >
+              <FileDiff size={15} />
+              <span>Revisão</span>
+            </button>
+          )}
         </div>
         <div className="tab-tools">
-          {file && !file.remote && (
+          {review && <IconButton icon={X} title="Fechar aba de revisão" onClick={closeReviewTab} />}
+          <PanelMaximize panel="editor" name="editor" />
+          {!review && file && (
+            <IconButton
+              icon={WrapText}
+              title="Quebrar linhas longas"
+              aria-pressed={options.wrap}
+              onClick={() => layout({ wrap: !options.wrap })}
+            />
+          )}
+          {!review && file && !file.remote && (
             <IconButton
               icon={Sparkles}
-              title="Enviar seleção ao agente (Ctrl I)"
+              title="Enviar seleção ao agente"
               onClick={() => {
                 set({ focused: pane })
                 sendSelection()
               }}
             />
           )}
-          {file?.dirty && (
-            <IconButton
-              icon={Save}
-              title="Salvar (Ctrl S)"
-              onClick={() => void saveTab(file).catch(fail)}
-            />
+          {!review && file?.dirty && (
+            <IconButton icon={Save} title="Salvar arquivo" onClick={() => void saveTab(file).catch(fail)} />
           )}
-          <IconButton
-            icon={FilePlus2}
-            title="Novo arquivo (Ctrl N)"
-            onClick={() => void newFile().catch(fail)}
-          />
-          {file && (
+          <IconButton icon={FilePlus2} title="Novo arquivo" onClick={() => void newFile().catch(fail)} />
+          {!review && file && (
             <IconButton
               icon={options.split ? PanelRightClose : pane === 'active' ? Columns2 : SplitSquareHorizontal}
               title={options.split ? 'Fechar divisão' : 'Dividir editor'}
               onClick={toggleSplit}
             />
           )}
-          <IconButton
-            icon={Ellipsis}
-            title="Comandos (Ctrl K)"
-            onClick={() => set({ palette: 'commands' })}
-          />
+          <IconButton icon={Ellipsis} title="Comandos" onClick={() => set({ palette: 'commands' })} />
         </div>
       </div>
-      {file ? (
-        <>
-          <div className="breadcrumbs">
-            <button onClick={() => layout({ showSide: true, side: 'files' })}>
-              {file.remote ? 'Ambiente · ' + file.remote : basename(workspace.roots[file.root])}
-            </button>
-            {file.path.split('/').map((part, i, parts) => (
-              <span key={i}>
-                <ChevronRight size={12} />
-                {i === parts.length - 1 && <FileIcon path={file.path} size={13} />} {part}
-              </span>
-            ))}
-            {file.external && <span className="warning">Alterado no disco</span>}
+      <div className="editor-document" hidden={review}>
+        {file ? (
+          <>
+            <div className="breadcrumbs">
+              <button onClick={() => layout({ showSide: true, side: 'files' })}>
+                {file.remote ? 'Ambiente · ' + file.remote : basename(workspace.roots[file.root])}
+              </button>
+              {file.path.split('/').map((part, i, parts) => (
+                <span key={i}>
+                  <ChevronRight size={12} />
+                  {i === parts.length - 1 && <FileIcon path={file.path} size={13} />} {part}
+                </span>
+              ))}
+              {file.external && <span className="warning">Alterado no disco</span>}
+            </div>
+            {file.remoteRoot && <RemoteDestination tab={file} />}
+            {file.remoteError && <RemoteNotice tab={file} key={file.id} />}
+            {!file.remoteUnloaded && <Buffer tab={file} pane={pane} />}
+          </>
+        ) : (
+          <EditorHome />
+        )}
+      </div>
+      {reviewContent && (
+        <div className="editor-document" hidden={!review}>
+          {reviewContent}
+        </div>
+      )}
+      {context && (
+        <Dialog title={basename(context.path)} onClose={() => showContext(undefined)}>
+          <div className="stack">
+            <Button
+              onClick={() => {
+                showContext(undefined)
+                void openFile(context, 0, 1, pane)
+              }}
+            >
+              Abrir nesta divisão
+            </Button>
+            <Button
+              onClick={() => {
+                showContext(undefined)
+                void openFile(context, 0, 1, pane === 'active' ? 'second' : 'active')
+              }}
+            >
+              Abrir na outra divisão
+            </Button>
+            <Button
+              disabled={!context.dirty}
+              onClick={() => {
+                showContext(undefined)
+                void saveTab(context).catch(fail)
+              }}
+            >
+              Salvar arquivo
+            </Button>
+            <Button
+              onClick={() => {
+                showContext(undefined)
+                void closeTab(context.id).catch(fail)
+              }}
+            >
+              Fechar aba
+            </Button>
           </div>
-          {file.remoteRoot && <RemoteDestination tab={file} />}
-          {file.remoteError && <RemoteNotice tab={file} key={file.id} />}
-          {!file.remoteUnloaded && <Buffer tab={file} pane={pane} />}
-        </>
-      ) : (
-        <EditorHome />
+        </Dialog>
       )}
     </section>
   )
@@ -455,12 +563,15 @@ function RemoteNotice({ tab }: { tab: Tab }) {
     </div>
   )
 }
-export default function Editor() {
+export default function Editor({ review, reviewContent }: { review: boolean; reviewContent?: ReactNode }) {
   const split = useApp((s) => s.layout.split)
   return (
     <div className="editor">
-      <Pane pane="active" />
-      {split && <Pane pane="second" />}
+      <Pane pane="active" review={review} reviewContent={reviewContent} />
+      {split && <Pane pane="second" hidden={review} />}
+      <span id="editor-tab-help" className="sr-only">
+        Tab insere recuo. Para sair do editor, pressione Escape e depois Tab ou Shift Tab.
+      </span>
     </div>
   )
 }

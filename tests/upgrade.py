@@ -59,7 +59,7 @@ def backup_restore(current, directory):
     assert dump(migration) == expected
     assert dump(source) == expected
     with sqlite3.connect(source) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
 
     artifact = home / "runs/example/checks.json"
     artifact.parent.mkdir(parents=True)

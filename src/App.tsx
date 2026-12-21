@@ -1,6 +1,8 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { call, confirmAction, desktop, on } from './lib/bridge'
+import { hasTaskDraft, visibleAuxiliary } from './lib/drafts'
 import {
   activeRun,
   canLeave,
@@ -8,6 +10,7 @@ import {
   fail,
   get,
   init,
+  interfaceZoom,
   keyOf,
   layout,
   message,
@@ -25,7 +28,8 @@ import type { Diagnostic, Run, Source, TextFile } from './lib/types'
 import { Header, PaletteView, Rail, shortcuts, StatusBar } from './ui/Navigation'
 import { Welcome } from './ui/Welcome'
 import { DraftsButton } from './ui/Drafts'
-import { Button, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
+import { OrbitaGuide } from './ui/OrbitaGuide'
+import { Button, DraftConfirmDialog, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
 import Runs, { Assistant } from './ui/Runs'
 import Review, { SaveConflict } from './ui/Review'
 import Sidebar from './ui/Sidebar'
@@ -119,7 +123,8 @@ function useEvents() {
         if (run.workspace !== get().workspace?.id) return
         if (run.status === 'waiting' && get().runs.find((r) => r.id === run.id)?.status !== 'waiting') {
           message(run.agent + ' aguarda sua autorização.')
-          if (!get().layout.selection && !get().taskOpen && !get().task.prompt.trim()) selectRun(run.id)
+          if (!get().layout.selection && !get().taskOpen && !hasTaskDraft(get().task, get().layout))
+            selectRun(run.id)
         }
         updateRun(run)
       }),
@@ -198,6 +203,18 @@ function useEvents() {
       event.preventDefault()
       fail(event.reason)
     }
+    const flushDraft = () => {
+      if (get().workspace) void persist().catch(fail)
+    }
+    const visibility = () => {
+      if (document.visibilityState === 'hidden') flushDraft()
+    }
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (!desktop && (get().tabs.some((t) => t.dirty) || !!get().task.excerpt)) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
     // A run can complete before the response to "start" reaches the WebView.
     // Reconcile open jobs if IPC notifications were missed or another process owns the run.
     const reconcile = setInterval(() => {
@@ -210,7 +227,10 @@ function useEvents() {
       }
     }, 2500)
     window.addEventListener('unhandledrejection', error)
-    window.addEventListener('keydown', shortcuts)
+    window.addEventListener('keydown', shortcuts, true)
+    window.addEventListener('pagehide', flushDraft)
+    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('beforeunload', beforeUnload)
     void init()
     return () => {
       listeners.forEach((p) => void p.then((unlisten) => unlisten()))
@@ -218,82 +238,92 @@ function useEvents() {
       clearTimeout(gitTimer)
       clearTimeout(eventTimer)
       clearInterval(reconcile)
-      window.removeEventListener('keydown', shortcuts)
+      window.removeEventListener('keydown', shortcuts, true)
       window.removeEventListener('unhandledrejection', error)
+      window.removeEventListener('pagehide', flushDraft)
+      document.removeEventListener('visibilitychange', visibility)
+      window.removeEventListener('beforeunload', beforeUnload)
     }
   }, [])
 }
-function Workbench() {
+function Workbench({ width, height }: { width: number; height: number }) {
   useRemoteWatch()
   const opts = useApp((s) => s.layout)
   const page = useApp((s) => s.page)
-  const [width, resize] = useState(innerWidth)
+  const maximized = useApp((s) => s.maximized)
   const [labOpened, keepLab] = useState(false)
   useEffect(() => {
     if (page === 'lab') keepLab(true)
   }, [page])
-  useEffect(() => {
-    const listener = () => resize(innerWidth)
-    window.addEventListener('resize', listener)
-    return () => window.removeEventListener('resize', listener)
-  }, [])
-  const showSide = opts.showSide
-  const assistant = opts.assistant && (!showSide || width > 1000)
+  const { sidebar, assistant } = visibleAuxiliary(opts, width)
+  const workspaceShown = page === 'editor' || page === 'review'
+  const review = page === 'review'
+  const showSide = opts.showSide && (maximized === 'sidebar' || (!maximized && sidebar))
+  const showAssistant = opts.assistant && (maximized === 'assistant' || (!maximized && assistant))
+  const showBottom = opts.showBottom && (!maximized || maximized === 'bottom')
+  const sideMax = Math.min(460, width * 0.29)
+  const assistantMax = Math.min(620, width * (showSide ? 0.35 : 0.46))
+  const bottomMax = height * 0.7
+  const sideWidth = Math.min(opts.sideWidth, sideMax)
+  const assistantWidth = Math.min(opts.assistantWidth, assistantMax)
+  const bottomHeight = Math.min(opts.bottomHeight, bottomMax)
   return (
     <div className="workspace">
       <Rail />
-      <div className="main-area">
-        <div className="workbench" hidden={page !== 'editor'}>
-          {showSide && (
-            <>
-              <Sidebar />
-              <Resizer
-                label="Largura da barra lateral"
-                value={opts.sideWidth}
-                max={Math.min(460, width * 0.32)}
-                onChange={(sideWidth) => layout({ sideWidth })}
-              />
-            </>
+      <main className="main-area" id="conteudo-principal" tabIndex={-1} aria-label="Conteúdo do projeto">
+        <div className="workbench" hidden={!workspaceShown} data-maximized={maximized}>
+          {opts.showSide && <Sidebar hidden={!showSide} width={sideWidth} />}
+          {showSide && !maximized && (
+            <Resizer
+              label="Largura da barra lateral"
+              value={sideWidth}
+              max={sideMax}
+              min={Math.min(165, sideMax)}
+              onChange={(value) => layout({ sideWidth: value })}
+            />
           )}
-          <main className="center">
-            <Boundary>
-              <Suspense fallback={<Spinner />}>
-                <Editor />
-              </Suspense>
-            </Boundary>
-            {opts.showBottom && (
+          <section
+            className="center"
+            aria-label="Área de edição"
+            hidden={!!maximized && maximized !== 'editor' && maximized !== 'bottom'}
+          >
+            <div className="document-region" hidden={maximized === 'bottom'}>
+              <Boundary>
+                <Suspense fallback={<Spinner />}>
+                  <Editor review={review} reviewContent={(opts.reviewOpen || review) && <Review />} />
+                </Suspense>
+              </Boundary>
+            </div>
+            {showBottom && !maximized && (
               <Resizer
                 vertical
                 reverse
                 label="Altura do painel inferior"
-                value={opts.bottomHeight}
-                min={100}
-                max={innerHeight * 0.7}
-                onChange={(bottomHeight) => layout({ bottomHeight })}
+                value={bottomHeight}
+                min={Math.min(100, bottomMax)}
+                max={bottomMax}
+                onChange={(value) => layout({ bottomHeight: value })}
               />
             )}
-            <Bottom />
-          </main>
-          {assistant && (
-            <>
-              <Resizer
-                reverse
-                label="Largura do agente"
-                value={opts.assistantWidth}
-                min={286}
-                max={Math.min(620, width * 0.48)}
-                onChange={(assistantWidth) => layout({ assistantWidth })}
-              />
-              <Assistant />
-            </>
+            <Bottom hidden={!showBottom} height={bottomHeight} />
+          </section>
+          {showAssistant && !maximized && (
+            <Resizer
+              reverse
+              label="Largura do agente"
+              value={assistantWidth}
+              min={Math.min(286, assistantMax)}
+              max={assistantMax}
+              onChange={(value) => layout({ assistantWidth: value })}
+            />
           )}
+          {opts.assistant && <Assistant hidden={!showAssistant} width={assistantWidth} />}
         </div>
         <Boundary key={page}>
           <Suspense fallback={<Spinner />}>
             {page === 'agents' && <Settings agents />}
             {page === 'settings' && <Settings />}
             {page === 'runs' && <Runs />}
-            {page === 'review' && <Review />}
             {page === 'flows' && <Flows />}
           </Suspense>
         </Boundary>
@@ -306,7 +336,7 @@ function Workbench() {
             </Boundary>
           </div>
         )}
-      </div>
+      </main>
     </div>
   )
 }
@@ -316,15 +346,51 @@ export default function App() {
   const ws = useApp((s) => s.workspace)
   const loading = useApp((s) => s.loading)
   const modal = useApp((s) => s.modal)
+  const draftPrompt = useApp((s) => s.draftPrompt)
   const conflict = useApp((s) => s.draftConflict)
+  const density = useApp((s) => (s.layout.density === 'compact' ? 'compact' : 'comfortable'))
   const palette = useApp((s) => s.palette)
+  const [viewport, resize] = useState({ width: innerWidth, height: innerHeight })
+  useEffect(() => {
+    const listener = () => resize({ width: innerWidth, height: innerHeight })
+    window.addEventListener('resize', listener)
+    return () => window.removeEventListener('resize', listener)
+  }, [])
+  const zoom = useApp((s) => interfaceZoom(s.layout.zoom))
+  useEffect(() => {
+    if (desktop)
+      void getCurrentWebview()
+        .setZoom(zoom)
+        .then(() => window.dispatchEvent(new Event('resize')))
+        .catch(fail)
+  }, [zoom])
   return (
-    <div className="app">
-      <Header drafts={<DraftsButton />} />
-      <Boundary>{loading ? <Spinner /> : ws ? <Workbench key={ws.id} /> : <Welcome />}</Boundary>
+    <div className="app" data-density={density}>
+      {!loading && (
+        <button
+          className="skip-content"
+          onClick={() => document.getElementById('conteudo-principal')?.focus()}
+        >
+          Ir para o conteúdo principal
+        </button>
+      )}
+      <Header width={viewport.width} drafts={<DraftsButton />} />
+      <Boundary>
+        {loading ? (
+          <Spinner />
+        ) : ws ? (
+          <>
+            <OrbitaGuide key={ws.id} />
+            <Workbench key={ws.id} {...viewport} />
+          </>
+        ) : (
+          <Welcome />
+        )}
+      </Boundary>
       <StatusBar />
       {palette && <PaletteView key={palette} kind={palette} />}
       {modal && <InputPrompt />}
+      {draftPrompt && <DraftConfirmDialog />}
       {conflict && <SaveConflict />}
       <Toasts />
     </div>

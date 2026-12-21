@@ -1,4 +1,4 @@
-use crate::{Mode, files, git, sha};
+use crate::{Mode, ProposalConflictPolicy, files, git, sha};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -311,6 +311,43 @@ pub fn work(root: &Path, dir: &Path, mode: &Mode) -> PathBuf {
         dir.join("work")
     }
 }
+pub fn changes_between(work_a: &Path, work_b: &Path) -> Result<Vec<Value>> {
+    let mut names = paths(work_a)?;
+    names.extend(paths(work_b)?);
+    let mut changes = vec![];
+    for path in names {
+        if link(work_a, &path) || link(work_b, &path) {
+            continue;
+        }
+        let before = content(work_a, &path)?.as_deref().map(sha);
+        let after = content(work_b, &path)?.as_deref().map(sha);
+        if before != after {
+            let kind = match (&before, &after) {
+                (None, Some(_)) => "added",
+                (Some(_), None) => "deleted",
+                _ => "modified",
+            };
+            changes.push(json!({"path":path,"kind":kind,"before":before,"after":after}));
+        }
+    }
+    Ok(changes)
+}
+pub fn diff_between(work_a: &Path, work_b: &Path, path: &str) -> Result<Value> {
+    let before = current_text(work_a, path)?;
+    let after = current_text(work_b, path)?;
+    let (hunks, _) = diff_parts(
+        before.as_deref().unwrap_or(""),
+        after.as_deref().unwrap_or(""),
+        None,
+    )?;
+    Ok(json!({
+        "path": path,
+        "version": version(before.as_deref(), after.as_deref()),
+        "before": before,
+        "after": after,
+        "hunks": hunks,
+    }))
+}
 pub fn changes(dir: &Path, work: &Path) -> Result<Vec<Value>> {
     let base = load(dir)?;
     let mut names = paths(work)?;
@@ -534,13 +571,372 @@ pub(crate) fn review_delivery(
     )
 }
 
-pub fn remove(root: &Path, dir: &Path, work: &Path) -> Result<()> {
-    if work == root {
-        // A direct run owns only its private snapshot, even when the user's
-        // checkout is itself a linked Git worktree.
-        if dir.exists() {
-            fs::remove_dir_all(dir)?;
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalConflict {
+    pub path: String,
+    pub kind: String,
+    pub reason: String,
+    pub base: Option<String>,
+    pub original: Option<String>,
+    pub proposal: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalInspection {
+    pub available: bool,
+    pub expired: bool,
+    pub reason: Option<String>,
+    pub version: String,
+    pub base_head: Option<String>,
+    pub current_head: Option<String>,
+    pub changes: Vec<Value>,
+    pub conflicts: Vec<ProposalConflict>,
+    pub auto_merged: Vec<String>,
+    pub already_applied: Vec<String>,
+    #[serde(skip)]
+    pub merged_texts: BTreeMap<String, String>,
+}
+
+fn compute_proposal_version(base: &Snapshot, list: &[Value]) -> Result<String> {
+    Ok(sha(&serde_json::to_vec(&json!({
+        "head": base.head,
+        "baseFiles": base.files,
+        "changes": list,
+    }))?))
+}
+
+fn decode_utf8_text(bytes: &[u8]) -> Option<String> {
+    if bytes.len() as u64 > files::MAX_FILE || bytes.contains(&0) {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok().map(str::to_string)
+}
+
+pub fn inspect_proposal(
+    root: &Path,
+    src_dir: &Path,
+    src_work: &Path,
+) -> Result<ProposalInspection> {
+    if !src_dir.join("base.json").is_file() || !src_work.is_dir() {
+        return Ok(ProposalInspection {
+            available: false,
+            expired: true,
+            reason: Some("A cópia isolada da tentativa anterior expirou ou foi removida.".into()),
+            ..ProposalInspection::default()
+        });
+    }
+    let Ok(src_base) = load(src_dir) else {
+        return Ok(ProposalInspection {
+            available: false,
+            expired: true,
+            reason: Some("A base da proposta anterior expirou ou está inválida.".into()),
+            ..ProposalInspection::default()
+        });
+    };
+    for hash in src_base.files.values() {
+        let Ok(blob) = blob_path(src_dir, hash) else {
+            return Ok(ProposalInspection {
+                available: false,
+                expired: true,
+                reason: Some("A base da proposta anterior expirou ou está corrompida.".into()),
+                ..ProposalInspection::default()
+            });
+        };
+        if !blob.is_file() {
+            return Ok(ProposalInspection {
+                available: false,
+                expired: true,
+                reason: Some("Os arquivos de base da proposta anterior expiraram.".into()),
+                ..ProposalInspection::default()
+            });
         }
+    }
+    let list = changes(src_dir, src_work)?;
+    let ver = compute_proposal_version(&src_base, &list)?;
+    let current_head = if git::is_root(root) {
+        git::head(root)
+    } else {
+        None
+    };
+    let mut conflicts = Vec::new();
+    let mut auto_merged = Vec::new();
+    let mut already_applied = Vec::new();
+    let mut merged_texts = BTreeMap::new();
+
+    for c in &list {
+        let path = c["path"].as_str().context("Caminho ausente na proposta")?;
+        let kind = c["kind"].as_str().context("Tipo ausente na proposta")?;
+        let before = c["before"].as_str().map(str::to_string);
+        let after = c["after"].as_str().map(str::to_string);
+        ensure!(
+            !link(src_work, path),
+            "Link simbólico não permitido na proposta: {path}"
+        );
+        if kind != "deleted" {
+            files::resolve(src_work, path)?;
+        }
+        let disk_bytes = content(root, path)?;
+        let disk_hash = disk_bytes.as_deref().map(sha);
+        if let Some(hash) = &before {
+            let blob = blob_path(src_dir, hash)?;
+            let raw = fs::read(&blob)?;
+            if &sha(&raw) != hash {
+                return Ok(ProposalInspection {
+                    available: false,
+                    expired: true,
+                    reason: Some(format!(
+                        "A base da proposta anterior foi corrompida em {path}."
+                    )),
+                    ..ProposalInspection::default()
+                });
+            }
+        }
+        if disk_hash.as_deref() == before.as_deref() {
+            continue;
+        }
+        if disk_hash.as_deref() == after.as_deref() {
+            already_applied.push(path.to_string());
+            continue;
+        }
+        match kind {
+            "modified" => {
+                if disk_bytes.is_none() {
+                    conflicts.push(ProposalConflict {
+                        path: path.to_string(),
+                        kind: "deleteModifyConflict".into(),
+                        reason: "O arquivo original foi excluído após a proposta anterior.".into(),
+                        base: before,
+                        original: None,
+                        proposal: after,
+                    });
+                } else {
+                    let base_text = original(src_dir, &src_base, path).ok().flatten();
+                    let disk_text = disk_bytes.as_deref().and_then(decode_utf8_text);
+                    let prop_text = content(src_work, path)?
+                        .as_deref()
+                        .and_then(decode_utf8_text);
+                    if let (Some(base_t), Some(disk_t), Some(prop_t)) =
+                        (base_text, disk_text, prop_text)
+                    {
+                        let (merged, conflict) = merge(&base_t, &disk_t, &prop_t);
+                        if conflict {
+                            conflicts.push(ProposalConflict {
+                                path: path.to_string(),
+                                kind: "editConflict".into(),
+                                reason: "O arquivo original e a proposta editaram o mesmo trecho."
+                                    .into(),
+                                base: before,
+                                original: disk_hash,
+                                proposal: after,
+                            });
+                        } else {
+                            auto_merged.push(path.to_string());
+                            merged_texts.insert(path.to_string(), merged);
+                        }
+                    } else {
+                        conflicts.push(ProposalConflict {
+                            path: path.to_string(),
+                            kind: "binaryConflict".into(),
+                            reason:
+                                "O arquivo não textual mudou no projeto original após a proposta."
+                                    .into(),
+                            base: before,
+                            original: disk_hash,
+                            proposal: after,
+                        });
+                    }
+                }
+            }
+            "added" => {
+                conflicts.push(ProposalConflict {
+                    path: path.to_string(),
+                    kind: "addConflict".into(),
+                    reason:
+                        "O arquivo foi criado no projeto original com conteúdo diferente da proposta."
+                            .into(),
+                    base: None,
+                    original: disk_hash,
+                    proposal: after,
+                });
+            }
+            "deleted" => {
+                conflicts.push(ProposalConflict {
+                    path: path.to_string(),
+                    kind: "modifyDeleteConflict".into(),
+                    reason:
+                        "O arquivo foi alterado no projeto original após a proposta propor sua exclusão."
+                            .into(),
+                    base: before,
+                    original: disk_hash,
+                    proposal: None,
+                });
+            }
+            _ => bail!("Tipo de mudança desconhecido na proposta: {kind}"),
+        }
+    }
+
+    Ok(ProposalInspection {
+        available: true,
+        expired: false,
+        reason: None,
+        version: ver,
+        base_head: src_base.head,
+        current_head,
+        changes: list,
+        conflicts,
+        auto_merged,
+        already_applied,
+        merged_texts,
+    })
+}
+
+pub fn prepare_from_proposal(
+    root: &Path,
+    dir: &Path,
+    src_dir: &Path,
+    src_work: &Path,
+    mode: &Mode,
+    expected_version: Option<&str>,
+    policy: ProposalConflictPolicy,
+) -> Result<(Snapshot, Value)> {
+    ensure!(
+        *mode != Mode::Direct && !dir.starts_with(root),
+        "Continuar a partir da proposta exige uma cópia independente"
+    );
+    ensure!(
+        src_work != root && !src_work.starts_with(dir),
+        "Cópia de origem inválida para continuação"
+    );
+    let inspect = inspect_proposal(root, src_dir, src_work)?;
+    if inspect.expired || !inspect.available {
+        bail!(
+            "{}",
+            inspect
+                .reason
+                .unwrap_or_else(|| "A cópia isolada da tentativa anterior expirou.".into())
+        );
+    }
+    if let Some(expected) = expected_version {
+        ensure!(
+            expected == inspect.version,
+            "A versão da proposta mudou. Atualize a revisão antes de continuar."
+        );
+    }
+    if !inspect.conflicts.is_empty() && policy == ProposalConflictPolicy::Fail {
+        let paths = inspect
+            .conflicts
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        bail!(
+            "CONFLITO_PROPOSTA: o projeto original divergiu da proposta em {paths}. Escolha como prosseguir."
+        );
+    }
+
+    let work = dir.join("work");
+    let base = if policy == ProposalConflictPolicy::KeepProposal {
+        restore(root, dir, src_dir, mode)?
+    } else {
+        prepare_at(root, dir, &work, mode)?
+    };
+
+    let conflict_paths: BTreeSet<&str> =
+        inspect.conflicts.iter().map(|c| c.path.as_str()).collect();
+    let mut kept_original = Vec::new();
+    let mut applied_count = 0usize;
+    let mut total_size = 0usize;
+    let mut extra_files = 0usize;
+
+    for c in &inspect.changes {
+        let path = c["path"].as_str().context("Caminho ausente na proposta")?;
+        let kind = c["kind"].as_str().context("Tipo ausente na proposta")?;
+        if policy == ProposalConflictPolicy::PreferOriginal && conflict_paths.contains(path) {
+            kept_original.push(path.to_string());
+            continue;
+        }
+        if policy != ProposalConflictPolicy::KeepProposal
+            && inspect.already_applied.iter().any(|p| p == path)
+        {
+            continue;
+        }
+        let target = files::resolve(&work, path)?;
+        if kind == "deleted" {
+            if target.try_exists()? {
+                ensure!(
+                    !target.symlink_metadata()?.is_symlink() && target.is_file(),
+                    "Destino inválido para exclusão na proposta: {path}"
+                );
+                fs::remove_file(&target)?;
+            }
+            applied_count += 1;
+            continue;
+        }
+
+        ensure!(
+            !link(src_work, path),
+            "Link simbólico não permitido na proposta: {path}"
+        );
+        let bytes = if policy != ProposalConflictPolicy::KeepProposal
+            && let Some(merged) = inspect.merged_texts.get(path)
+        {
+            merged.as_bytes().to_vec()
+        } else {
+            let raw =
+                content(src_work, path)?.context("Arquivo proposto ausente na cópia anterior")?;
+            if let Some(expected_hash) = c["after"].as_str() {
+                ensure!(
+                    sha(&raw) == expected_hash,
+                    "O arquivo proposto mudou durante a cópia em {path}"
+                );
+            }
+            raw
+        };
+        total_size += bytes.len();
+        extra_files += 1;
+        ensure!(
+            base.files.len() + extra_files <= 100000 && total_size <= 1024 * 1024 * 1024,
+            "Proposta acima do limite de tamanho ou quantidade de arquivos."
+        );
+        let parent = target.parent().context("Caminho inválido")?;
+        fs::create_dir_all(parent)?;
+        fs::write(&target, &bytes)?;
+        #[cfg(unix)]
+        {
+            let src_file = files::resolve(src_work, path)?;
+            if let Ok(meta) = src_file.symlink_metadata() {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(
+                    &target,
+                    fs::Permissions::from_mode(meta.permissions().mode() & 0o777),
+                )?;
+            }
+        }
+        applied_count += 1;
+    }
+
+    let summary = json!({
+        "sourceVersion": inspect.version,
+        "conflictPolicy": policy,
+        "appliedCount": applied_count,
+        "autoMerged": inspect.auto_merged,
+        "alreadyApplied": inspect.already_applied,
+        "keptOriginal": kept_original,
+        "conflicts": inspect.conflicts,
+        "parentBaseHead": inspect.base_head,
+        "currentHead": inspect.current_head,
+    });
+    fs::write(
+        dir.join("proposal.json"),
+        serde_json::to_vec_pretty(&summary)?,
+    )?;
+    Ok((base, summary))
+}
+
+pub fn remove_work(root: &Path, dir: &Path, work: &Path) -> Result<()> {
+    if work == root {
         return Ok(());
     }
     let home = dir
@@ -562,11 +958,24 @@ pub fn remove(root: &Path, dir: &Path, work: &Path) -> Result<()> {
             git::run(root, &["worktree", "remove", "--force", path])?;
         }
     }
-    if dir.exists() {
-        fs::remove_dir_all(dir)?;
-    }
     if work.exists() {
         fs::remove_dir_all(work)?;
+    }
+    Ok(())
+}
+
+pub fn remove(root: &Path, dir: &Path, work: &Path) -> Result<()> {
+    if work == root {
+        // A direct run owns only its private snapshot, even when the user's
+        // checkout is itself a linked Git worktree.
+        if dir.exists() {
+            fs::remove_dir_all(dir)?;
+        }
+        return Ok(());
+    }
+    remove_work(root, dir, work)?;
+    if dir.exists() {
+        fs::remove_dir_all(dir)?;
     }
     Ok(())
 }
@@ -589,5 +998,147 @@ mod tests {
     #[test]
     fn conflicts_are_explicit() {
         assert!(merge("a", "b", "c").1);
+    }
+    #[test]
+    fn proposal_continuation_handles_add_edit_delete_permissions_and_conflicts() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("repo");
+        let run1 = tmp.path().join("runs/r1");
+        let run2 = tmp.path().join("runs/r2");
+        let run3 = tmp.path().join("runs/r3");
+        let run4 = tmp.path().join("runs/r4");
+        fs::create_dir_all(&root)?;
+        fs::write(root.join("edit.txt"), "linha 1\nlinha 2\nlinha 3\n")?;
+        fs::write(root.join("remove.txt"), "obsoleto\n")?;
+
+        let work1 = run1.join("work");
+        prepare_at(&root, &run1, &work1, &Mode::Isolated)?;
+        fs::create_dir_all(work1.join("src"))?;
+        fs::write(work1.join("src/limite.mjs"), "export const x = 1;\n")?;
+        fs::write(
+            work1.join("edit.txt"),
+            "linha 1\nlinha 2 editada\nlinha 3\n",
+        )?;
+        fs::remove_file(work1.join("remove.txt"))?;
+        fs::create_dir_all(work1.join("bin"))?;
+        fs::write(work1.join("bin/check.sh"), "#!/bin/sh\nexit 0\n")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                work1.join("bin/check.sh"),
+                fs::Permissions::from_mode(0o755),
+            )?;
+        }
+
+        let clean = inspect_proposal(&root, &run1, &work1)?;
+        assert!(clean.available && !clean.expired && clean.conflicts.is_empty());
+        assert_eq!(clean.changes.len(), 4);
+
+        let (_base2, summary2) = prepare_from_proposal(
+            &root,
+            &run2,
+            &run1,
+            &work1,
+            &Mode::Isolated,
+            Some(&clean.version),
+            ProposalConflictPolicy::Fail,
+        )?;
+        assert_eq!(summary2["appliedCount"], 4);
+        let work2 = run2.join("work");
+        assert_eq!(
+            fs::read_to_string(work2.join("src/limite.mjs"))?,
+            "export const x = 1;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(work2.join("edit.txt"))?,
+            "linha 1\nlinha 2 editada\nlinha 3\n"
+        );
+        assert!(!work2.join("remove.txt").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(work2.join("bin/check.sh"))?
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o755);
+        }
+        // Original untouched
+        assert!(!root.join("src/limite.mjs").exists());
+        assert!(root.join("remove.txt").exists());
+
+        // Version mismatch fails
+        assert!(
+            prepare_from_proposal(
+                &root,
+                &tmp.path().join("runs/badver"),
+                &run1,
+                &work1,
+                &Mode::Isolated,
+                Some("versao-errada"),
+                ProposalConflictPolicy::Fail,
+            )
+            .is_err()
+        );
+
+        // Diverge original on edit.txt causing conflict
+        fs::write(
+            root.join("edit.txt"),
+            "linha 1\nlinha 2 conflitante\nlinha 3\n",
+        )?;
+        let conflicted = inspect_proposal(&root, &run1, &work1)?;
+        assert_eq!(conflicted.conflicts.len(), 1);
+        assert_eq!(conflicted.conflicts[0].path, "edit.txt");
+        assert!(
+            prepare_from_proposal(
+                &root,
+                &tmp.path().join("runs/fail"),
+                &run1,
+                &work1,
+                &Mode::Isolated,
+                None,
+                ProposalConflictPolicy::Fail,
+            )
+            .is_err()
+        );
+
+        // KeepProposal preserves parent base & work
+        prepare_from_proposal(
+            &root,
+            &run3,
+            &run1,
+            &work1,
+            &Mode::Isolated,
+            None,
+            ProposalConflictPolicy::KeepProposal,
+        )?;
+        assert_eq!(
+            fs::read_to_string(run3.join("work/edit.txt"))?,
+            "linha 1\nlinha 2 editada\nlinha 3\n"
+        );
+
+        // PreferOriginal keeps original edit.txt while preserving addition & deletion
+        prepare_from_proposal(
+            &root,
+            &run4,
+            &run1,
+            &work1,
+            &Mode::Isolated,
+            None,
+            ProposalConflictPolicy::PreferOriginal,
+        )?;
+        assert_eq!(
+            fs::read_to_string(run4.join("work/edit.txt"))?,
+            "linha 1\nlinha 2 conflitante\nlinha 3\n"
+        );
+        assert!(run4.join("work/src/limite.mjs").exists());
+        assert!(!run4.join("work/remove.txt").exists());
+
+        // Expired copy when work dir is missing
+        fs::remove_dir_all(&work1)?;
+        let expired = inspect_proposal(&root, &run1, &work1)?;
+        assert!(!expired.available && expired.expired);
+        Ok(())
     }
 }

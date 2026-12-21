@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { History } from 'lucide-react'
 import { call, confirmAction } from '../lib/bridge'
-import { discardDraft, draftKey, loadDrafts, useDrafts, type Draft } from '../lib/drafts'
+import { discardDraft, draftKey, loadDrafts, useDrafts, type Draft } from '../lib/editorDrafts'
 import {
   editTab,
   fail,

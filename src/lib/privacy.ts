@@ -4,12 +4,13 @@ import type { Bootstrap, Details } from './types'
 export function scrub(value: string) {
   return value
     .replace(/-----BEGIN ((?:\w+ )*PRIVATE KEY)-----[\s\S]*?-----END \1-----/gi, '[CHAVE REMOVIDA]')
-    .replace(/\b(?:sk-|gh[pousr]_|github_pat_)[\w.-]{6,}/gi, '[REMOVIDO]')
+    .replace(/\b(?:sk-|gh[pousr]_|github_pat_|AIza)[\w.-]{6,}/gi, '[REMOVIDO]')
     .replace(/\b(?:Bearer|Basic)\s+[\w.~+/-]+=*/gi, '[REMOVIDO]')
     .replace(/(\b[a-z][\w+.-]*:\/\/)[^\s/@]+:[^\s/@]+@/gi, '$1[REMOVIDO]@')
     .replace(/[\w.+-]+@[\w.-]+\.\w+/g, '[EMAIL]')
+    .replace(/([?&](?:api[_-]?key|apikey|token|key|access_token|secret)=)[^&\s]+/gi, '$1[REMOVIDO]')
     .replace(
-      /(["']?(?:password|senha|(?:x[_-]?)?api[_-]?key|(?:access[_-]|refresh[_-])?token|(?:client[_-])?secret|authorization)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi,
+      /(["']?(?:password|senha|(?:x[_-]?)?api[_-]?key|(?:(?:access|refresh)[_-]?)?token|(?:client[_-]?)?secret|authorization)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}]+)/gi,
       '$1[REMOVIDO]',
     )
 }

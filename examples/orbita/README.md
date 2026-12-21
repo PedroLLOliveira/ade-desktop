@@ -11,27 +11,23 @@ Execute `node --test` na raiz. O projeto não requer instalação de dependênci
 
 ## Faça uma revisão local com Node.js
 
-1. Na tela inicial, escolha **Explorar projeto de exemplo**. A primeira abertura
-   deixa o agente e o Canteiro de Obras disponíveis. Para uma cópia antiga, leia
-   a seção sobre as configurações abaixo.
-2. Leia `.ade/demo.mjs`. O roteiro executa uma tarefa fixa com Node.js.
-3. Abra uma tarefa com **Ctrl L**, selecione **Órbita · Testes de limite**, perfil
-   **Contrato orbital**, ambiente **Local** e modo **Cópia isolada**.
-4. Peça **Teste uma altitude negativa** e abra **Ver contexto**. Confira os
-   documentos do perfil. Clique em **Voltar**, depois em **Executar**, e confirme
-   a confiança no workspace.
-5. Na conversa, confira o comando `node --test` e clique em **Permitir uma vez**.
-6. Em **Revisão**, examine `tests/limites.test.mjs`, confira o resultado dos
-   quatro testes e selecione o trecho que deseja aplicar. O exercício preserva arquivos existentes.
+No ADE, abra **Experimentar o ADE sem chave**. O exemplo usa Node.js no `PATH` e um roteiro fixo. O guia guarda a etapa atual por projeto.
+
+1. Conheça o editor com `src/orbita.mjs` e `docs/contrato.md`.
+2. Se o projeto veio de uma versão anterior e o guia solicitar, escolha **Importar e revisar roteiro** e confira a configuração. Use **Preparar tarefa local** para selecionar o agente Órbita, o perfil Contrato orbital e a cópia isolada. Veja o contexto e autorize o projeto se concordar. Depois inicie a tarefa.
+3. Acompanhe a execução e autorize `node --test` com **Permitir uma vez**.
+4. Use **Pedir ajuste** após a primeira tentativa. Peça **Inclua um teste para altitude infinita** e execute a nova tentativa a partir da proposta.
+5. Abra a revisão e compare as propostas de `tests/limites.test.mjs`.
+6. Comente uma linha da proposta com **Cubra altitude NaN**. Selecione o comentário em **Solicitar ajustes à IA** e confirme o envio ao roteiro local.
+7. Confira a proposta corrigida e escolha **Aprovar e gravar** na confirmação.
+8. Abra o terminal do Órbita e execute `node --test` para conferir os seis testes após a gravação.
+
+Quando aberto pelo ADE, o projeto também inclui `.ade/tutorial.json` e `.ade/tutorial.mjs`. O roteiro cria o teste inicial em uma cópia e só altera versões que ele próprio gera. O exercício básico `.ade/config.json` com `.ade/demo.mjs` continua disponível para uso pela CLI.
 
 
 ## Canteiro de Obras
 
-Depois de importar `.ade/config.json`, abra **Fluxos → Clonar Canteiro de Obras**.
-Habilite **Comandos** na política do workspace. O Engenheiro planeja os testes e o Pedreiro cria a entrega em cópia isolada. Confira cada transferência e autorize `node --test` primeiro no Pedreiro e depois no Servente. O Servente roda a verificação obrigatória sobre uma cópia da entrega e usa essa versão na revisão. Em **Revisar entrega**, confira a evidência vinculada ao diff e aprove o conteúdo completo do arquivo verificado.
-O mesmo fluxo está em `.ade/flows/canteiro.json` para importar na janela ou executar pela CLI.
-
-## Execute um fluxo com três papéis
+A primeira abertura também registra o fluxo de três papéis. Você pode usar o arquivo `.ade/flows/canteiro.json` pela CLI.
 
 1. Em **Fluxos → Fluxos salvos**, escolha **Canteiro de Obras · Órbita**. Em
    **Ver plano**, confira o Engenheiro em leitura, o Pedreiro em cópia isolada

@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use ade_core::{Core, Mode, Request, Run, sha};
+use ade_core::{Core, Mode, Request, Run, TaskIntent, sha};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command, time::Duration};
@@ -150,6 +150,45 @@ async fn sessions_keep_labels_search_and_limited_handoffs() -> Result<()> {
 }
 
 #[tokio::test]
+async fn composer_intents_cannot_escalate_read_only_access() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut request = s.request("claude");
+    for (intent, label) in [
+        (TaskIntent::Ask, "Perguntar"),
+        (TaskIntent::Plan, "Planejar"),
+        (TaskIntent::Review, "Revisar"),
+    ] {
+        request.intent = Some(intent);
+        request.mode = Mode::Read;
+        let input = s.core.compose(request.clone())?;
+        assert!(input.composed.contains(&format!("Modo {label}.")));
+        assert!(!input.has("write") && !input.has("command"));
+        request.mode = Mode::Direct;
+        request.direct_approved = true;
+        assert!(s.core.start(request.clone()).is_err());
+        request.mode = Mode::Isolated;
+        assert!(s.core.start(request.clone()).is_err());
+    }
+    request.intent = Some(TaskIntent::Implement);
+    request.mode = Mode::Isolated;
+    assert!(
+        s.core
+            .compose(request.clone())?
+            .composed
+            .contains("Modo Implementar.")
+    );
+    request.mode = Mode::Direct;
+    request.direct_approved = false;
+    let blocked = s.core.compose(request)?.blocked;
+    assert!(
+        blocked
+            .iter()
+            .any(|reason| reason == "Confirme o uso do checkout atual.")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn editor_excerpt_is_frozen_and_read_only() -> Result<()> {
     let s = Setup::new(false).await?;
     let mut req = s.request("a");
@@ -269,6 +308,33 @@ async fn active_owner_cancel_snapshot_and_failure() -> Result<()> {
     fs::write(s.root.join("rules.md"), "Altere depois")?;
     let other = Core::silent(&s.home)?;
     assert_eq!(other.run(&run.id)?.status, "running");
+    let (_, dir, work) = s.core.roots(&run)?;
+    fs::write(work.join("parcial.txt"), "Apenas na cópia")?;
+    let partial = s
+        .core
+        .dispatch("partialChanges", json!({"id":run.id}))
+        .await?;
+    assert_eq!(partial["total"], 1);
+    assert_eq!(partial["files"][0]["path"], "parcial.txt");
+    let diff = s
+        .core
+        .dispatch("partialChanges", json!({"id":run.id,"path":"parcial.txt"}))
+        .await?;
+    assert!(diff["hunks"].to_string().contains("Apenas na cópia"));
+    assert!(!dir.join("changes.json").exists());
+    assert!(!s.root.join("parcial.txt").exists());
+    assert!(
+        s.core
+            .dispatch("changes", json!({"id":run.id}))
+            .await
+            .is_err()
+    );
+    assert!(
+        s.core
+            .dispatch("partialChanges", json!({"id":run.id,"path":"../fora"}))
+            .await
+            .is_err()
+    );
     assert_eq!(
         other.input(&run.id)?.documents[0].text,
         "Guarde a versão original"
@@ -1011,6 +1077,14 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
     for run in [&pinned, &archived] {
         assert_eq!(s.wait(&run.id).await?.status, "completed");
     }
+    let transferred = core.start(Request {
+        previous: pinned.id.clone(),
+        handoff: ade_core::Handoff::Answer,
+        ..s.request("b")
+    })?;
+    assert_eq!(s.wait(&transferred.id).await?.status, "completed");
+    assert_ne!(transferred.session, pinned.session);
+    assert_eq!(transferred.effective_task_id(), pinned.effective_task_id());
     core.dispatch(
         "sessionEdit",
         json!({"workspace":ws,"id":pinned.id,"patch":{"pinned":true,"title":"marcador fixado"}}),
@@ -1042,7 +1116,13 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
     assert_eq!(s.wait(&other_run.id).await?.status, "completed");
 
     let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
-    for id in [&pinned.id[..], &archived.id, referenced, &other_run.id] {
+    for id in [
+        &pinned.id[..],
+        &transferred.id,
+        &archived.id,
+        referenced,
+        &other_run.id,
+    ] {
         db.execute(
             "UPDATE runs SET data=json_set(data,'$.finished',0) WHERE id=?1",
             [id],
@@ -1061,7 +1141,7 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
 
     let preview = core.dispatch("purgePreview", request.clone()).await?;
     assert_eq!(preview["attempts"], json!([archived.id]));
-    assert_eq!(preview["pinnedAttempts"], 1);
+    assert_eq!(preview["pinnedAttempts"], 2);
     assert_eq!(preview["flowAttempts"], 1);
     core.dispatch(
         "sessionEdit",
@@ -1099,7 +1179,13 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
         |row| row.get(0),
     )?;
     assert_eq!(labels, 0);
-    for id in [&pinned.id[..], referenced, &other_run.id, &active.id] {
+    for id in [
+        &pinned.id[..],
+        &transferred.id,
+        referenced,
+        &other_run.id,
+        &active.id,
+    ] {
         assert!(core.run(id).is_ok() && s.home.join("runs").join(id).is_dir());
     }
     assert!(fs::read_to_string(s.root.join("app.txt"))?.starts_with("um\n"));

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { KeyRound, LoaderCircle, Plus, ScanSearch, Trash2 } from 'lucide-react'
-import { call, confirmAction } from '../lib/bridge'
+import { LoaderCircle, Plus, ScanSearch, Trash2 } from 'lucide-react'
+import { call } from '../lib/bridge'
 import { basename, fail, get, keyOf, message, runtimeOptions, useApp } from '../lib/store'
 import type { Adapter, Agent, Config, Environment, Profile, Provider, Source } from '../lib/types'
 import { Button, CheckList, Field, IconButton, Select } from './common'
@@ -364,85 +364,6 @@ export function ProfileFields({ item: p, change }: Props<Profile>) {
           onChange={(required) => change({ ...p, required })}
         />
       </section>
-    </>
-  )
-}
-export function ProviderFields({ item: p, change, config }: Props<Provider>) {
-  const [secret, type] = useState('')
-  const saved = config.providers.find((v) => v.id === p.id)
-  const stored = !!p.credential && saved?.credential === p.credential && saved?.url === p.url
-  const save = async (remove = false) => {
-    if (
-      remove &&
-      !(await confirmAction('Remover a credencial deste endpoint do cofre do sistema?', 'Remover'))
-    )
-      return
-    await call('credential', { id: p.id, workspace: get().workspace!.id, value: secret, delete: remove })
-    type('')
-    message(remove ? 'Credencial removida.' : 'Credencial salva no cofre do sistema.')
-  }
-  return (
-    <>
-      <Field
-        label="URL base compatível com OpenAI"
-        hint="O runtime ADE usa /chat/completions com streaming. Use HTTPS para endpoints remotos."
-      >
-        <input value={p.url} onChange={(e) => change({ ...p, url: e.target.value })} />
-      </Field>
-      <Field label="Modelos" hint="Um identificador por linha.">
-        <Lines values={p.models} change={(models) => change({ ...p, models })} />
-      </Field>
-      <div className="form-grid">
-        <Field label="US$ por milhão de tokens de entrada">
-          <input
-            type="number"
-            min="0"
-            step="any"
-            placeholder="Desconhecido"
-            value={p.inputPrice ?? ''}
-            onChange={(e) => change({ ...p, inputPrice: e.target.value ? Number(e.target.value) : null })}
-          />
-        </Field>
-        <Field label="US$ por milhão de tokens de saída">
-          <input
-            type="number"
-            min="0"
-            step="any"
-            placeholder="Desconhecido"
-            value={p.outputPrice ?? ''}
-            onChange={(e) => change({ ...p, outputPrice: e.target.value ? Number(e.target.value) : null })}
-          />
-        </Field>
-      </div>
-      <Field
-        label="Referência de credencial"
-        hint="Salve a configuração antes de gravar o segredo. A chave fica vinculada a esta URL."
-      >
-        <input
-          value={p.credential}
-          placeholder="ID opcional, por exemplo equipe-dev"
-          onChange={(e) => change({ ...p, credential: e.target.value })}
-        />
-      </Field>
-      {stored && (
-        <div className="row">
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder="Chave de API"
-            value={secret}
-            onChange={(e) => type(e.target.value)}
-          />
-          <Button icon={KeyRound} disabled={!secret} onClick={() => void save().catch(fail)}>
-            Salvar no cofre
-          </Button>
-          <IconButton
-            title="Remover credencial"
-            icon={Trash2}
-            onClick={() => void save(true).catch(fail)}
-          />
-        </div>
-      )}
     </>
   )
 }

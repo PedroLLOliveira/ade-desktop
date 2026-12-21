@@ -165,6 +165,7 @@ impl Job {
             root: self.input.request.root,
             workspace: self.input.request.workspace.clone(),
             environment: self.input.environment.id.clone(),
+            intent: self.input.request.intent,
             mode: if self.input.has("write") {
                 Mode::Isolated
             } else {

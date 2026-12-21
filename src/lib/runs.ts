@@ -1,4 +1,65 @@
-import type { Run, RunEvent } from './types'
+import type { Run, RunEvent, Step, TaskMetrics, TaskNavEntry } from './types'
+
+export function flowLevels(steps: Step[]) {
+  const levels: Step[][] = []
+  const placed = new Set<string>()
+  let left = steps
+  while (left.length) {
+    const next = left.filter((s) => s.after.every((id) => placed.has(id)))
+    if (!next.length) return [...levels, left]
+    levels.push(next)
+    next.forEach((s) => placed.add(s.id))
+    left = left.filter((s) => !placed.has(s.id))
+  }
+  return levels
+}
+
+export function runActivity(events: RunEvent[]) {
+  const labels: Record<string, string> = {
+    context: 'Preparação do contexto',
+    snapshot: 'Base de trabalho registrada',
+    process: 'Executor iniciado',
+    turn: 'Turno do agente iniciado',
+    plan: 'Plano atualizado',
+    delta: 'Resposta em preparação',
+    message: 'Mensagem do agente',
+    log: 'Registro do executor',
+    permission: 'Decisão solicitada',
+    decision: 'Decisão registrada',
+    tool: 'Ferramenta acionada',
+    toolResult: 'Resultado de ferramenta',
+    toolUpdate: 'Atividade de ferramenta',
+    changes: 'Alterações registradas',
+    checkStarted: 'Verificação iniciada',
+    check: 'Verificação concluída',
+    redirectStatus: 'Situação do ajuste atualizada',
+    cancelRequested: 'Cancelamento solicitado',
+  }
+  const own = events.filter((e) => !e.data.child).reverse()
+  const last = own.find((e) => labels[e.kind])
+  const checks = own.filter((e) => e.kind === 'check')
+  const finished = new Set(checks.map((e) => e.data.operation))
+  const check = own.find((e) => e.kind === 'checkStarted' && !finished.has(e.data.operation))
+  const plan = own.find((e) => e.kind === 'plan')?.data.steps
+  const steps = Array.isArray(plan) ? plan : []
+  const currentStep = steps.find((s) => ['in_progress', 'inProgress', 'running'].includes(s?.status))
+  const file = own.find((e) => e.kind === 'tool' || e.kind === 'toolUpdate')?.data
+  const files = own.find((e) => e.kind === 'changes')?.data.count
+  return {
+    last: last && { label: labels[last.kind], ts: last.ts },
+    cancelRequested: own.some((e) => e.kind === 'cancelRequested'),
+    path: file?.path || (Array.isArray(file?.locations) && file.locations[0]?.path) || undefined,
+    check: typeof check?.data.command === 'string' ? check.data.command : undefined,
+    checked: checks.length,
+    checkFailures: checks.filter((e) => e.data.code !== 0 || e.data.uncertain).length,
+    plan: steps.length
+      ? { done: steps.filter((s) => s?.status === 'completed').length, total: steps.length }
+      : undefined,
+    step: currentStep?.content || currentStep?.title,
+    files: typeof files === 'number' ? files : undefined,
+    baseReady: own.some((e) => e.kind === 'snapshot' && !e.data.remote),
+  }
+}
 
 // A status notification can precede its matching permission event. Never
 // offer a previous request again while the new one is still in transit.
@@ -174,4 +235,169 @@ export function questionReady(multi: boolean, pick: QuestionPick) {
 export function togglePick(multi: boolean, picked: string[], label: string) {
   if (!multi) return [label]
   return picked.includes(label) ? picked.filter((l) => l !== label) : [...picked, label]
+}
+
+export function taskIdOf(run?: Pick<Run, 'taskId' | 'session'> | null): string {
+  if (!run) return ''
+  return run.taskId || run.session || ''
+}
+
+export function taskRunsOf(runs: Run[], taskId: string): Run[] {
+  if (!taskId) return []
+  return runs
+    .filter((r) => taskIdOf(r) === taskId)
+    .sort((a, b) => b.created - a.created || b.attempt - a.attempt)
+}
+
+export function resolveTaskSelection(
+  runs: Run[],
+  taskId: string,
+  preferredRunId?: string,
+  fallbackRunId?: string,
+): string {
+  const members = taskRunsOf(runs, taskId)
+  if (!members.length) return preferredRunId || fallbackRunId || ''
+  if (preferredRunId && members.some((r) => r.id === preferredRunId)) return preferredRunId
+  const waiting = members.find((r) => r.status === 'waiting')
+  if (waiting) return waiting.id
+  if (fallbackRunId && members.some((r) => r.id === fallbackRunId)) return fallbackRunId
+  return members[0].id
+}
+
+export function isReviewableRun(run?: Run): boolean {
+  return (
+    !!run &&
+    run.mode === 'isolated' &&
+    !['running', 'waiting', 'queued', 'delegating', 'cancelling'].includes(run.status) &&
+    run.status !== 'blocked' &&
+    run.started !== null
+  )
+}
+
+export function resolveReviewRun(
+  runs: Run[],
+  selectedRunId: string,
+  activeTaskId?: string,
+): { run?: Run; taskRuns: Run[] } {
+  const reviewable = runs.filter(isReviewableRun)
+  if (!reviewable.length) return { run: undefined, taskRuns: [] }
+  if (!activeTaskId) {
+    const run = reviewable.find((r) => r.id === selectedRunId) || reviewable[0]
+    return { run, taskRuns: reviewable }
+  }
+  const taskRuns = reviewable.filter((r) => taskIdOf(r) === activeTaskId)
+  if (!taskRuns.length) return { run: undefined, taskRuns: [] }
+  const run = taskRuns.find((r) => r.id === selectedRunId) || taskRuns[0]
+  return { run, taskRuns }
+}
+
+export function pruneRecord<T>(
+  record: Record<string, T> | undefined,
+  key: string,
+  value: T,
+  max = 60,
+): Record<string, T> {
+  const next: Record<string, T> = {}
+  const entries = Object.entries(record || {}).filter(([k]) => k !== key)
+  for (const [k, v] of entries.slice(-(max - 1))) next[k] = v
+  next[key] = value
+  return next
+}
+
+export function pushNavEntry(stack: TaskNavEntry[], entry: TaskNavEntry, max = 24): TaskNavEntry[] {
+  const last = stack.at(-1)
+  if (
+    last &&
+    last.page === entry.page &&
+    last.taskId === entry.taskId &&
+    last.runId === entry.runId &&
+    last.flowId === entry.flowId &&
+    last.section === entry.section &&
+    last.editorTab === entry.editorTab &&
+    last.editorPane === entry.editorPane &&
+    last.settingsTab === entry.settingsTab &&
+    last.settingsTarget === entry.settingsTarget &&
+    last.taskOpen === entry.taskOpen
+  ) {
+    return stack
+  }
+  return [...stack.slice(-(max - 1)), entry]
+}
+
+export function aggregateTaskMetrics(runs: Run[], now = Date.now()): TaskMetrics {
+  let startedRuns = 0
+  let durationSum = 0
+  let tokensKnown = false
+  let tokensSum = 0
+  let costKnownRuns = 0
+  let costSum = 0
+  let toolCalls = 0
+  let pendingApprovals = 0
+  for (const r of runs) {
+    if (r.started !== null) {
+      startedRuns += 1
+      durationSum += Math.max(0, (r.finished ?? now) - r.started)
+    }
+    if (r.tokens !== null) {
+      tokensKnown = true
+      tokensSum += r.tokens
+    }
+    if (r.cost !== null) {
+      costKnownRuns += 1
+      costSum += r.cost
+    }
+    toolCalls += r.toolCalls || 0
+    if (r.status === 'waiting') pendingApprovals += 1
+  }
+  return {
+    durationMs: startedRuns > 0 ? durationSum : null,
+    startedRuns,
+    tokens: tokensKnown ? tokensSum : null,
+    cost: costKnownRuns > 0 ? costSum : null,
+    costKnownRuns,
+    toolCalls,
+    attempts: runs.length,
+    pendingApprovals,
+  }
+}
+
+export function proposedFlow(result: string | undefined, flows: { id: string }[]) {
+  const matches = Array.from(
+    result?.matchAll(/^ADE_FLOW:[ \t]*([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95})[ \t]*\r?$/gm) ?? [],
+  )
+  const id = matches.length === 1 ? matches[0][1] : undefined
+  return id && flows.some((flow) => flow.id === id) ? id : undefined
+}
+
+export const adjustmentLabels = {
+  queued: 'Aguardando envio',
+  delivered: 'Entregue ao runtime',
+  failed: 'Falha na entrega',
+  ended: 'Execução encerrada',
+}
+
+type AdjustmentMessage = {
+  id: string
+  text: string
+  state: keyof typeof adjustmentLabels
+  turn?: number
+}
+
+export function adjustmentMessages(events: RunEvent[], finished: boolean): AdjustmentMessage[] {
+  const messages = new Map<string, AdjustmentMessage>()
+  for (const { kind, data } of events) {
+    if (typeof data.id !== 'string') continue
+    if (kind === 'redirect' && typeof data.text === 'string') {
+      messages.set(data.id, { id: data.id, text: data.text, state: 'queued' })
+    } else if (kind === 'redirectStatus') {
+      const item = messages.get(data.id)
+      if (item && (data.state === 'delivered' || data.state === 'failed' || data.state === 'ended')) {
+        item.state = data.state
+        if (typeof data.turn === 'number') item.turn = data.turn
+      }
+    }
+  }
+  return Array.from(messages.values(), (item): AdjustmentMessage =>
+    finished && item.state === 'queued' ? { ...item, state: 'ended' } : item,
+  ).reverse()
 }
