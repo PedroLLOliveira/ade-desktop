@@ -97,10 +97,17 @@ impl Store {
             .map(|row| Ok(serde_json::from_str(&row?)?))
             .collect()
     }
-    pub fn open(
+    pub fn open(&self, roots: Vec<std::path::PathBuf>, name: Option<String>) -> Result<Workspace> {
+        self.open_workspace(roots, name, false)
+    }
+    pub fn open_sample(&self, root: std::path::PathBuf) -> Result<Workspace> {
+        self.open_workspace(vec![root], Some("Órbita".into()), true)
+    }
+    fn open_workspace(
         &self,
         mut roots: Vec<std::path::PathBuf>,
         name: Option<String>,
+        sample: bool,
     ) -> Result<Workspace> {
         ensure!(
             !roots.is_empty() && roots.len() <= 32,
@@ -114,28 +121,49 @@ impl Store {
             ensure!(p.is_dir() && p.to_str().is_some(), "Pasta inválida");
             ensure!(unique.insert(p.clone()), "Raiz duplicada");
         }
-        let mut ws = self
-            .recent()?
-            .into_iter()
-            .find(|w| w.roots == roots)
-            .unwrap_or_else(|| Workspace {
-                id: uid(),
-                name: roots
-                    .iter()
-                    .map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(" + "),
-                roots,
-                updated: now(),
-                trusted: false,
-                trust_epoch: 0,
-            });
+        let existing = self.recent()?.into_iter().find(|w| w.roots == roots);
+        let seed_sample = sample && existing.is_none();
+        let mut ws = existing.unwrap_or_else(|| Workspace {
+            id: uid(),
+            name: roots
+                .iter()
+                .map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy())
+                .collect::<Vec<_>>()
+                .join(" + "),
+            roots,
+            updated: now(),
+            trusted: false,
+            trust_epoch: 0,
+        });
         if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
             ws.name = n;
         }
         ws.updated = now();
-        self.save_ws(&ws)?;
-        self.put("", "active", &ws.id)?;
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO workspaces VALUES(?1,?2,?3)",
+            params![ws.id, ws.updated, serde_json::to_string(&ws)?],
+        )?;
+        if seed_sample {
+            let config: Config = serde_json::from_str(crate::files::SAMPLE_CONFIG)?;
+            config.validate()?;
+            let flow: Value = serde_json::from_str(crate::files::SAMPLE_FLOW)?;
+            for (key, data) in [
+                ("config", serde_json::to_string(&config)?),
+                ("flows", serde_json::to_string(&[flow])?),
+            ] {
+                tx.execute(
+                    "INSERT INTO state VALUES(?1,?2,?3)",
+                    params![ws.id, key, data],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO state VALUES('', 'active', ?1)",
+            [serde_json::to_string(&ws.id)?],
+        )?;
+        tx.commit()?;
         Ok(ws)
     }
     pub fn get<T: DeserializeOwned + Default>(&self, ws: &str, key: &str) -> Result<T> {

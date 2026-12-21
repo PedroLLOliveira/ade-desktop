@@ -9,6 +9,9 @@ from sdk import SDK
 def exercise(d):
     ws = cli("sample")["id"]
     cli("trust", workspace=ws, trusted=True)
+    cfg = cli("workspace", workspace=ws)["config"]
+    cfg["adapters"] = []
+    cli("saveConfig", workspace=ws, config=cfg)
     d.start()
     d.click('nav [title="Configurações"]')
     d.button("Adaptadores")
