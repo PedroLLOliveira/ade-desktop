@@ -247,3 +247,36 @@ Eventos remotos autenticados e webhooks ficam para uma fase que defina autentica
 ## Regressões de qualidade e operação
 
 A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)
+
+## Navegação do Servente na entrega web
+
+Na etapa de leitura que verifica a entrega isolada do Pedreiro, habilite **Verificar no navegador**. Configure o comando do projeto (testes e/ou build), a pasta pública com `index.html`, a página inicial e as ações. A CLI usa o mesmo campo opcional `verification.browser` nos fluxos v3:
+
+```json
+{
+  "verification": {
+    "source": "pedreiro",
+    "command": "node --test",
+    "browser": {
+      "folder": "dist",
+      "path": "/",
+      "steps": [
+        { "action": "fill", "selector": "#nome", "value": "Ada" },
+        { "action": "click", "selector": "#saudar" },
+        { "action": "assertText", "selector": "#resultado", "value": "Olá Ada" }
+      ],
+      "screenshot": false
+    }
+  }
+}
+```
+
+O comando roda primeiro na cópia materializada da versão da entrega. Se passar, a ADE abre o mesmo servidor estático de **Preview web** nessa cópia, em porta automática de `127.0.0.1`, e executa o roteiro com Chrome/Chromium headless. Node.js e o navegador precisam estar disponíveis no ambiente Local; `ADE_PREVIEW_CHROMIUM` pode apontar para o executável absoluto. A prévia bloqueia o início se essas ferramentas estiverem ausentes. A autorização de **Executar verificação da entrega** apresenta comando, roteiro e versão. Confiança, permissão de comandos, acesso à entrega e políticas de rede continuam obrigatórios.
+
+O roteiro aceita de 1 a 20 ações `click`, `fill` (input ou textarea) e `assertText` (contém o texto), incluindo pelo menos uma conferência com texto não vazio. Cada conferência espera até 3 segundos; o processo completo do navegador tem limite de 20 segundos e também respeita cancelamento e prazo da etapa. Requisições fora da origem do preview são bloqueadas. Essa primeira entrega cobre aplicações estáticas locais; servidores de desenvolvimento, autenticação, abas adicionais e ferramentas de navegador externas ainda não participam deste contrato.
+
+Em **Revisar entrega**, abra a verificação obrigatória para conferir URL, horário, versão do navegador, console, falha e captura opcional. Os dados ficam no histórico local da tentativa verificadora, cobertos pelo hash da evidência e vinculados à tentativa e versão do Pedreiro. Console e mensagens recebem a redação usual; imagens e valores preenchidos podem conter dados privados. Revise antes de compartilhar. Esses dados não são enviados automaticamente a outro provedor.
+
+Falha no comando, na navegação, na conferência, timeout ou cancelamento bloqueia a aprovação da entrega. O preview e a árvore local de processos são encerrados ao sair da verificação. Reexecute o Pedreiro após uma correção e repita as etapas dependentes: a aprovação e as evidências da versão anterior deixam de autorizar a nova entrega. Para usar Playwright ou outro verificador do projeto, mantenha o comando de verificação existente; o roteiro embutido é opcional.
+
+A regressão local `ADE_BIN=/caminho/ade python3 tests/browser_delivery.py` demonstra preenchimento, clique, falha funcional, correção, evidências, timeout, cancelamento, recusa de evidência adulterada e aplicação humana da versão verificada, sem contas nem cota externa. O cenário complementa o Canteiro de Obras (#57) e a navegação do Servente (#59); a homologação com modelos autenticados do épico permanece separada.

@@ -58,6 +58,12 @@ function ApprovalBody({ request }: { request: Record<string, unknown> }) {
           ))}
         </dl>
       )}
+      {!!request.browser && (
+        <section>
+          <b>Roteiro do navegador</b>
+          <pre className="approval-code">{JSON.stringify(request.browser, null, 2)}</pre>
+        </section>
+      )}
       <details className="approval-raw">
         <summary>Detalhes técnicos</summary>
         <pre>{JSON.stringify(request, null, 2)}</pre>

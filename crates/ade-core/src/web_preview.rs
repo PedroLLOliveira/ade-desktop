@@ -25,7 +25,7 @@ pub(super) struct Preview {
     cancel: CancellationToken,
 }
 impl Preview {
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!("http://{}/", self.address)
     }
     fn describe(&self, run: &Run) -> Value {
@@ -142,7 +142,7 @@ async fn respond(
         .header("cross-origin-resource-policy", "same-origin");
     if capture {
         response = response.header("content-security-policy",
-            "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'");
+            "sandbox allow-scripts allow-same-origin; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; worker-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'");
     }
     let response = response
         .body(Full::new(if method == Method::HEAD {
@@ -208,7 +208,25 @@ impl Core {
             "Encerre o preview atual antes de trocar a porta ou a pasta"
         );
         let (_, _, work) = self.roots(&run)?;
-        let folder = string(value, "folder").trim();
+        let port = if value["port"].is_null() {
+            0
+        } else {
+            u16::try_from(value["port"].as_u64().context("Porta inválida")?)?
+        };
+        let preview = self.serve_web_preview(ws, &work, string(value, "folder"), port)?;
+        let summary = preview.describe(&run);
+        previews.insert(id.into(), preview);
+        Ok(summary)
+    }
+
+    pub(crate) fn serve_web_preview(
+        &self,
+        ws: &str,
+        work: &Path,
+        folder: &str,
+        port: u16,
+    ) -> Result<Preview> {
+        let folder = folder.trim();
         ensure!(
             !folder.is_empty(),
             "Informe a pasta pública ou use . para a raiz"
@@ -218,13 +236,8 @@ impl Core {
             folder.split('/').all(|part| !part.starts_with('.')),
             "Escolha uma pasta pública da cópia"
         );
-        let root = files::resolve(&work, folder)?;
+        let root = files::resolve(work, folder)?;
         page(&root, "/").context("Escolha a pasta que contém index.html na cópia isolada")?;
-        let port = if value["port"].is_null() {
-            0
-        } else {
-            u16::try_from(value["port"].as_u64().context("Porta inválida")?)?
-        };
         let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .context("Porta indisponível. Escolha outra porta ou use a seleção automática")?;
         let std::net::SocketAddr::V4(address) = socket.local_addr()? else {
@@ -285,9 +298,7 @@ impl Core {
                 });
             }
         });
-        let summary = preview.describe(&run);
-        previews.insert(id.into(), preview);
-        Ok(summary)
+        Ok(preview)
     }
 
     pub(super) async fn verify_web_preview(&self, value: &Value) -> Result<Value> {

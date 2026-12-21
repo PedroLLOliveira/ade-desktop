@@ -1,6 +1,69 @@
 use crate::{jobs::Job, *};
 use anyhow::{bail, ensure};
+use serde::{Deserialize, Serialize};
 use std::fs;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct BrowserPlan {
+    pub folder: String,
+    #[serde(default)]
+    pub path: String,
+    pub steps: Vec<BrowserStep>,
+    #[serde(default)]
+    pub screenshot: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum BrowserStep {
+    Click { selector: String },
+    Fill { selector: String, value: String },
+    AssertText { selector: String, value: String },
+}
+
+impl BrowserPlan {
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            !self.folder.trim().is_empty() && self.folder.len() <= 1024,
+            "Defina a pasta pública do navegador"
+        );
+        let folder = self.folder.trim();
+        ensure!(
+            folder == "."
+                || !Path::new(folder).is_absolute()
+                    && folder.split(['/', '\\']).all(|p| !p.starts_with('.')),
+            "Escolha uma pasta pública da cópia"
+        );
+        crate::web_evidence::address("http://127.0.0.1:1/", &self.path)?;
+        ensure!(
+            !self.steps.is_empty() && self.steps.len() <= 20,
+            "Use de 1 a 20 ações de navegador"
+        );
+        for step in &self.steps {
+            let (selector, value) = match step {
+                BrowserStep::Click { selector } => (selector, ""),
+                BrowserStep::Fill { selector, value }
+                | BrowserStep::AssertText { selector, value } => (selector, value.as_str()),
+            };
+            ensure!(
+                !matches!(step, BrowserStep::AssertText { value, .. } if value.is_empty()),
+                "Informe o texto esperado"
+            );
+            ensure!(
+                !selector.trim().is_empty() && selector.len() <= 256 && value.len() <= 4096,
+                "Seletor ou valor inválido no roteiro do navegador"
+            );
+        }
+        ensure!(
+            self.steps
+                .iter()
+                .any(|step| matches!(step, BrowserStep::AssertText { .. })),
+            "Inclua uma conferência de texto no roteiro"
+        );
+        Ok(())
+    }
+}
 
 pub(crate) fn checks_allowed(policy: &Policy) -> bool {
     policy.commands && !policy.offline && !policy.require_sandbox && !policy.deny_flow_transfers
@@ -11,6 +74,7 @@ impl Job {
         &self,
         source: &str,
         command: &str,
+        browser: Option<&BrowserPlan>,
     ) -> Result<tempfile::TempDir> {
         let operation = uid();
         let started = now();
@@ -21,6 +85,7 @@ impl Job {
             "checkStarted",
             json!({"operation":operation,"command":command,"delivery":delivery}),
         )?;
+        let mut browser_result = Value::Null;
         let result = async {
             let version = version.context("Versão da entrega ausente")?;
             ensure!(
@@ -39,7 +104,7 @@ impl Job {
             );
             let allowed = tokio::select! {
                 _ = self.cancel.cancelled() => return Err(anyhow::anyhow!("Verificação cancelada")),
-                allowed = self.permission("Executar verificação da entrega", json!({"command":command,"delivery":delivery})) => allowed?,
+                allowed = self.permission("Executar verificação da entrega", json!({"command":command,"delivery":delivery,"browser":browser})) => allowed?,
             };
             ensure!(allowed, "Verificação da entrega recusada");
             self.core.0.db.workspace(&origin.workspace)?.require_trust()?;
@@ -61,11 +126,29 @@ impl Job {
             let args = shell_words::split(command)?;
             let spec = self.input.environment.build(&copy_path, &args, Default::default(), false, false)?;
             let timeout = self.input.agent.timeout.min(300);
-            let (code, out, mut err) = tokio::select! {
+            let (mut code, out, mut err) = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => return Err(anyhow::anyhow!("Verificação cancelada")),
                 process = process::capture(spec, b"", 1024 * 1024, timeout) => process?,
             };
+            if code == 0 && let Some(plan) = browser {
+                plan.validate()?;
+                let preview = self.core.serve_web_preview(&origin.workspace, &copy_path, &plan.folder, 0)?;
+                let url = crate::web_evidence::address(&preview.url(), &plan.path)?;
+                browser_result = json!({"capture":{"url":url.as_str(),"status":null,"browser":"Chrome/Chromium","image":null,"element":null,"logs":[],"error":"Roteiro não concluído"},"plan":plan,"captured":now()});
+                self.event("browserStarted", json!({"url":url.as_str(),"delivery":delivery}))?;
+                let captured = tokio::select! {
+                    biased;
+                    _ = self.cancel.cancelled() => return Err(anyhow::anyhow!("Verificação cancelada")),
+                    captured = self.core.run_browser(json!({"url":url.as_str(),"selector":"","screenshot":plan.screenshot,"consoleErrors":true,"steps":plan.steps})) => captured?,
+                };
+                let passed = captured["error"].is_null() && captured["status"].as_u64().is_some_and(|s| (200..300).contains(&s));
+                browser_result = json!({"capture":captured,"plan":plan,"captured":now()});
+                if !passed {
+                    code = 1;
+                    err.push_str("\nO roteiro do navegador falhou. Confira a evidência da entrega.");
+                }
+            }
             let stable = snapshot::fingerprint(&work).is_ok_and(|actual| snapshot::delivery_version(&base_revision, &actual) == version)
                 && snapshot::fingerprint(&self.root).is_ok_and(|actual| actual == base_revision)
                 && snapshot::same_delivery_files(&copy_path, &delivered)?;
@@ -100,7 +183,7 @@ impl Job {
         };
         let record = self.core.save_check(&self.id, json!({
             "operation":operation,"command":command,"started":started,"duration":now()-started,
-            "code":code,"stdout":stdout,"stderr":stderr,"uncertain":false,
+            "code":code,"stdout":stdout,"stderr":stderr,"uncertain":false,"browser":browser_result,
             "delivery":{"attempt":source,"base":origin.base,"version":version,"state":state,"evidence":[operation]}
         }))?;
         let hash = sha(&serde_json::to_vec(&record)?);

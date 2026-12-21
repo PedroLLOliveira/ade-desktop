@@ -25,6 +25,7 @@ export function EventItem({ event }: { event: RunEvent }) {
     providerFailure: 'Falha do provedor',
     applied: 'Aplicação aprovada',
     checkStarted: 'Verificação iniciada',
+    browserStarted: 'Navegação da entrega iniciada',
     cancelRequested: 'Cancelamento solicitado',
     toolUpdate: 'Atividade',
     capabilities: 'Capacidades',
