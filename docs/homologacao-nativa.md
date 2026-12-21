@@ -6,6 +6,8 @@ Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.3, atualiza para o
 
 ## Fluxo comum na janela
 
+O [roteiro de teclado e leitor de tela](acessibilidade.md) detalha os testes de foco, composição e zoom no Linux. Registre a tecnologia assistiva e a escala nas demais plataformas.
+
 Inclua a saída revisada de `ade bootstrap` na evidência de instalação.
 
 1. Crie um projeto descartável com o arquivo `teste.txt`. Abra a pasta na ADE, autorize a execução de processos e digite e salve `Órbita · Edição`. No terminal da ADE, leia o arquivo com `Get-Content -Encoding UTF8 teste.txt` no Windows ou `cat teste.txt` no macOS.

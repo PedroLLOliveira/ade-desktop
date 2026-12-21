@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import {
   useEffect,
   useLayoutEffect,
@@ -197,7 +198,7 @@ export function Dialog({
     }
   }, [])
   const keepFocus = (event: KeyboardEvent<HTMLDialogElement>) => {
-    if (event.key !== 'Tab' || event.defaultPrevented) return
+    if (event.key !== 'Tab' || event.defaultPrevented || composingText(event.nativeEvent)) return
     const items = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>(
         'button, a[href], input, select, textarea, summary, [tabindex], [contenteditable="true"]',
@@ -271,8 +272,7 @@ export function InputPrompt() {
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
               // O WebKit pode encerrar a composição antes do Enter e ainda informar 229.
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229)
-                finish(value)
+              if (e.key === 'Enter' && !composingText(e.nativeEvent)) finish(value)
             }}
           />
         )}

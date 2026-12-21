@@ -75,7 +75,7 @@ import {
 import { call, windowControl } from '../lib/bridge'
 import { languageName } from '../lib/languages'
 import { definition, lsp } from '../lib/protocol'
-import { binding, keyChord, shortcutError } from '../lib/shortcuts'
+import { binding, composingText, keyChord, shortcutError } from '../lib/shortcuts'
 import { visibleAuxiliary } from '../lib/drafts'
 import type { Page, SearchResult, Side } from '../lib/types'
 import { Button, Dialog, IconButton, Select } from './common'
@@ -187,13 +187,18 @@ function changeZoom(delta: number) {
 }
 
 export function shortcuts(e: KeyboardEvent) {
-  if (
-    e.isComposing ||
-    e.getModifierState('AltGraph') ||
-    e.defaultPrevented ||
-    document.querySelector('dialog[open]')
-  )
+  if (composingText(e) || e.getModifierState('AltGraph')) {
+    // CodeMirror also binds Ctrl+K (delete to line end). Let the IME handle
+    // modifier chords without running the editor keymap or cancelling text input.
+    if (
+      (e.ctrlKey || e.metaKey || e.altKey) &&
+      e.target instanceof Element &&
+      e.target.closest('.cm-content')
+    )
+      e.stopPropagation()
     return
+  }
+  if (e.defaultPrevented || document.querySelector('dialog[open]')) return
   const s = get()
   if (
     e.key === 'Escape' &&
@@ -294,6 +299,7 @@ function ShortcutOptions() {
               readOnly
               placeholder="Pressione a combinação"
               onKeyDown={(event) => {
+                if (composingText(event.nativeEvent) || event.getModifierState('AltGraph')) return
                 if (event.key === 'Escape') {
                   event.preventDefault()
                   edit(undefined)
@@ -497,7 +503,7 @@ function SearchPalette({ kind }: { kind: Palette }) {
     current.current?.scrollIntoView({ block: 'nearest' })
   }, [index])
   const down = (e: ReactKey) => {
-    if (!options.length) return
+    if (!options.length || composingText(e.nativeEvent)) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       select((index + options.length + (e.key === 'ArrowDown' ? 1 : -1)) % options.length)

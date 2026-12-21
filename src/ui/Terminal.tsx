@@ -1,3 +1,5 @@
+import { guardTerminalComposition } from '../lib/terminalInput'
+import { composingText } from '../lib/shortcuts'
 import { useEffect, useRef } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -42,6 +44,7 @@ export default function Terminal({ session, active }: { session: TerminalSession
       'aria-description',
       'Para sair do terminal, pressione Escape e depois Tab ou Shift Tab.',
     )
+    const releaseInput = terminal.textarea && guardTerminalComposition(terminal.textarea)
     const id = session.id
     let disposed = false,
       started = false,
@@ -63,6 +66,10 @@ export default function Terminal({ session, active }: { session: TerminalSession
     })
     let tabEscape = 0
     terminal.attachCustomKeyEventHandler((e) => {
+      if (composingText(e) || e.getModifierState('AltGraph')) {
+        tabEscape = 0
+        return true
+      }
       if (e.type === 'keydown') {
         if (e.key === 'Escape') tabEscape = performance.now() + 2000
         else if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
@@ -126,6 +133,7 @@ export default function Terminal({ session, active }: { session: TerminalSession
       resize.disconnect()
       unsub.forEach((f) => f())
       if (started && !exited) void call('ptyClose', { id }).catch(fail)
+      releaseInput?.()
       terminal.dispose()
       view.current = null
     }

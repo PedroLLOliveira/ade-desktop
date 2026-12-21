@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import {
   useEffect,
   useEffectEvent,
@@ -339,7 +340,7 @@ function InlineReviewEditor({
         if (!saving && draft.text.trim()) onSave()
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !saving) {
+        if (!composingText(event.nativeEvent) && event.key === 'Escape' && !saving) {
           event.stopPropagation()
           onCancel()
         }
@@ -1148,13 +1149,13 @@ function Apply({
       }
     >
       {result.conflict && (
-        <div className="notice">
-          <TriangleAlert size={16} />
+        <div className="notice" role="alert">
+          <TriangleAlert size={16} aria-hidden="true" />
           Conflito entre a versão atual e a proposta. Edite o resultado e confira a resolução.
         </div>
       )}
       {result.bufferOnly && (
-        <div className="notice">
+        <div className="notice" role="status">
           Há alterações sem salvar. O resultado será enviado ao buffer do editor.
         </div>
       )}
@@ -1249,7 +1250,7 @@ export function Verification({ run }: { run: Run }) {
           placeholder="Comando de teste na cópia, ex. npm test"
           onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && command && !busy) void verify()
+            if (!composingText(e.nativeEvent) && e.key === 'Enter' && command && !busy) void verify()
           }}
         />
         <Button icon={FlaskConical} disabled={busy || !command.trim()} onClick={() => void verify()}>

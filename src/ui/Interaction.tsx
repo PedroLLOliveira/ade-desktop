@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Check, ExternalLink, ShieldQuestion, X } from 'lucide-react'
 import { call } from '../lib/bridge'
 import {
@@ -69,6 +69,7 @@ function ApprovalBody({ request }: { request: Record<string, unknown> }) {
 // One pending request from an agent, rendered in the conversation. Every kind
 // answers through the same `respond` action; nothing is decided on its own.
 export function InteractionCard({ event }: { event: RunEvent }) {
+  const title = useId()
   const { data } = event
   const kind = interactionKind(event)
   const request = (data.request ?? {}) as Record<string, unknown>
@@ -90,9 +91,9 @@ export function InteractionCard({ event }: { event: RunEvent }) {
   const complete = kind === 'elicitation' ? missingFields(fields, values).length === 0 : answered
   const url = String(request.url || '')
   return (
-    <div className="approval" data-kind={kind}>
-      <b>
-        <ShieldQuestion size={16} />
+    <div className="approval" data-kind={kind} role="group" aria-labelledby={title}>
+      <b id={title} role="status">
+        <ShieldQuestion size={16} aria-hidden="true" />
         {String(data.title)}
       </b>
       {kind === 'approval' && <ApprovalBody request={request} />}

@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import { useEffect, useState } from 'react'
 import { MessageSquarePlus } from 'lucide-react'
 import { call, describe, on } from '../lib/bridge'
@@ -172,7 +173,12 @@ function AdjustmentDialog({
             value={draft}
             onChange={(e) => change(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && snapshot?.canSend) {
+              if (
+                !composingText(e.nativeEvent) &&
+                e.key === 'Enter' &&
+                (e.ctrlKey || e.metaKey) &&
+                snapshot?.canSend
+              ) {
                 e.preventDefault()
                 void send()
               }
