@@ -288,6 +288,8 @@ def window(driver):
     until(exported.exists, "A exportação não foi gravada")
     spec = json.loads(exported.read_text())
     assert spec["id"].startswith("canteiro-") and spec["id"] != "canteiro-orbita"
+    # The file is visible before the WebView has received the write response.
+    driver.wait("Array.from(document.querySelectorAll('button')).some(b=>!b.disabled && b.textContent.trim()==='Todos os fluxos')")
     driver.button("Todos os fluxos")
     driver.button("Descartar")
     driver.js("""

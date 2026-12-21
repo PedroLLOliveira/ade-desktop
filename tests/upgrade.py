@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 
@@ -29,12 +30,12 @@ def backup_restore(current, directory):
         return proc
 
     def dump(path):
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db:
             return list(db.iterdump())
 
     ws = json.loads(run("open", json.dumps({"roots": [str(directory)]})).stdout)["id"]
     run("saveState", json.dumps({"workspace": ws, "key": "layout", "data": {"selection": "example"}}))
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         db.executescript("""
             PRAGMA user_version=0;
             CREATE TABLE upgrade_fixture(data BLOB NOT NULL);
@@ -51,7 +52,7 @@ def backup_restore(current, directory):
             resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
 
         run("bootstrap", ok=False, preexec_fn=no_space)
-        with sqlite3.connect(source) as db:
+        with closing(sqlite3.connect(source)) as db, db:
             assert db.execute("PRAGMA user_version").fetchone() == (0,)
         assert dump(source) == expected
 
@@ -59,7 +60,7 @@ def backup_restore(current, directory):
     migration, = home.glob("ade-schema-0-*.sqlite3")
     assert dump(migration) == expected
     assert dump(source) == expected
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         assert db.execute("PRAGMA user_version").fetchone() == (3,)
 
     artifact = home / "runs/example/checks.json"
@@ -99,10 +100,10 @@ def backup_restore(current, directory):
     assert dump(restored / source.name) == restored_before
     assert (restored / "runs/example/checks.json").read_bytes() == artifact.read_bytes()
 
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         db.execute("PRAGMA user_version=999")
     run("bootstrap", ok=False)
-    with sqlite3.connect(source) as db:
+    with closing(sqlite3.connect(source)) as db, db:
         assert db.execute("PRAGMA user_version").fetchone() == (999,)
     print("OK migração, backup, restauração, cópia incompleta, limite de escrita e versão futura")
 
@@ -203,8 +204,13 @@ def exercise(old, current, state):
             actual["workspace"].pop("updated")
             expected["workspace"].pop("updated")
         elif action == "details":
-            assert Path(actual.pop("directory")) == restored / "runs" / payload["id"]
-            assert Path(expected.pop("directory")) == state / "runs" / payload["id"]
+            # The canonical Rust path can expand /var on macOS and short names on Windows.
+            # Compare identities, still requiring separate run directories in both profiles.
+            migrated = Path(expected.pop("directory"))
+            copy = Path(actual.pop("directory"))
+            assert copy.samefile(restored / "runs" / payload["id"])
+            assert migrated.samefile(state / "runs" / payload["id"])
+            assert not copy.samefile(migrated)
         assert actual == expected, (action, actual, expected)
     for original in (state / "runs").glob("*/*"):
         if original.is_file() and original.name != "owner.lock":
