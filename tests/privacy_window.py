@@ -68,7 +68,24 @@ def preview(driver, label):
     driver.wait(
         "document.querySelector('dialog h2')?.textContent === " + json.dumps(label)
     )
+    driver.wait("document.activeElement === document.querySelector('dialog textarea')")
     return driver.js("return document.querySelector('dialog textarea').value")
+
+
+def open_review(driver, label):
+    driver.js(
+        """window.reviewOpener = Array.from(document.querySelectorAll('button'))
+            .find(button => button.offsetWidth && button.textContent.trim() === arguments[0]);
+        window.reviewOpener.focus()""",
+        label,
+    )
+    driver.key("\ue007")
+
+
+def closed_review(driver):
+    driver.wait(
+        "!document.querySelector('dialog') && document.activeElement === window.reviewOpener"
+    )
 
 
 def exercise(driver, data):
@@ -84,7 +101,32 @@ def exercise(driver, data):
         "document.querySelector('.session-item.current b')?.textContent === "
         + json.dumps(first["title"])
     )
-    driver.button("Exportar")
+    rename = '.session-item.current [title="Renomear conversa"]'
+    driver.js("document.querySelector(arguments[0]).focus()", rename)
+    driver.key("\ue007")
+    driver.wait("document.activeElement === document.querySelector('dialog input')")
+    for composing, code in ((True, 13), (False, 229)):
+        driver.js(
+            """document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Enter', bubbles: true, isComposing: arguments[0], keyCode: arguments[1]
+            }))""",
+            composing,
+            code,
+        )
+        driver.wait("!!document.querySelector('dialog[open] input')")
+    driver.key("\ue00c")
+    driver.wait("!document.querySelector('dialog')")
+    assert driver.js("return document.activeElement === document.querySelector(arguments[0])", rename)
+    driver.key("\ue007")
+    driver.wait("document.activeElement === document.querySelector('dialog input')")
+    driver.key("\ue007")
+    driver.wait("!document.querySelector('dialog')")
+    assert (
+        driver.js("return document.querySelector('.session-item.current b').textContent")
+        == first["title"]
+    )
+
+    open_review(driver, "Exportar")
     draft = preview(driver, "Revisar exportação")
     report = json.loads(draft)
     assert report["app"]["version"] == cli("bootstrap")["version"]
@@ -105,10 +147,19 @@ def exercise(driver, data):
     assert any(
         event["kind"] == "check" and event["code"] == 7 for event in report["events"]
     )
-    driver.button("Cancelar")
+    driver.key("\ue007")
+    driver.wait("!!document.querySelector('dialog[open] textarea')")
+    driver.key("\ue004")
+    driver.wait("document.activeElement?.textContent === 'Cancelar'")
+    driver.key("\ue007")
+    closed_review(driver)
+    driver.key("\ue007")
+    preview(driver, "Revisar exportação")
+    driver.key("\ue00c")
+    closed_review(driver)
     assert not any(event["kind"] == "exported" for event in cli("events", id=run["id"]))
 
-    driver.button("Criar caso")
+    open_review(driver, "Criar caso")
     entry = preview(driver, "Revisar entrada do caso")
     assert first["prompt"] in entry and "[REMOVIDO]" in entry
     driver.text("dialog textarea", "Entrada revisada")
@@ -116,10 +167,11 @@ def exercise(driver, data):
     expected = preview(driver, "Revisar resultado esperado")
     assert first["answer"] in expected and "[REMOVIDO]" in expected
     assert "synthetic_fixture_" not in expected
-    driver.button("Cancelar")
+    driver.key("\ue00c")
+    closed_review(driver)
     assert not (cli("workspace", workspace=workspace).get("lab") or {}).get("cases")
 
-    driver.button("Criar caso")
+    open_review(driver, "Criar caso")
     preview(driver, "Revisar entrada do caso")
     driver.text("dialog textarea", "Entrada revisada")
     driver.button("Confirmar")
@@ -153,7 +205,7 @@ def exercise(driver, data):
     assert cli("workspace", workspace=workspace)["lab"]["cases"]
 
     print(
-        "OK prévias revisáveis, Laboratório e limpeza isolada entre workspaces",
+        "OK prévias revisáveis, teclado, foco, composição, Laboratório e limpeza isolada entre workspaces",
         flush=True,
     )
 
