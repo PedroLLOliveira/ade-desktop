@@ -150,12 +150,10 @@ jobs:
         env:
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
-          CHECK_CREDENTIALS: ${{ runner.os != 'Linux' }}
         run: |
-          args=(--report "$REPORT")
+          args=(--report "$REPORT" --check-credentials)
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
           if [[ -n "$PREVIOUS_INSTALLER" ]]; then args+=(--previous-installer "$PREVIOUS_INSTALLER"); fi
-          if [[ "$CHECK_CREDENTIALS" == true ]]; then args+=(--check-credentials); fi
           if [[ "$RUNNER_OS" == macOS ]]; then
             original=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"(.+)"$/\1/')
             keychain="$RUNNER_TEMP/ade-credentials-$GITHUB_RUN_ATTEMPT.keychain-db"
@@ -186,21 +184,6 @@ jobs:
           path: artifacts/build-${{ matrix.artifact }}.json
           if-no-files-found: error
           retention-days: 14
-
-      - name: Exercise the Linux credential store
-        id: credentials
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          state=$(mktemp -d "$RUNNER_TEMP/ade-keyring.XXXXXXXX")
-          XDG_DATA_HOME="$state/data" XDG_RUNTIME_DIR="$state" dbus-run-session -- bash -eu -c '
-            gnome-keyring-daemon --foreground --components=secrets --unlock <<< "ade-ci-fixture" &
-            keyring=$!
-            trap "kill $keyring 2>/dev/null || true; wait $keyring 2>/dev/null || true" EXIT
-            gdbus wait --timeout 10 --session org.freedesktop.secrets
-            python -u tests/credentials.py
-          '
-          DBUS_SESSION_BUS_ADDRESS="unix:path=$state/absent" python -u tests/credentials.py --unavailable
 
       - name: Run Linux integrations with local fixtures
         id: integrations
@@ -253,8 +236,7 @@ jobs:
           | Workspace Rust | ${{ steps.rust.outcome || 'skipped' }} |
           | Compilação para checks | ${{ steps.compile.outcome || 'skipped' }} |
           | Geração do instalador | ${{ steps.installer.outcome || 'skipped' }} |
-          | CLI e aplicação nativas | ${{ steps.distribution.outcome || 'skipped' }} |
-          | Cofre nativo e indisponibilidade (Linux) | ${{ steps.credentials.outcome || 'skipped' }} |
+          | CLI, cofre e aplicação nativos | ${{ steps.distribution.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
           | Depuração GDB/DAP (Linux) | ${{ steps.dap.outcome || 'skipped' }} |
           | Provedores autenticados, SSH real e Docker | Execução opcional fora da CI |

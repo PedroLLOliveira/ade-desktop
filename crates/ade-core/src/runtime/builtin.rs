@@ -153,15 +153,7 @@ impl Job {
         let http = http.build()?;
         let url = format!("{}/chat/completions", provider.url.trim_end_matches('/'));
         let key = if !provider.credential.is_empty() {
-            let p = provider.clone();
-            Some(
-                tokio::task::spawn_blocking(move || -> Result<String> {
-                    crate::api::secret_key(&p.credential, &p.url)?
-                        .get_password()
-                        .map_err(crate::api::credential_error)
-                })
-                .await??,
-            )
+            Some(crate::api::stored_secret(provider).await?)
         } else {
             None
         };

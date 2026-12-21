@@ -195,10 +195,10 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
             checks["cli"] = "success"
             if check_credentials:
                 checks["credentials"] = "failure"
-                subprocess.run(
-                    [sys.executable, "-u", "tests/credentials.py"],
-                    cwd=ROOT, env=env, check=True,
-                )
+                command = [sys.executable, "-u", "tests/credentials.py"]
+                if sys.platform == "linux":
+                    command = ["bash", "scripts/test-credentials-linux.sh", sys.executable]
+                subprocess.run(command, cwd=ROOT, env=env, check=True)
                 checks["credentials"] = "success"
             checks["desktop"] = "failure"
             if sys.platform == "linux":
