@@ -35,18 +35,39 @@ def write(distribution, path, name, value):
 def exercise_terminal(client, target):
     terminal = "wsl-validation"
     client.call("ptyStart", id=terminal, cols=90, rows=20, **target)
+    output = bytearray()
+    answered = 0
+
+    def receive():
+        nonlocal answered
+        msg = client.wait(
+            lambda msg: msg.get("event") in ("pty", "ptyExit") and msg["data"]["id"] == terminal,
+            timeout=20,
+        )
+        if msg["event"] == "pty":
+            output.extend(msg["data"]["bytes"])
+            # ConPTY inherits the cursor. A headless client must answer the
+            # same DSR that xterm.js handles in the desktop window.
+            while output.count(b"\x1b[6n") > answered:
+                client.call("ptyWrite", id=terminal, data="\x1b[1;1R")
+                answered += 1
+        return msg["event"]
+
     try:
+        while not re.search(rb"[#$] ", output):
+            assert receive() == "pty", "O shell encerrou antes do prompt"
+        client.call("ptyResize", id=terminal, cols=106, rows=26)
         client.call("ptyWrite", id=terminal, data="printf 'ADE-%s\\n' WSL-OK\r")
-        output = bytearray()
-        deadline = time.monotonic() + 12
         while b"ADE-WSL-OK" not in output:
-            remaining = deadline - time.monotonic()
-            assert remaining > 0, "O terminal WSL não retornou o marcador"
-            message = client.wait(
-                lambda msg: msg.get("event") == "pty" and msg["data"]["id"] == terminal,
-                timeout=remaining,
-            )
-            output.extend(message["data"]["bytes"])
+            assert receive() == "pty", "O shell encerrou antes de executar o comando"
+        client.call("ptyWrite", id=terminal, data="exit\r")
+        while receive() != "ptyExit":
+            pass
+        print("OK terminal WSL, redimensionamento, comando e encerramento")
+    except TimeoutError:
+        raise AssertionError(
+            f"Terminal WSL sem resposta. Bytes recebidos: {len(output)}, consultas de cursor: {answered}"
+        ) from None
     finally:
         client.call("ptyClose", id=terminal)
 
@@ -65,7 +86,7 @@ def exercise(distribution, path, helper, data, terminate):
             {"id": "write", "kind": "cli", "name": "Gravar marcador",
              "command": ["sh", "-c", "printf feito > comando.txt"]},
             {"id": "wait", "kind": "cli", "name": "Aguardar cancelamento",
-             "command": ["sh", "-c", "touch iniciou.txt; exec sleep 20"]},
+             "command": ["sh", "-c", "echo $$ > iniciou.txt; exec sleep 90"]},
         ]
         client.call("saveConfig", workspace=client.ws, config=config)
         target = {"workspace": client.ws, "environment": "wsl", "root": 0}
@@ -92,6 +113,7 @@ def exercise(distribution, path, helper, data, terminate):
         run = client.call("start", runtime="write", **task)
         assert client.terminal(run["id"])["status"] == "completed"
         assert remote("read", path="comando.txt")["content"] == "feito"
+        print("OK edição, alteração externa, conflito, busca e comando WSL")
         exercise_terminal(client, target)
         waiting = client.call("start", runtime="wait", **task)
         for _ in range(60):
@@ -100,8 +122,18 @@ def exercise(distribution, path, helper, data, terminate):
             time.sleep(0.1)
         else:
             raise AssertionError("O comando a cancelar não iniciou na distribuição")
+        pid = remote("read", path="iniciou.txt")["content"].strip()
+        assert pid.isdigit() and int(pid) > 1
         client.call("cancel", id=waiting["id"])
         assert client.terminal(waiting["id"])["status"] == "cancelled"
+
+        for _ in range(25):
+            if wsl(distribution, "sh", "-c", 'test -d "/proc/$1" || echo fim', "ade", pid).strip() == "fim":
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("O cancelamento deixou o processo ativo no WSL")
+        print("OK cancelamento do processo na distribuição")
 
         terminate()
         assert client.call("remote", op="hello", **target)["key"] == hello["key"]
