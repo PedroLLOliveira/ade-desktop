@@ -14,10 +14,10 @@ Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa
 
 ## Primeiro uso
 
-1. Abra **Projeto de exemplo Órbita** na tela inicial e escolha o agente **Limites** e o perfil **Contrato**, conforme o tutorial do exemplo. Esse agente usa um adaptador local.
-2. Revise a prévia do contexto e autorize o workspace antes de iniciar processos. Execute a tarefa **Teste uma altitude negativa** em **Cópia isolada**.
-3. Revise a solicitação de `node --test` e, se o comando corresponder ao perfil, permita uma vez. Abra a revisão para conferir o diff e o resultado do teste. Aplique depois de conferir a proposta.
-4. Feche e reabra a ADE e confira o histórico no mesmo workspace. Ao transferir contexto para outro executor, confira os dados e o destino na prévia.
+1. Na tela inicial, escolha **Experimentar o ADE sem chave**. Numa primeira abertura, a ADE registra os agentes, os perfis e o fluxo local. Prossiga pelo [roteiro do Órbita](../examples/orbita/README.md).
+2. Abra **Fluxos → Fluxos salvos → Canteiro de Obras · Órbita** e confira as etapas em **Ver plano**. Ao iniciar, a ADE pede confiança para executar processos. O Pedreiro trabalha numa cópia isolada.
+3. Revise as transferências e autorize `node --test` a cada solicitação do roteiro. Em **Revisar entrega**, confira o diff e a verificação antes de aplicar.
+4. Feche e reabra a ADE para conferir o histórico. Projetos Órbita abertos em versões anteriores conservam suas configurações. O roteiro mostra como importar o exemplo se for preciso.
 
 ## Atualizar e remover
 
@@ -29,7 +29,7 @@ Para desinstalar, remova o pacote `ade` pelo gerenciador de pacotes no Linux, us
 
 Compare a versão na janela com a versão retornada por `ade bootstrap`. Em **Configurações**, confira a seção de ferramentas detectadas e verifique se o runtime, o LSP ou o depurador corresponde ao ambiente selecionado. Se uma tentativa foi interrompida, inspecione o histórico e o estado do processo ou destino antes de repetir a ação.
 
-Para relatar um problema, informe versão, sistema, arquitetura, nome do instalador, passos e resultado observado. Revise a prévia em **Execuções → Exportar** e remova dados privados antes de anexar. [Roteiro de homologação nativa](homologacao-nativa.md)
+Para relatar um problema, use o modelo **Relatar um problema** e informe versão, sistema, arquitetura, nome do instalador, passos e resultado observado. Revise a prévia em **Execuções → Exportar** e remova dados privados antes de anexar. [Revisão do relato de suporte](relatos-de-suporte.md) · [Roteiro de homologação nativa](homologacao-nativa.md)
 
 ## Evidência disponível
 

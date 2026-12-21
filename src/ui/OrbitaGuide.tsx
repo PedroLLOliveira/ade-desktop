@@ -23,7 +23,7 @@ const steps = [
   ['Conhecer o editor', 'Abra src/orbita.mjs. As abas alternam entre o código e o README.'],
   [
     'Executar uma tarefa local',
-    'Revise a importação e prepare a tarefa. Em Ver contexto, autorize o projeto se concordar. Depois escolha Executar tarefa.',
+    'Prepare a tarefa local. Se o guia pedir uma importação, revise o roteiro antes de prosseguir. Em Ver contexto, autorize o projeto se concordar. Depois escolha Executar tarefa.',
   ],
   [
     'Acompanhar o agente',

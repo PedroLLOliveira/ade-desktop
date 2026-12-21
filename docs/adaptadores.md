@@ -85,6 +85,31 @@ Um pedido sem resposta expira após **Espera por resposta** (`interactionTimeout
 
 Requisições nativas sem suporte são respondidas com erro e aparecem como **Pedido do agente não atendido**, nunca ficam sem resposta.
 
+## Conferir uma CLI autenticada
+
+Use a CLI da ADE instalada e autorize a conta e a cota do runtime antes do teste.
+O roteiro cria um workspace temporário com um prompt sintético em modo
+**Somente leitura** e mantém o resultado resumido em JSON. Execute uma vez por
+runtime e selecione `codex`, `claude` ou `opencode` conforme o executor disponível.
+
+```sh
+python3 tests/authenticated_cli.py --ade /usr/bin/ade --runtime codex --allow-authenticated
+```
+
+Adicione `--resume` para autorizar um segundo turno que usa a sessão anterior.
+O relatório registra as versões, os tipos de evento, a retomada (se solicitada)
+e a disponibilidade de tokens e custo. Confira o relatório antes de compartilhá-lo.
+Se o runtime não oferecer retomada nativa, confira a transferência revisável com
+o mesmo prompt sintético pela janela. Use os fixtures da matriz para reproduzir
+cancelamento e erros de limite sem uma conta. [Validação local](validacao.md)
+
+Em 16 de dezembro de 2026, a ADE 0.5.0 instalada no Linux completou a tarefa
+sintética com o Codex CLI 0.177.4 autenticado. A tentativa retornou o código
+esperado, registrou a sessão, emitiu eventos de processo e resposta e informou
+tokens. O custo ficou desconhecido. A prova usou um turno. A retomada e o
+cancelamento autenticados, além dos outros executores, seguem na
+[#9](https://github.com/PedroLLOliveira/ade-desktop/issues/9).
+
 ## Homologar um Runtime ADE autohospedado
 
 A matriz de compatibilidade pode ser executada sem uma conta externa com [llama.cpp](https://github.com/ggml-org/llama.cpp) e [Qwen2.5-1.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF). Use a mesma revisão do modelo nos dois endpoints. No exemplo, o arquivo é `qwen2.5-1.5b-instruct-q4_k_m.gguf` e o identificador exposto é `qwen-test`.

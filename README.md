@@ -35,7 +35,7 @@ O executável Linux requer as bibliotecas de execução GTK 3 e WebKitGTK 4.1. O
 
 Na tela inicial, escolha **Experimentar o ADE sem chave**. O Órbita usa um roteiro fixo, com Node.js no `PATH`. Abrir a pasta mostra o código e o guia. A execução começa após sua confirmação.
 
-No **Roteiro do Órbita**, revise a importação e escolha **Preparar tarefa local**. O ADE seleciona o agente Órbita, o perfil Contrato orbital e a cópia isolada. Em **Ver contexto**, confira os documentos, decida se confia no projeto e inicie a tarefa. A verificação `node --test` pede autorização durante a execução.
+Na primeira abertura, a ADE registra os agentes, o perfil e o fluxo **Canteiro de Obras · Órbita**. No **Roteiro do Órbita**, escolha **Preparar tarefa local**. O ADE seleciona o agente Órbita, o perfil Contrato orbital e a cópia isolada. Em **Ver contexto**, confira os documentos, decida se confia no projeto e inicie a tarefa. A verificação `node --test` pede autorização durante a execução.
 
 O guia acompanha o ajuste em uma nova tentativa, a correção a partir de um comentário, a aprovação e o teste no terminal. A etapa atual e as alterações são preservadas ao reabrir o Órbita. Veja os comandos e as etapas no [README do exemplo](examples/orbita/README.md).
 

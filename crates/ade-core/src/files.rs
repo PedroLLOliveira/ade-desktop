@@ -224,12 +224,18 @@ pub fn search(
     Ok(json!({"results":rows,"truncated":false}))
 }
 
+const SAMPLE_CONFIG: &str = include_str!("../../../examples/orbita/.ade/config.json");
+pub const SAMPLE_FLOW: &str = include_str!("../../../examples/orbita/.ade/flows/canteiro.json");
+
+pub fn tutorial_config() -> String {
+    SAMPLE_CONFIG.replace(".ade/demo.mjs", ".ade/tutorial.mjs")
+}
+
 pub fn sample(home: &Path) -> Result<PathBuf> {
     let dir = home.join("exemplo").join("orbita");
     fs::create_dir_all(&dir)?;
     // Give existing samples the extended exercise without replacing their local files.
-    let config = include_str!("../../../examples/orbita/.ade/config.json");
-    let tutorial = config.replace(".ade/demo.mjs", ".ade/tutorial.mjs");
+    let tutorial = tutorial_config();
     for (name, text) in [
         (
             "README.md",
@@ -251,7 +257,7 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
             "docs/contrato.md",
             include_str!("../../../examples/orbita/docs/contrato.md"),
         ),
-        (".ade/config.json", config),
+        (".ade/config.json", SAMPLE_CONFIG),
         (".ade/tutorial.json", tutorial.as_str()),
         (
             ".ade/tutorial.mjs",
@@ -265,10 +271,7 @@ pub fn sample(home: &Path) -> Result<PathBuf> {
             ".ade/canteiro.mjs",
             include_str!("../../../examples/orbita/.ade/canteiro.mjs"),
         ),
-        (
-            ".ade/flows/canteiro.json",
-            include_str!("../../../examples/orbita/.ade/flows/canteiro.json"),
-        ),
+        (".ade/flows/canteiro.json", SAMPLE_FLOW),
         (
             ".ade/skills/revisao/SKILL.md",
             include_str!("../../../examples/orbita/.ade/skills/revisao/SKILL.md"),

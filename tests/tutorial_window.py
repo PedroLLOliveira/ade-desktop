@@ -64,20 +64,12 @@ def prepare(d, node_calls):
     root = Path(state["workspace"]["roots"][0])
     destination = root / "tests/limites.test.mjs"
     assert not state["workspace"]["trusted"]
-    assert not state["config"]["agents"] and not cli("runs", workspace=ws)
+    assert [agent["id"] for agent in state["config"]["agents"]] == ["limites"]
+    assert [flow["id"] for flow in state["flows"]] == ["canteiro-orbita"]
+    assert not cli("runs", workspace=ws)
     assert not destination.exists() and not node_calls.exists()
     next_step(d, "Executar uma tarefa local")
 
-    d.button("Importar e revisar roteiro")
-    d.wait("document.querySelector('dialog .config-review')?.innerText.includes('node .ade/tutorial.mjs')")
-    assert d.js("return document.querySelector('dialog footer .primary').disabled")
-    d.button("Cancelar")
-    assert not cli("workspace", workspace=ws)["config"]["agents"]
-    d.button("Importar e revisar roteiro")
-    d.wait("!!document.querySelector('dialog .config-review input[type=checkbox]:enabled')")
-    d.capture("inc017-import-1280")
-    d.click("dialog .config-review input[type=checkbox]")
-    d.button("Importar configuração")
     d.button("Preparar tarefa local")
     d.screen(1000, 680)
     d.wait("document.querySelector('.assistant textarea[aria-label=\"Tarefa\"]')?.value.includes('altitude negativa')")
@@ -192,16 +184,36 @@ def missing_node(d, missing_bin):
     next_step(d, "Executar uma tarefa local")
     d.wait("document.querySelector('.orbita-guide [role=alert]')?.innerText.includes('Node.js não foi encontrado')")
     d.button("Verificar Node.js novamente")
-    d.button("Importar e revisar roteiro")
-    d.wait("!!document.querySelector('dialog .config-review input[type=checkbox]:enabled')")
-    d.click("dialog .config-review input[type=checkbox]")
-    d.button("Importar configuração")
     d.wait("[...document.querySelectorAll('.orbita-guide button')].some(b=>b.textContent==='Preparar tarefa local' && b.disabled)")
     assert not cli("runs", workspace=cli("bootstrap")["active"])
     d.capture("inc017-node-missing")
     (missing_bin / "node").symlink_to(shutil.which("node"))
     d.button("Verificar Node.js novamente")
     d.wait("[...document.querySelectorAll('.orbita-guide button')].some(b=>b.textContent==='Preparar tarefa local' && !b.disabled)")
+
+
+def existing_project(d):
+    # Preserve an older configuration until the user reviews the optional import.
+    ws = cli("sample")["id"]
+    state = cli("workspace", workspace=ws)
+    config = state["config"]
+    config["adapters"][0]["command"] = ["node", ".ade/demo.mjs"]
+    cli("saveConfig", workspace=ws, config=config)
+    cli("saveState", workspace=ws, key="layout", data={"orbitaStep": 1})
+    d.start()
+    d.button("Importar e revisar roteiro")
+    d.wait("document.querySelector('dialog .config-review')?.innerText.includes('node .ade/tutorial.mjs')")
+    assert d.js("return document.querySelector('dialog footer .primary').disabled")
+    d.button("Cancelar")
+    assert cli("workspace", workspace=ws)["config"]["adapters"][0]["command"] == ["node", ".ade/demo.mjs"]
+    d.button("Importar e revisar roteiro")
+    d.wait("!!document.querySelector('dialog .config-review input[type=checkbox]:enabled')")
+    d.capture("inc017-import-1280")
+    d.click("dialog .config-review input[type=checkbox]")
+    d.button("Importar configuração")
+    d.wait("!document.querySelector('dialog')")
+    assert cli("workspace", workspace=ws)["config"]["adapters"][0]["command"] == ["node", ".ade/tutorial.mjs"]
+    assert not cli("runs", workspace=ws)
 
 
 def exercise_tutorial(driver_class=Driver, after_completion=None):
@@ -231,6 +243,10 @@ def exercise_tutorial(driver_class=Driver, after_completion=None):
             complete(driver, ws, project, node_calls)
             if after_completion:
                 after_completion(driver)
+        previous = root / "previous"
+        previous.mkdir()
+        with testing(previous, driver_class) as driver:
+            existing_project(driver)
         missing_bin = root / "missing-bin"
         missing_bin.mkdir()
         # The desktop launcher otherwise adds Node installations found under the user's home.

@@ -1,0 +1,52 @@
+name: Relatar um problema
+description: Descreva uma falha reproduzível na ADE com dados revisados.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use um projeto sintético e revise qualquer anexo. Nunca envie credenciais, arquivos .env, bancos ou a pasta de dados da ADE.
+        Para anexar uma tentativa, revise **Execuções → Exportar** antes de salvar. Consulte o [guia de relatos](https://github.com/PedroLLOliveira/ade-desktop/blob/main/docs/relatos-de-suporte.md).
+  - type: input
+    id: version
+    attributes:
+      label: Versão da ADE
+      description: Confira a versão na janela ou em ade bootstrap. Cole somente a versão.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Sistema e arquitetura
+      placeholder: Ubuntu 24.04 x86-64, Windows 11 x64 ou macOS ARM64
+    validations:
+      required: true
+  - type: input
+    id: installation
+    attributes:
+      label: Instalação e ferramentas envolvidas
+      description: Nome do instalador ou execução de desenvolvimento; runtime, adaptador e versões das ferramentas relevantes. Omita caminhos pessoais.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+      description: Inclua o que ocorre ao reabrir o projeto. Se a tentativa foi interrompida, informe isso antes de repetir uma operação com efeitos.
+      placeholder: |
+        1. Abrir um projeto sintético…
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Resultado observado
+      description: Inclua somente mensagens e evidências revisadas, sem dados privados.
+    validations:
+      required: true
