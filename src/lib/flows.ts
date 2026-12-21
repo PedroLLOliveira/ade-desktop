@@ -56,7 +56,7 @@ export function validateWorkflowLocal(spec: Workflow): FlowValidationIssue[] {
     } else if (s.attempts > 1 && spec.maxCost == null) {
       issues.push({
         stepId: s.id,
-        message: `Correção automática (tentativas > 1) exige orçamento em US$ em ${s.name || s.id}.`,
+        message: `Repetição de requisições (tentativas > 1) exige orçamento em US$ em ${s.name || s.id}.`,
       })
     }
     if (s.task.mode === 'direct') {

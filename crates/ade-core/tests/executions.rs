@@ -428,6 +428,334 @@ async fn flow_state(s: &Setup, id: &str, expected: &str) -> Result<Value> {
     .await?
 }
 
+fn trigger_spec(s: &Setup, approval: bool) -> Value {
+    json!({"id":"ci","name":"CI sintético","version":3,"timeout":25,
+        "maxConcurrentSteps":1,"maxDelegationDepth":0,
+        "steps":[{"id":"test","name":"Testar","after":[],"condition":"success",
+            "approval":approval,"attempts":1,"task":s.request("a")}]})
+}
+
+async fn save_trigger(s: &Setup, spec: Value) -> Result<Value> {
+    s.core
+        .dispatch(
+            "flowTriggerSave",
+            json!({"workspace":s.workspace,
+        "trigger":{"id":"ci","source":"github-actions:fixture","spec":spec}}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn trigger_deduplicates_between_instances_and_after_restart() -> Result<()> {
+    let s = Setup::new(true).await?;
+    let spec = trigger_spec(&s, false);
+    save_trigger(&s, spec.clone()).await?;
+    let other = Core::silent(&s.home)?;
+    let event = json!({"workspace":s.workspace,"id":"ci","event":"run:123/attempt:1"});
+    let (left, right) = tokio::join!(
+        s.core.dispatch("flowTrigger", event.clone()),
+        other.dispatch("flowTrigger", event.clone()),
+    );
+    let left = left?;
+    let right = right?;
+    assert_eq!(left["id"], right["id"]);
+    let id = left["id"].as_str().unwrap();
+    let done = flow_state(&s, id, "completed").await?;
+    assert_eq!(done["nodes"]["test"]["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(done["trigger"]["source"], "github-actions:fixture");
+    assert_eq!(
+        done["trigger"]["commits"]["0"],
+        git(&s.root, &["rev-parse", "HEAD"])?.trim()
+    );
+    assert_eq!(
+        done["trigger"]["executors"]["test"],
+        done["nodes"]["test"]["executor"]["fingerprint"]
+    );
+    let count = s
+        .core
+        .dispatch("flowList", json!({"workspace":s.workspace}))
+        .await?;
+    assert_eq!(count.as_array().unwrap().len(), 1);
+    other.close().await;
+    s.core.close().await;
+    let reopened = Core::silent(&s.home)?;
+    let mut repeated = reopened.dispatch("flowTrigger", event).await?;
+    assert_eq!(
+        repeated.as_object_mut().unwrap().remove("duplicate"),
+        Some(json!(true))
+    );
+    assert_eq!(repeated, done);
+    let next = reopened
+        .dispatch(
+            "flowTrigger",
+            json!({"workspace":s.workspace,"id":"ci","event":"run:124"}),
+        )
+        .await?;
+    assert_ne!(next["id"], done["id"]);
+    flow_state(&s, next["id"].as_str().unwrap(), "completed").await?;
+    reopened.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_preserves_approvals_concurrency_cancellation_and_revocation() -> Result<()> {
+    let s = Setup::new(false).await?;
+    save_trigger(&s, trigger_spec(&s, true)).await?;
+    let first = s
+        .core
+        .dispatch(
+            "flowTrigger",
+            json!({"workspace":s.workspace,"id":"ci","event":"one"}),
+        )
+        .await?;
+    let id = first["id"].as_str().unwrap();
+    let waiting = flow_state(&s, id, "waiting").await?;
+    assert!(
+        waiting["nodes"]["test"]["runs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let other = Core::silent(&s.home)?;
+    let next = json!({"workspace":s.workspace,"id":"ci","event":"two"});
+    let blocked = other
+        .dispatch("flowTrigger", next.clone())
+        .await
+        .unwrap_err();
+    assert!(blocked.to_string().contains("fluxo ativo"));
+    other
+        .dispatch(
+            "flowTriggerRevoke",
+            json!({"workspace":s.workspace,"id":"ci"}),
+        )
+        .await?;
+    let list = s
+        .core
+        .dispatch("flowTriggerList", json!({"workspace":s.workspace}))
+        .await?;
+    assert_eq!(list[0]["enabled"], false);
+    assert!(s.core.dispatch("flowTrigger", next.clone()).await.is_err());
+    let duplicate = other
+        .dispatch(
+            "flowTrigger",
+            json!({"workspace":s.workspace,"id":"ci","event":"one"}),
+        )
+        .await?;
+    assert_eq!(duplicate["id"], first["id"]);
+    other
+        .dispatch("flowCancel", json!({"workspace":s.workspace,"id":id}))
+        .await?;
+    flow_state(&s, id, "cancelled").await?;
+    assert!(s.core.dispatch("flowTrigger", next.clone()).await.is_err());
+    save_trigger(&s, trigger_spec(&s, false)).await?;
+    let second = s.core.dispatch("flowTrigger", next).await?;
+    flow_state(&s, second["id"].as_str().unwrap(), "completed").await?;
+    other.close().await;
+    s.core.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_excludes_resume_and_manual_rerun_of_an_older_event() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let spec = trigger_spec(&s, true);
+    save_trigger(&s, spec.clone()).await?;
+    let event = |name: &str| json!({"workspace":s.workspace,"id":"ci","event":name});
+    let first = s.core.dispatch("flowTrigger", event("one")).await?;
+    let first_id = first["id"].as_str().unwrap();
+    flow_state(&s, first_id, "waiting").await?;
+    s.core
+        .dispatch("flowCancel", json!({"workspace":s.workspace,"id":first_id}))
+        .await?;
+    flow_state(&s, first_id, "cancelled").await?;
+    let second = s.core.dispatch("flowTrigger", event("two")).await?;
+    let second_id = second["id"].as_str().unwrap();
+    let waiting = flow_state(&s, second_id, "waiting").await?;
+    let other = Core::silent(&s.home)?;
+    let resume = json!({"workspace":s.workspace,"id":first_id});
+    let rerun = json!({"workspace":s.workspace,"id":first_id,"step":"test","spec":spec});
+    for (method, params) in [("flowResume", &resume), ("flowStart", &rerun)] {
+        let error = other.dispatch(method, params.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("fluxo ativo"), "{error:#}");
+    }
+    assert_eq!(
+        s.core
+            .dispatch("flowState", json!({"workspace":s.workspace,"id":second_id}))
+            .await?,
+        waiting
+    );
+    assert_eq!(
+        s.core
+            .dispatch("flowList", json!({"workspace":s.workspace}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    s.core
+        .dispatch(
+            "flowCancel",
+            json!({"workspace":s.workspace,"id":second_id}),
+        )
+        .await?;
+    flow_state(&s, second_id, "cancelled").await?;
+    let (resumed, triggered) = tokio::join!(
+        other.dispatch("flowResume", resume.clone()),
+        s.core.dispatch("flowTrigger", event("three")),
+    );
+    assert_ne!(resumed.is_ok(), triggered.is_ok());
+    let winner = resumed.or(triggered)?;
+    let winner_id = winner["id"].as_str().unwrap();
+    flow_state(&s, winner_id, "waiting").await?;
+    s.core
+        .dispatch(
+            "flowCancel",
+            json!({"workspace":s.workspace,"id":winner_id}),
+        )
+        .await?;
+    flow_state(&s, winner_id, "cancelled").await?;
+    let (rerun, triggered) = tokio::join!(
+        other.dispatch("flowStart", rerun),
+        s.core.dispatch("flowTrigger", event("four")),
+    );
+    assert_ne!(rerun.is_ok(), triggered.is_ok());
+    let winner = rerun.or(triggered)?;
+    let winner_id = winner["id"].as_str().unwrap();
+    flow_state(&s, winner_id, "waiting").await?;
+    assert!(other.dispatch("flowResume", resume).await.is_err());
+    s.core
+        .dispatch(
+            "flowCancel",
+            json!({"workspace":s.workspace,"id":winner_id}),
+        )
+        .await?;
+    flow_state(&s, winner_id, "cancelled").await?;
+    other.close().await;
+    s.core.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_rejects_drift_untrusted_workspaces_and_invalid_configuration() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut spec = trigger_spec(&s, false);
+    spec["version"] = json!(1);
+    assert!(save_trigger(&s, spec.clone()).await.is_err());
+    spec["version"] = json!(3);
+    spec["steps"][0]["requiredTools"] = json!(["missing"]);
+    assert!(save_trigger(&s, spec).await.is_err());
+    save_trigger(&s, trigger_spec(&s, false)).await?;
+    for event in [json!(null), json!(""), json!(" "), json!("e".repeat(257))] {
+        assert!(
+            s.core
+                .dispatch(
+                    "flowTrigger",
+                    json!({"workspace":s.workspace,"id":"ci","event":event})
+                )
+                .await
+                .is_err()
+        );
+    }
+    let mut cfg = s
+        .core
+        .dispatch("workspace", json!({"workspace":s.workspace}))
+        .await?["config"]
+        .clone();
+    cfg["policy"]["concurrency"] = json!(1);
+    s.core
+        .dispatch("saveConfig", json!({"workspace":s.workspace,"config":cfg}))
+        .await?;
+    let event = json!({"workspace":s.workspace,"id":"ci","event":"change"});
+    let error = s
+        .core
+        .dispatch("flowTrigger", event.clone())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("política mudou"));
+    save_trigger(&s, trigger_spec(&s, false)).await?;
+    s.core
+        .dispatch("trust", json!({"workspace":s.workspace,"trusted":false}))
+        .await?;
+    assert!(s.core.dispatch("flowTrigger", event.clone()).await.is_err());
+    s.core
+        .dispatch("trust", json!({"workspace":s.workspace,"trusted":true}))
+        .await?;
+    assert!(
+        s.core
+            .dispatch("flowTrigger", event.clone())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("confiança mudou")
+    );
+    save_trigger(&s, trigger_spec(&s, false)).await?;
+    let flow = s.core.dispatch("flowTrigger", event).await?;
+    flow_state(&s, flow["id"].as_str().unwrap(), "completed").await?;
+    s.core.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_keeps_step_limits_and_does_not_dispatch_dependents_on_cancel() -> Result<()> {
+    let s = Setup::new(false).await?;
+    let mut spec = trigger_spec(&s, false);
+    spec["steps"][0]["task"]["runtime"] = json!("slow");
+    let mut parallel = spec["steps"][0].clone();
+    parallel["id"] = json!("parallel");
+    spec["steps"].as_array_mut().unwrap().push(parallel);
+    let mut dependent = spec["steps"][0].clone();
+    dependent["id"] = json!("dependent");
+    dependent["after"] = json!(["test"]);
+    spec["steps"].as_array_mut().unwrap().push(dependent);
+    save_trigger(&s, spec).await?;
+    let first = s
+        .core
+        .dispatch(
+            "flowTrigger",
+            json!({"workspace":s.workspace,"id":"ci","event":"limits"}),
+        )
+        .await?;
+    let id = first["id"].as_str().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let state = s
+                .core
+                .dispatch("flowState", json!({"workspace":s.workspace,"id":id}))
+                .await?;
+            let nodes = state["nodes"].as_object().unwrap();
+            let running = nodes
+                .values()
+                .filter(|n| n["state"] == "running" || n["state"] == "dispatching")
+                .count();
+            assert!(running <= 1);
+            if running == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+    s.core
+        .dispatch("flowCancel", json!({"workspace":s.workspace,"id":id}))
+        .await?;
+    let cancelled = flow_state(&s, id, "cancelled").await?;
+    assert!(
+        cancelled["nodes"]["dependent"]["runs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    for node in cancelled["nodes"].as_object().unwrap().values() {
+        if let Some(run) = node["run"].as_str() {
+            assert!(!s.core.run(run)?.active());
+        }
+    }
+    s.core.close().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn graph_cycles_approvals_and_selective_reexecution() -> Result<()> {
     let s = Setup::new(false).await?;

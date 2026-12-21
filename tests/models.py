@@ -351,7 +351,7 @@ def exercise(c, server):
     print("OK redirecionamento, cancelamento, custo desconhecido e limite de gasto")
 
 
-def flow_limits(c, server):
+def flow_limits(c, server, triggered=False):
     cfg = c.call("workspace", workspace=c.ws)["config"]
     cfg["providers"] = [provider(server)]
     cfg["policy"]["concurrency"] = 2
@@ -398,7 +398,14 @@ def flow_limits(c, server):
     }
 
     def run_flow():
-        batch = c.call("flowStart", workspace=c.ws, spec=spec)
+        if triggered:
+            trigger_id = f"limits-{len(server.requests)}"
+            c.call("flowTriggerSave", workspace=c.ws,
+                   trigger={"id": trigger_id, "source": "ci:fixture", "spec": spec})
+            batch = c.call("flowTrigger", workspace=c.ws, id=trigger_id,
+                           event=f"case-{len(server.requests)}")
+        else:
+            batch = c.call("flowStart", workspace=c.ws, spec=spec)
         return c.wait(
             lambda msg: (
                 msg.get("event") == "flow"
@@ -432,6 +439,12 @@ def flow_limits(c, server):
     assert paused["nodes"]["one"]["reserved"] == 0.02
     assert paused["nodes"]["two"]["runs"] == []
     assert server.requests.count("unknown") == 1
+    if triggered:
+        try:
+            c.call("flowTrigger", workspace=c.ws, id=paused["trigger"]["id"], event="next")
+            raise AssertionError("Unknown usage must block the trigger")
+        except RuntimeError as error:
+            assert "reconciliação" in str(error), error
     with Client(c.data) as reopened:
         restored = reopened.call("flowState", workspace=c.ws, id=paused["id"])
         assert restored["nodes"]["one"]["reserved"] == 0.02
@@ -539,3 +552,10 @@ if __name__ == "__main__":
     ):
         flow_limits(client, server)
         delegated_flow_cancellation(client, server)
+
+    with (
+        endpoint() as server,
+        tempfile.TemporaryDirectory(prefix="ade-trigger-limits-") as data,
+        Client(data) as client,
+    ):
+        flow_limits(client, server, triggered=True)

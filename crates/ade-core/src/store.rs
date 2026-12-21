@@ -851,6 +851,16 @@ impl Store {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    pub fn trigger_flows(&self, ws: &str, trigger: &str) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT substr(key,6) FROM state WHERE workspace=?1 AND key LIKE 'flow:%'
+             AND json_extract(data,'$.trigger.id')=?2
+             AND json_extract(data,'$.status') IN ('running','waiting','uncertain','interrupted')",
+        )?;
+        Ok(q.query_map([ws, trigger], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
     pub fn flow_successor(&self, workspace: &str, original: &str) -> Result<String> {
         let db = self.db();
         Ok(db.query_row(

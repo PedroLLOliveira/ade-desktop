@@ -120,6 +120,10 @@ async fn main() -> Result<()> {
         );
         println!("ade backup <pasta nova>   cria uma cópia verificada do estado em ADE_HOME");
         println!("ade restore <backup>      restaura em um ADE_HOME novo");
+        println!("ade flowTriggerSave -     ativa uma especificação de gatilho revisada");
+        println!("ade flowTrigger -         recebe um evento e aguarda o fluxo");
+        println!("ade flowTriggerList -     lista os gatilhos do workspace");
+        println!("ade flowTriggerRevoke -   impede novos eventos do gatilho");
         return Ok(());
     }
     let stream = action == "serve";
@@ -141,7 +145,13 @@ async fn main() -> Result<()> {
         }
         let payload: Value = serde_json::from_str(&input).context("Use JSON válido")?;
         let mut result = core.dispatch(&action, payload).await?;
-        if matches!(action.as_str(), "flowStart" | "flowResume") {
+        let duplicate = result["duplicate"] == true;
+        if action == "flowTrigger" && duplicate && result["finished"].is_null() {
+            send(result);
+            core.close().await;
+            return Ok(());
+        }
+        if matches!(action.as_str(), "flowStart" | "flowResume" | "flowTrigger") {
             let id = result["id"].as_str().context("ID ausente")?.to_owned();
             let ws = result["workspace"]
                 .as_str()
@@ -151,6 +161,9 @@ async fn main() -> Result<()> {
                 result = core
                     .dispatch("flowState", json!({"id":id,"workspace":ws}))
                     .await?;
+                if duplicate {
+                    result["duplicate"] = json!(true);
+                }
                 if result["finished"].is_i64() {
                     if result["status"] != "completed" {
                         send(result);

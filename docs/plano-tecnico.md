@@ -54,7 +54,7 @@ O caminho normal de uma ação é interface → comando do núcleo → validaç�
 
 **Subagentes internos.** O runtime que os cria determina a visibilidade. A interface identifica o que foi observado e quais ações são suportadas. O ACP permite expor sessões filhas opcionalmente. Se o runtime só devolver um relatório agregado, o usuário verá esse relatório. Para controle independente, o engenheiro escolhe sessões gerenciadas pela ADE desde o início. [ACP e subagentes](https://agentclientprotocol.com/protocol/v1/subagents)
 
-**Fluxos.** Suportar execução manual, delegação dinâmica e grafo versionado de etapas. Um grafo define entradas, saídas, dependências, condições, paralelismo e aprovação opcional. Validar ciclos antes da execução. Correções automáticas usam um limite explícito de tentativas, tempo e gasto. Permitir reexecutar uma etapa e invalidar apenas os resultados dependentes cujas entradas mudaram.
+**Fluxos.** Suportar execução manual, delegação dinâmica e grafo versionado de etapas. Um grafo define entradas, saídas, dependências, condições, paralelismo e aprovação opcional. Validar ciclos antes da execução. Repetições automáticas de requisições após HTTP 429 usam limites explícitos de tentativas, tempo e gasto. Falhas de etapa exigem revisão antes de repetir o trabalho. Permitir reexecutar uma etapa e invalidar apenas os resultados dependentes cujas entradas mudaram.
 
 ### Portabilidade e confiabilidade
 
