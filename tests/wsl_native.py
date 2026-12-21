@@ -35,18 +35,39 @@ def write(distribution, path, name, value):
 def exercise_terminal(client, target):
     terminal = "wsl-validation"
     client.call("ptyStart", id=terminal, cols=90, rows=20, **target)
+    output = bytearray()
+    answered = 0
+
+    def receive():
+        nonlocal answered
+        msg = client.wait(
+            lambda msg: msg.get("event") in ("pty", "ptyExit") and msg["data"]["id"] == terminal,
+            timeout=20,
+        )
+        if msg["event"] == "pty":
+            output.extend(msg["data"]["bytes"])
+            # ConPTY inherits the cursor. A headless client must answer the
+            # same DSR that xterm.js handles in the desktop window.
+            while output.count(b"\x1b[6n") > answered:
+                client.call("ptyWrite", id=terminal, data="\x1b[1;1R")
+                answered += 1
+        return msg["event"]
+
     try:
+        while not re.search(rb"[#$] ", output):
+            assert receive() == "pty", "O shell encerrou antes do prompt"
+        client.call("ptyResize", id=terminal, cols=106, rows=26)
         client.call("ptyWrite", id=terminal, data="printf 'ADE-%s\\n' WSL-OK\r")
-        output = bytearray()
-        deadline = time.monotonic() + 12
         while b"ADE-WSL-OK" not in output:
-            remaining = deadline - time.monotonic()
-            assert remaining > 0, "O terminal WSL não retornou o marcador"
-            message = client.wait(
-                lambda msg: msg.get("event") == "pty" and msg["data"]["id"] == terminal,
-                timeout=remaining,
-            )
-            output.extend(message["data"]["bytes"])
+            assert receive() == "pty", "O shell encerrou antes de executar o comando"
+        client.call("ptyWrite", id=terminal, data="exit\r")
+        while receive() != "ptyExit":
+            pass
+        print("OK terminal WSL, redimensionamento, comando e encerramento")
+    except TimeoutError:
+        raise AssertionError(
+            f"Terminal WSL sem resposta. Bytes recebidos: {len(output)}, consultas de cursor: {answered}"
+        ) from None
     finally:
         client.call("ptyClose", id=terminal)
 
@@ -92,6 +113,7 @@ def exercise(distribution, path, helper, data, terminate):
         run = client.call("start", runtime="write", **task)
         assert client.terminal(run["id"])["status"] == "completed"
         assert remote("read", path="comando.txt")["content"] == "feito"
+        print("OK edição, alteração externa, conflito, busca e comando WSL")
         exercise_terminal(client, target)
         waiting = client.call("start", runtime="wait", **task)
         for _ in range(60):
