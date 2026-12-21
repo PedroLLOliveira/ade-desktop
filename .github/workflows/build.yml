@@ -212,6 +212,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/transfer_window.py
           python -u tests/orbita.py
           python -u tests/models.py
+          python -u tests/flow_budget.py
           python -u tests/flow_triggers.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py

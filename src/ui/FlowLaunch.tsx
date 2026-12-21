@@ -1,3 +1,4 @@
+import { describeFlowLimits, type FlowLimits } from '../lib/flowLimits'
 import { useState } from 'react'
 import { Workflow as WorkflowIcon } from 'lucide-react'
 import { call, describe } from '../lib/bridge'
@@ -9,6 +10,7 @@ import { ProjectTrust } from './ProjectTrust'
 
 type StepPreview = Pick<Composed, 'tools' | 'capabilities' | 'blocked' | 'composed'> & {
   id: string
+  limits: FlowLimits
   policy: Policy
   agent: string
   runtime: string
@@ -201,6 +203,7 @@ export function FlowLaunch({
                             {step.policy.offline && ' · Sem rede'}
                             {step.policy.requireSandbox && ' · Isolamento de processo obrigatório'}
                           </span>
+                          <small>{describeFlowLimits(step.limits)}</small>
                           <span>Ferramentas da ADE: {step.tools.join(', ') || 'nenhuma'}</span>
                           {step.runtime !== 'builtin' && (
                             <small>O executor externo controla as próprias permissões.</small>

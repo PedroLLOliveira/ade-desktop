@@ -23,8 +23,8 @@ struct Completion {
 }
 impl Completion {
     fn read(&mut self, job: &Job, value: &Value) -> Result<()> {
-        if let Some(err) = value.get("error").filter(|e| !e.is_null()) {
-            bail!("Erro do provedor: {}", clip(&err.to_string(), 2048));
+        if value.get("error").is_some_and(|e| !e.is_null()) {
+            bail!("O provedor informou um erro na resposta. Confira o modelo e a conta.");
         }
         if let Some(usage) = value.get("usage") {
             self.usage = usage["prompt_tokens"]
@@ -70,12 +70,32 @@ impl Job {
     async fn completion(&self, response: reqwest::Response) -> Result<Completion> {
         let mut out = Completion::default();
         let status = response.status();
+        if !status.is_success() {
+            // The provider can echo the entire request, including credentials.
+            // Keep the status and a fixed recovery hint, never the raw body.
+            let (category, hint) = match status.as_u16() {
+                401 | 403 => ("credentials", "Confira a credencial e as permissões."),
+                429 => (
+                    "rateLimit",
+                    "Limite do provedor atingido. Confira a cota antes de tentar novamente.",
+                ),
+                408 | 500..=599 => (
+                    "uncertain",
+                    "Confira o resultado no provedor antes de tentar novamente.",
+                ),
+                _ => ("request", "Revise o endereço, o modelo e a requisição."),
+            };
+            self.event(
+                "providerFailure",
+                json!({"httpStatus":status.as_u16(),"category":category}),
+            )?;
+            bail!("Provedor HTTP {status}. {hint}");
+        }
         let sse = response
             .headers()
             .get("content-type")
             .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v.contains("text/event-stream"))
-            && status.is_success();
+            .is_some_and(|v| v.contains("text/event-stream"));
         let mut stream = response.bytes_stream();
         let mut bytes = Vec::new();
         let mut total = 0;
@@ -106,12 +126,6 @@ impl Job {
                 break;
             }
         }
-        ensure!(
-            status.is_success(),
-            "Provedor HTTP {}: {}",
-            status,
-            clip(&String::from_utf8_lossy(&bytes), 1024)
-        );
         if !sse {
             out.read(self, &serde_json::from_slice(&bytes)?)?;
         } else {
@@ -191,15 +205,16 @@ impl Job {
                 serialized.len() < 8 * 1024 * 1024,
                 "Janela de contexto maior que 8 MiB"
             );
-            if let (Some(budget), Some(spent), Some((a, b))) = (agent.max_cost, cost, prices) {
-                let upper =
-                    (serialized.len() as f64 * a + agent.max_tokens as f64 * b) / 1_000_000.0;
+            let estimate = prices.map(|(a, b)| {
+                (serialized.len() as f64 * a + agent.max_tokens as f64 * b) / 1_000_000.0
+            });
+            if let (Some(budget), Some(spent), Some(upper)) = (agent.max_cost, cost, estimate) {
                 ensure!(
                     spent + upper <= budget,
                     "Orçamento insuficiente para reservar o próximo turno"
                 );
             }
-            self.event("turn",json!({"turn":turn,"operation":uid(),"model":agent.model,"requestHash":sha(&serialized)}))?;
+            self.event("turn",json!({"turn":turn,"operation":uid(),"model":agent.model,"requestHash":sha(&serialized),"estimatedMaxCost":estimate}))?;
             let mut request = http
                 .post(&url)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -217,11 +232,20 @@ impl Job {
                 {
                     self.reviewed_prompt().await?;
                 }
-                let response = request
+                let response = match request
                     .try_clone()
                     .context("Requisição de modelo não reproduzível")?
                     .send()
-                    .await?;
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(_) => {
+                        self.event("providerFailure", json!({"category":"network","turn":turn}))?;
+                        bail!(
+                            "Falha de rede ao consultar o provedor. Confira o resultado antes de repetir."
+                        );
+                    }
+                };
                 if first_response {
                     self.record_transfer(first_transfer.clone())?;
                     first_response = false;
