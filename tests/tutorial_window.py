@@ -32,6 +32,11 @@ def execute(d):
 
 def allow_check(d):
     d.wait("document.querySelector('.approval')?.innerText.includes('node --test')")
+    d.wait("!!document.querySelector('.approval[role=group] [role=status]')?.innerText.trim()")
+    assert d.js("""
+        const box = document.querySelector('.approval')
+        return box.querySelector('[role=status]').id === box.getAttribute('aria-labelledby')
+    """)
     d.button("Permitir uma vez")
     d.wait("!document.querySelector('.approval')")
 
@@ -74,6 +79,13 @@ def prepare(d, node_calls):
     d.screen(1000, 680)
     d.wait("document.querySelector('.assistant textarea[aria-label=\"Tarefa\"]')?.value.includes('altitude negativa')")
     assert d.js("return document.documentElement.scrollWidth <= window.innerWidth")
+    for composing, code in [(True, 13), (False, 229)]:
+        assert d.js("""
+            return document.querySelector('.assistant textarea[aria-label="Tarefa"]').dispatchEvent(
+                new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, isComposing: arguments[0],
+                    keyCode: arguments[1], bubbles: true, cancelable: true}))
+        """, composing, code)
+    assert d.js("return !document.querySelector('dialog[open]')")
     preview(d)
     d.button("Revisar confiança do projeto")
     d.button("Cancelar autorização")

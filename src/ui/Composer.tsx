@@ -1,3 +1,4 @@
+import { composingText } from '../lib/shortcuts'
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -566,7 +567,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             onChange={(e) => setTask({ prompt: e.target.value })}
             onBlur={() => void persistDraft().catch(fail)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              if (!composingText(e.nativeEvent) && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault()
                 if (flow) flowAction.current?.querySelector('button')?.click()
                 else void run()
