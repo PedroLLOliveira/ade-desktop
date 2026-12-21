@@ -147,9 +147,21 @@ impl Core {
                 versions.iter().find(|version| version["id"] == requested)
             }
             .context("Versão do prompt não encontrada")?;
+            // Only reviewed fields belong in ade.eval-suite/1. Lineage stays local.
+            let cases = lab["cases"]
+                .as_array()
+                .context("Adicione casos ao Laboratório")?
+                .iter()
+                .map(|case| {
+                    json!({
+                        "id":case["id"],"name":case["name"],
+                        "input":case["input"],"expected":case["expected"]
+                    })
+                })
+                .collect::<Vec<_>>();
             let mut suite = json!({
                 "format":"ade.eval-suite/1","version":string(payload,"version"),
-                "prompt":selected["prompt"],"cases":lab["cases"],
+                "prompt":selected["prompt"],"cases":cases,
                 "criteria":[{"id":"trecho","version":"1","blocking":true,"evaluator":{"kind":"contains"}}]
             });
             if let Some(criteria) = payload.get("criteria").or_else(|| lab.get("suiteCriteria")) {

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronRight,
   FlaskConical,
+  FileInput,
   History,
   Info,
   Play,
@@ -12,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { TraceImport } from './TraceImport'
 import { comparisonKey, previousResults, runMetrics } from '../lib/lab'
 import { call, confirmAction, describe } from '../lib/bridge'
 import {
@@ -43,6 +45,8 @@ export default function Lab() {
   const [command, change] = useState('')
   const [judge, select] = useState('')
   const [test, edit] = useState<TestCase>()
+  const [importing, showTrace] = useState(false)
+  const [keepOrigin, includeOrigin] = useState(false)
   const [progress, update] = useState('')
   const [filter, setFilter] = useState('')
   const [details, inspect] = useState<Evaluation>()
@@ -61,11 +65,14 @@ export default function Lab() {
   }
   async function saveCase() {
     if (!test?.input.trim() || !test.name.trim()) return
-    const cases = [...lab.cases]
+    if (get().workspace?.id !== ws.id) return
+    const latest = get().lab
+    const cases = [...latest.cases]
     const old = cases.findIndex((i) => i.id === test.id)
-    if (old < 0) cases.push(test)
-    else cases[old] = test
-    await saveLab({ ...lab, cases })
+    const reviewed = { ...test, origin: keepOrigin ? test.origin : undefined }
+    if (old < 0) cases.push(reviewed)
+    else cases[old] = reviewed
+    await saveLab({ ...latest, cases })
     edit(undefined)
   }
   async function run() {
@@ -257,9 +264,12 @@ export default function Lab() {
             )}
           </section>
           <section className="stack">
-            <div className="row">
+            <div className="row wrap">
               <h2>Casos de teste</h2>
               <div className="grow" />
+              <Button icon={FileInput} disabled={!!progress} onClick={() => showTrace(true)}>
+                Importar trace
+              </Button>
               <Button
                 icon={Plus}
                 onClick={() =>
@@ -271,7 +281,12 @@ export default function Lab() {
             </div>
             {lab.cases.map((c) => (
               <div className="lab-case" key={c.id}>
-                <button onClick={() => edit(c)}>
+                <button
+                  onClick={() => {
+                    includeOrigin(!!c.origin)
+                    edit(c)
+                  }}
+                >
                   <b>{c.name}</b>
                   <span>{c.input}</span>
                 </button>
@@ -431,6 +446,22 @@ export default function Lab() {
           </div>
         </Dialog>
       )}
+      {importing && (
+        <TraceImport
+          close={() => showTrace(false)}
+          prepare={(span) => {
+            showTrace(false)
+            includeOrigin(false)
+            edit({
+              id: uuid(),
+              name: 'Caso de trace ' + (lab.cases.length + 1),
+              input: span.input,
+              expected: span.status === 'Erro' ? '' : span.output,
+              origin: { traceId: span.traceId, spanId: span.spanId },
+            })
+          }}
+        />
+      )}
       {test && (
         <Dialog
           title="Caso de teste"
@@ -440,15 +471,43 @@ export default function Lab() {
               <Button icon={X} onClick={() => edit(undefined)}>
                 Cancelar
               </Button>
-              <Button icon={Check} className="primary" onClick={() => void saveCase().catch(fail)}>
+              <Button
+                icon={Check}
+                className="primary"
+                disabled={!test.name.trim() || !test.input.trim()}
+                onClick={() => void saveCase().catch(fail)}
+              >
                 Salvar
               </Button>
             </>
           }
         >
           <div className="stack">
+            {test.origin && (
+              <>
+                <p className="notice">
+                  Revise o nome, a entrada e o resultado esperado. Remova dados confidenciais antes de
+                  salvar. Ao avaliar, a entrada será enviada aos executores escolhidos.
+                </p>
+                <label className="row wrap trace-ids">
+                  <input
+                    type="checkbox"
+                    checked={keepOrigin}
+                    onChange={(e) => includeOrigin(e.target.checked)}
+                  />
+                  Guardar IDs de origem neste projeto
+                  <small>
+                    {test.origin.traceId} · {test.origin.spanId}
+                  </small>
+                </label>
+              </>
+            )}
             <Field label="Nome">
-              <input value={test.name} onChange={(e) => edit({ ...test, name: e.target.value })} />
+              <input
+                data-dialog-focus
+                value={test.name}
+                onChange={(e) => edit({ ...test, name: e.target.value })}
+              />
             </Field>
             <Field label="Entrada">
               <textarea
