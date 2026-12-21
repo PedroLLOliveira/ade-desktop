@@ -64,11 +64,113 @@ import {
   trust,
   useApp,
 } from '../lib/store'
-import type { FlowBatch, Run, Step, TransferItem, TransferKind, Workflow } from '../lib/types'
+import type { BrowserPlan, FlowBatch, Run, Step, TransferItem, TransferKind, Workflow } from '../lib/types'
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select, StatusIndicator } from './common'
 import { TransferItems, transferLabels } from './Transfer'
 import { Combine } from './Review'
 import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
+
+function BrowserEditor({ plan, onChange }: { plan: BrowserPlan; onChange: (plan: BrowserPlan) => void }) {
+  const change = (value: Partial<BrowserPlan>) => onChange({ ...plan, ...value })
+  return (
+    <fieldset className="stack">
+      <legend>Roteiro do navegador</legend>
+      <Field
+        label="Pasta pública"
+        hint="Pasta com index.html na cópia da entrega, após o comando. O preview usa uma porta local automática."
+      >
+        <input
+          aria-label="Pasta pública"
+          value={plan.folder}
+          onChange={(e) => change({ folder: e.target.value })}
+        />
+      </Field>
+      <Field label="Página inicial">
+        <input
+          aria-label="Página inicial"
+          value={plan.path}
+          onChange={(e) => change({ path: e.target.value })}
+        />
+      </Field>
+      {plan.steps.map((step, index) => (
+        <fieldset key={index}>
+          <legend>Ação {index + 1}</legend>
+          <Select
+            label={'Ação do navegador ' + (index + 1)}
+            value={step.action}
+            options={[
+              { id: 'click', name: 'Clicar' },
+              { id: 'fill', name: 'Preencher' },
+              { id: 'assertText', name: 'Conferir texto' },
+            ]}
+            onChange={(action) =>
+              change({
+                steps: plan.steps.map((s, i) =>
+                  i !== index
+                    ? s
+                    : action === 'click'
+                      ? { action, selector: s.selector }
+                      : {
+                          action: action as 'fill' | 'assertText',
+                          selector: s.selector,
+                          value: 'value' in s ? s.value : '',
+                        },
+                ),
+              })
+            }
+          />
+          <Field label="Seletor CSS">
+            <input
+              aria-label={'Seletor da ação ' + (index + 1)}
+              value={step.selector}
+              onChange={(e) =>
+                change({
+                  steps: plan.steps.map((s, i) => (i === index ? { ...s, selector: e.target.value } : s)),
+                })
+              }
+            />
+          </Field>
+          {'value' in step && (
+            <Field label={step.action === 'fill' ? 'Valor' : 'Texto esperado'}>
+              <input
+                aria-label={'Valor da ação ' + (index + 1)}
+                value={step.value}
+                onChange={(e) =>
+                  change({
+                    steps: plan.steps.map((s, i) => (i === index ? { ...s, value: e.target.value } : s)),
+                  })
+                }
+              />
+            </Field>
+          )}
+          <Button onClick={() => change({ steps: plan.steps.filter((_, i) => i !== index) })}>
+            Remover ação {index + 1}
+          </Button>
+        </fieldset>
+      ))}
+      <Button
+        disabled={plan.steps.length >= 20}
+        onClick={() =>
+          change({ steps: [...plan.steps, { action: 'assertText', selector: 'body', value: '' }] })
+        }
+      >
+        Adicionar ação do navegador
+      </Button>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={plan.screenshot}
+          onChange={(e) => change({ screenshot: e.target.checked })}
+        />
+        Guardar captura de tela
+      </label>
+      <small>
+        Chrome/Chromium e Node.js locais. Somente a origem do preview; cada conferência aguarda até 3 s, com
+        limite total de 20 s. Console e captura podem conter dados privados: revise antes de compartilhar.
+      </small>
+    </fieldset>
+  )
+}
 
 type Executor = {
   agent: string
@@ -856,28 +958,61 @@ function FlowStepInspector({
                 onChange={(source) =>
                   update({
                     verification: source
-                      ? { source, command: current.verification?.command || '' }
+                      ? { ...current.verification, source, command: current.verification?.command || '' }
                       : undefined,
                   })
                 }
               />
             </Field>
             {current.verification && (
-              <Field
-                label="Comando de verificação da entrega"
-                hint="O comando e o agente verificador usam a cópia isolada da entrega após sua autorização."
-              >
-                <input
-                  placeholder="node --test"
-                  value={current.verification.command}
-                  onChange={(e) =>
-                    current.verification &&
-                    update({
-                      verification: { ...current.verification, command: e.target.value },
-                    })
-                  }
-                />
-              </Field>
+              <>
+                <Field
+                  label="Comando de verificação da entrega"
+                  hint="O comando e o agente verificador usam a cópia isolada da entrega após sua autorização."
+                >
+                  <input
+                    placeholder="node --test"
+                    value={current.verification.command}
+                    onChange={(e) =>
+                      current.verification &&
+                      update({
+                        verification: { ...current.verification, command: e.target.value },
+                      })
+                    }
+                  />
+                </Field>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={!!current.verification.browser}
+                    onChange={(e) =>
+                      current.verification &&
+                      update({
+                        verification: {
+                          ...current.verification,
+                          browser: e.target.checked
+                            ? {
+                                folder: 'dist',
+                                path: '/',
+                                steps: [{ action: 'assertText', selector: 'body', value: '' }],
+                                screenshot: false,
+                              }
+                            : undefined,
+                        },
+                      })
+                    }
+                  />
+                  Verificar no navegador
+                </label>
+                {current.verification.browser && (
+                  <BrowserEditor
+                    plan={current.verification.browser}
+                    onChange={(browser) =>
+                      current.verification && update({ verification: { ...current.verification, browser } })
+                    }
+                  />
+                )}
+              </>
             )}
           </fieldset>
         )}
@@ -1876,6 +2011,11 @@ export default function Flows() {
                   <p>
                     Verificação obrigatória de {step.verification.source} ·{' '}
                     <code>{step.verification.command}</code>
+                    {step.verification.browser && (
+                      <pre className="text-preview">
+                        {JSON.stringify(step.verification.browser, null, 2)}
+                      </pre>
+                    )}
                   </p>
                 )}
                 {!!step.acceptance?.length && (

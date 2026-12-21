@@ -281,3 +281,11 @@ it('matches adjustment delivery to its own message and closes unconfirmed messag
     { id: 'one', text: 'primeiro', state: 'delivered', turn: 2 },
   ])
 })
+
+it('apresenta a identidade e a versão da entrega na autorização', () => {
+  const delivery = { attempt: 'pedreiro-1', base: 'commit-base', version: 'entrega-1' }
+  const view = describeApproval({ command: 'node --test', delivery })
+  expect(view.code).toBe('node --test')
+  expect(view.facts.find(([label]) => label === 'Entrega')?.[1]).toContain('entrega-1')
+  expect(view.facts.find(([label]) => label === 'Entrega')?.[1]).toContain('pedreiro-1')
+})

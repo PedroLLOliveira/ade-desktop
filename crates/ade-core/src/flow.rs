@@ -39,6 +39,8 @@ struct Step {
 struct Verification {
     source: String,
     command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser: Option<delivery::BrowserPlan>,
 }
 impl Step {
     fn reviews_transfer(&self) -> bool {
@@ -138,6 +140,9 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
             );
         }
         if let Some(check) = &s.verification {
+            if let Some(browser) = &check.browser {
+                browser.validate()?;
+            }
             ensure!(
                 spec.version == 3
                     && s.after.contains(&check.source)
@@ -461,6 +466,24 @@ impl Core {
             input.blocked.push(
                 "A verificação exige ambiente Local e políticas que permitam comandos e o acesso à entrega.".into(),
             );
+        }
+        if step
+            .verification
+            .as_ref()
+            .is_some_and(|check| check.browser.is_some())
+        {
+            for result in [
+                crate::web_evidence::browser().map(|_| ()),
+                which::which("node")
+                    .map(|_| ())
+                    .map_err(anyhow::Error::from),
+            ] {
+                if let Err(error) = result {
+                    input
+                        .blocked
+                        .push(format!("Navegador obrigatório indisponível: {error}"));
+                }
+            }
         }
         if spec.steps.iter().any(|verifier| {
             verifier
@@ -1617,6 +1640,7 @@ impl Core {
                 (
                     b.nodes[&check.source].run.clone().unwrap_or_default(),
                     check.command.clone(),
+                    check.browser.clone(),
                 )
             });
             if b.spec.version < 3 {
