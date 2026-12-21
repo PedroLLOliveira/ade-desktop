@@ -909,7 +909,7 @@ impl Store {
              )
              SELECT r.data, r.task_id, coalesce(l.pinned,0), f.id IS NOT NULL
              FROM runs r
-             LEFT JOIN session_labels l ON l.workspace=r.workspace AND l.session=r.session
+             LEFT JOIN session_labels l ON l.workspace=r.workspace AND l.session=r.task_id
              LEFT JOIN flow_refs f ON f.id=r.id
              WHERE r.workspace=?1 AND json_extract(r.data,'$.finished') < ?2
              ORDER BY r.created,r.id",

@@ -1077,6 +1077,14 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
     for run in [&pinned, &archived] {
         assert_eq!(s.wait(&run.id).await?.status, "completed");
     }
+    let transferred = core.start(Request {
+        previous: pinned.id.clone(),
+        handoff: ade_core::Handoff::Answer,
+        ..s.request("b")
+    })?;
+    assert_eq!(s.wait(&transferred.id).await?.status, "completed");
+    assert_ne!(transferred.session, pinned.session);
+    assert_eq!(transferred.effective_task_id(), pinned.effective_task_id());
     core.dispatch(
         "sessionEdit",
         json!({"workspace":ws,"id":pinned.id,"patch":{"pinned":true,"title":"marcador fixado"}}),
@@ -1108,7 +1116,13 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
     assert_eq!(s.wait(&other_run.id).await?.status, "completed");
 
     let db = rusqlite::Connection::open(s.home.join("ade.sqlite3"))?;
-    for id in [&pinned.id[..], &archived.id, referenced, &other_run.id] {
+    for id in [
+        &pinned.id[..],
+        &transferred.id,
+        &archived.id,
+        referenced,
+        &other_run.id,
+    ] {
         db.execute(
             "UPDATE runs SET data=json_set(data,'$.finished',0) WHERE id=?1",
             [id],
@@ -1127,7 +1141,7 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
 
     let preview = core.dispatch("purgePreview", request.clone()).await?;
     assert_eq!(preview["attempts"], json!([archived.id]));
-    assert_eq!(preview["pinnedAttempts"], 1);
+    assert_eq!(preview["pinnedAttempts"], 2);
     assert_eq!(preview["flowAttempts"], 1);
     core.dispatch(
         "sessionEdit",
@@ -1165,7 +1179,13 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
         |row| row.get(0),
     )?;
     assert_eq!(labels, 0);
-    for id in [&pinned.id[..], referenced, &other_run.id, &active.id] {
+    for id in [
+        &pinned.id[..],
+        &transferred.id,
+        referenced,
+        &other_run.id,
+        &active.id,
+    ] {
         assert!(core.run(id).is_ok() && s.home.join("runs").join(id).is_dir());
     }
     assert!(fs::read_to_string(s.root.join("app.txt"))?.starts_with("um\n"));

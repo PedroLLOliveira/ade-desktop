@@ -15,7 +15,7 @@ A prévia do relatório inclui `app.version` e `app.os`, além da configuração
 
 ## Limpeza do histórico
 
-Em **Configurações**, abra a limpeza de dados para conferir a retenção do workspace e os IDs elegíveis. A operação remove o registro da tentativa, os eventos, os comentários, os artefatos e as cópias gerenciadas pela ADE. Uma sessão arquivada segue a retenção. Fixar a sessão ou referenciar a tentativa em um fluxo preserva seu registro. Aguarde a conclusão das tarefas e dos fluxos ativos antes de confirmar.
+Em **Configurações**, abra a limpeza de dados para conferir a retenção do workspace e os IDs elegíveis. A operação remove o registro da tentativa, os eventos, os comentários, os artefatos e as cópias gerenciadas pela ADE. Uma sessão arquivada segue a retenção. Fixar a tarefa preserva todas as suas tentativas, inclusive as que trocaram de executor ou sessão. Tentativas referenciadas por fluxos também ficam protegidas. Aguarde a conclusão das tarefas e dos fluxos ativos antes de confirmar.
 
 Os arquivos do projeto, worktrees externas, outros workspaces, relatórios exportados, casos do Laboratório e rascunhos locais permanecem disponíveis. Quando a recuperação de rascunhos está disponível, os rascunhos da janela têm retenção própria de sete dias e podem ser descartados individualmente na área de rascunhos. O descarte do histórico não altera esse prazo.
 
