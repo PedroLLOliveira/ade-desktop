@@ -102,6 +102,9 @@ impl Core {
                 return Ok(json!(run));
             }
             "adapterInfo" => return self.adapter_info(&v).await,
+            "mcpInspect" => return self.mcp_inspect(&v).await,
+            "mcpInspectCancel" => return self.mcp_inspect_cancel(&v),
+            "mcpInspectExport" => return self.mcp_inspect_export(&v),
             "testProvider" => return self.provider_test(&v).await,
             "reviewDiffPreview" => return self.diff_review(v, false).await,
             "reviewDiff" => return self.diff_review(v, true).await,
