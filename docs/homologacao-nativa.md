@@ -27,6 +27,10 @@ Inclua a saída revisada de `ade bootstrap` na evidência de instalação.
 
 ## Windows ↔ WSL · #3
 
+Para repetir com os pacotes públicos, abra **Actions → Validar pacotes publicados → Run workflow** e informe a tag. O workflow confere os arquivos, hashes e fontes da tag e extrai a CLI Windows do NSIS. Importa uma distribuição Ubuntu Base 24.04.5 amd64 em WSL 1 no [runner Windows Server 2025](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-Readme.md). A [importação por tar](https://learn.microsoft.com/windows/wsl/use-custom-distro) usa uma distribuição com nome aleatório. A ADE instala o auxiliar extraído do DEB nessa distribuição e compara binários e versões com o manifesto. Ao final, o teste remove apenas a distribuição que criou e salva o resultado em `wsl.json`.
+
+O [roteiro de preparação](../tests/wsl_candidate.py) fixa os hashes do [Ubuntu Base](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/) e da biblioteca D-Bus. Ao mudar a imagem, confira os hashes com os índices da distribuição. A prova cobre o transporte da CLI em WSL 1. A janela e o WSL 2 precisam de validações separadas.
+
 Use a instalação Windows validada na #1 e uma distribuição dedicada. Liste as distribuições e versões com `wsl.exe --list --verbose`. Instale nela o auxiliar Linux `ade` da mesma revisão, com arquitetura compatível. No PowerShell do Windows, aponte `ADE_BIN` para a CLI instalada e execute o teste abaixo. Ele para somente a distribuição informada e a chamada seguinte ao auxiliar a inicia novamente.
 
 ```powershell
