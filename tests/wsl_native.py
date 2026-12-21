@@ -86,7 +86,7 @@ def exercise(distribution, path, helper, data, terminate):
             {"id": "write", "kind": "cli", "name": "Gravar marcador",
              "command": ["sh", "-c", "printf feito > comando.txt"]},
             {"id": "wait", "kind": "cli", "name": "Aguardar cancelamento",
-             "command": ["sh", "-c", "touch iniciou.txt; exec sleep 20"]},
+             "command": ["sh", "-c", "echo $$ > iniciou.txt; exec sleep 90"]},
         ]
         client.call("saveConfig", workspace=client.ws, config=config)
         target = {"workspace": client.ws, "environment": "wsl", "root": 0}
@@ -122,8 +122,18 @@ def exercise(distribution, path, helper, data, terminate):
             time.sleep(0.1)
         else:
             raise AssertionError("O comando a cancelar não iniciou na distribuição")
+        pid = remote("read", path="iniciou.txt")["content"].strip()
+        assert pid.isdigit() and int(pid) > 1
         client.call("cancel", id=waiting["id"])
         assert client.terminal(waiting["id"])["status"] == "cancelled"
+
+        for _ in range(25):
+            if wsl(distribution, "sh", "-c", 'test -d "/proc/$1" || echo fim', "ade", pid).strip() == "fim":
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError("O cancelamento deixou o processo ativo no WSL")
+        print("OK cancelamento do processo na distribuição")
 
         terminate()
         assert client.call("remote", op="hello", **target)["key"] == hello["key"]

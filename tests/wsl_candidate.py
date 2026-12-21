@@ -1,4 +1,4 @@
-"""Use an ephemeral WSL 1 distro and the Windows and Linux CLIs of one release."""
+"""Exercise a release or a Windows PR build with a published Linux helper in WSL 1."""
 
 import argparse
 import gzip
@@ -35,7 +35,7 @@ def download(asset, folder):
     return target
 
 
-def validate(assets, report):
+def validate(assets, report, candidate=None):
     manifest = json.loads((assets / "distribution.json").read_text(encoding="utf-8"))
     windows = manifest["builds"]["windows-x64"]
     linux = manifest["builds"]["linux-x64"]
@@ -61,6 +61,11 @@ def validate(assets, report):
         _, cli = extract(installer, data / "windows")
         if sha256(cli) != result["cli"]:
             raise ValueError("A CLI do NSIS diverge do inventário publicado")
+        if candidate:
+            result["windowsCandidate"] = {
+                "commit": os.environ["GITHUB_SHA"], "cli": sha256(candidate),
+            }
+            cli = candidate
         distro = "ADE-" + uuid4().hex
         helper = "/opt/ade/usr/bin/ade"
         command = ["wsl.exe", "-d", distro, "--cd", "/", "--exec"]
@@ -79,8 +84,10 @@ def validate(assets, report):
             actual = subprocess.check_output([*command, "sha256sum", helper], timeout=30)
             if actual.split()[0].decode("ascii") != result["helper"]:
                 raise ValueError("O auxiliar Linux diverge do inventário publicado")
-            expected = "ADE " + manifest["tag"].removeprefix("v")
-            for binary in ([str(cli)], [*command, helper]):
+            linux_version = manifest["tag"].removeprefix("v")
+            windows_version = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"] if candidate else linux_version
+            for binary, version in (([str(cli)], windows_version), ([*command, helper], linux_version)):
+                expected = "ADE " + version
                 banner = subprocess.check_output([*binary, "--help"], timeout=30).decode("utf-8")
                 if banner.splitlines()[0] != expected:
                     raise ValueError("A versão da CLI diverge da tag")
@@ -105,7 +112,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--windows-candidate", type=Path)
     args = parser.parse_args()
     if os.name != "nt" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("Use o runner Windows descartável do GitHub. Para teste manual, use wsl_native.py.")
-    validate(args.assets.resolve(), args.report)
+    validate(args.assets.resolve(), args.report, args.windows_candidate and args.windows_candidate.resolve())

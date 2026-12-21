@@ -7,6 +7,7 @@ on:
       - '.github/workflows/verify-release.yml'
       - 'tests/wsl_candidate.py'
       - 'tests/wsl_native.py'
+      - 'crates/ade-core/src/process.rs'
   workflow_dispatch:
     inputs:
       tag:
@@ -48,8 +49,20 @@ jobs:
           python scripts/assemble-release.py verify --tag "$TAG" --commit "$commit" --output .local/installed-assets
           echo "Pacotes verificados em $TAG ($commit)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Compilar a CLI Windows desta PR
+        if: github.event_name == 'pull_request'
+        run: |
+          rustup toolchain install 1.96.1 --profile minimal
+          cargo +1.96.1 build --locked -p ade-cli
+
       - name: Testar a CLI Windows com o auxiliar do DEB em um Ubuntu descartável
-        run: python -u tests/wsl_candidate.py --assets .local/installed-assets --report .local/validation/wsl.json
+        shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            args+=(--windows-candidate target/debug/ade.exe)
+          fi
+          python -u tests/wsl_candidate.py --assets .local/installed-assets --report .local/validation/wsl.json "${args[@]}"
 
       - uses: actions/upload-artifact@v6.0.0
         with:
