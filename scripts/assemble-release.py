@@ -131,9 +131,14 @@ def record(out, name, commit, report):
         tools["native"] = run("clang-cl", "--version").decode().splitlines()[0]
     validation = json.loads(report.read_text(encoding="utf-8"))
     require(validation["commit"] == commit, "Relatório de extração divergente")
+    require(validation["installer"].get("files"), "Inventário do instalador ausente")
+    require({"binaries", "cli", "desktop"} <= validation["checks"].keys()
+            and all(check == "success" for check in validation["checks"].values()),
+            "Validação nativa incompleta")
     out.write_text(json.dumps({
         "platform": name, "architecture": platform.machine(), "os": platform.system(), "commit": commit,
         "toolchain": tools, "installer": validation["installer"], "binaries": validation["binaries"],
+        "checks": validation["checks"], "platformVersion": validation["platform_version"],
     }, indent=2) + "\n", encoding="utf-8")
 
 
@@ -181,7 +186,7 @@ def assemble(out, tag, commit, repeated):
         for data, hashes in ((first, sums), (second, repeated_sums)):
             require(data["commit"] == commit and data["platform"] == name, f"Build divergente: {name}")
             artifact = data["installer"]
-            require(hashes.get(artifact["name"]) == artifact["sha256"] and artifact["files"],
+            require(hashes.get(artifact["name"]) == artifact["sha256"] and artifact.get("files"),
                     f"Instalador ou inventário divergente: {name}")
         require(first["installer"]["name"] == second["installer"]["name"]
                 and first["installer"]["files"] == second["installer"]["files"],

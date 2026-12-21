@@ -7,6 +7,9 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
+
+import distribution
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("assemble_release", ROOT / "scripts/assemble-release.py")
@@ -34,6 +37,32 @@ def reject(action, message):
         assert message in str(error), error
     else:
         raise AssertionError(message)
+
+
+def windows_inventory(root):
+    install = root / "ADE instalação"
+    (install / "bin").mkdir(parents=True)
+    (root / "upgrade-state").mkdir()
+    (root / "upgrade-state" / "ade.sqlite3").write_text("fixture")
+    result = {"version": "1.0.0", "checks": {}, "installer": {}}
+    installer = root / "installer.exe"
+    installer.write_text("fixture")
+    for name in ("ade-desktop.exe", "bin/ade.exe", "uninstall.exe"):
+        (install / name).write_text("fixture")
+
+    def uninstall(*args, **kwargs):
+        shutil.rmtree(install)
+
+    with (
+        patch.object(distribution, "nsis_install"),
+        patch.object(distribution, "call_installed", side_effect=[
+            {"id": "ws"}, {}, {"version": "1.0.0"}, {"workspace": {"id": "ws", "trusted": True}},
+        ]),
+        patch.object(distribution.subprocess, "run", side_effect=uninstall),
+        distribution.windows_upgrade(installer, installer, root, result),
+    ):
+        assert result["installer"]["files"] == ["ade-desktop.exe", "bin/ade.exe", "uninstall.exe"]
+    assert result["checks"]["nsis_uninstall"] == "success"
 
 
 def exercise(root):
@@ -77,6 +106,8 @@ def exercise(root):
 
 
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temporary:
+        windows_inventory(Path(temporary))
     with tempfile.TemporaryDirectory() as temporary:
         exercise(Path(temporary))
     print("OK tag, ZIP, exclusão de dados locais e detecção de ativos alterados")
