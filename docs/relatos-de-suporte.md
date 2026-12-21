@@ -5,6 +5,8 @@
 3. Salve em uma pasta adequada. Reabra o JSON salvo e confira o conteúdo antes de anexar o arquivo ao chamado. Se precisar enviar uma captura de tela ou saída de terminal, faça a mesma revisão nesse material.
 4. Para criar um caso no **Laboratório de IA** a partir da execução, use **Criar caso**. Revise a entrada e o resultado esperado nas duas telas de confirmação. Use exemplos sintéticos quando precisar compartilhar o caso.
 
+Para investigar uma aplicação externa, [importe um trace local](traces.md) no Laboratório e substitua o conteúdo por um exemplo mínimo antes de salvar. Evite anexar o trace original ao chamado.
+
 Se uma prévia contiver dados que você prefere omitir, cancele e descreva os passos para reproduzir o problema usando um workspace descartável.
 
 ## Modelo de relato
@@ -20,3 +22,16 @@ Em **Configurações**, abra a limpeza de dados para conferir a retenção do wo
 Os arquivos do projeto, worktrees externas, outros workspaces, relatórios exportados, casos do Laboratório e rascunhos locais permanecem disponíveis. Quando a recuperação de rascunhos está disponível, os rascunhos da janela têm retenção própria de sete dias e podem ser descartados individualmente na área de rascunhos. O descarte do histórico não altera esse prazo.
 
 Na CLI, use `ade purgePreview -` com o ID do workspace para obter o alcance. Envie `confirm: true` e o `token` da prévia a `ade purge -` depois de revisar. Se a seleção mudar, gere outra prévia.
+
+## Como reproduzir a verificação de privacidade
+
+Use uma compilação local e dados descartáveis. Os testes criam diretórios temporários e afirmam o que deve continuar visível depois da limpeza.
+
+| Teste | O que confere |
+| --- | --- |
+| `xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/privacy_window.py` no Linux | Marcadores sintéticos em documentos, respostas, erros, verificações, títulos e comentários. Confere revisão e cancelamento, caso salvo, conteúdo exportado, remoção dos registros de comentários, visibilidade, respostas, eventos e títulos, pasta da tentativa, dados do outro workspace e cópia já exportada. |
+| `cargo test --locked -p ade-core --test executions purge_preview` | Tarefa fixada com troca de executor, arquivamento, fluxo que referencia uma tentativa, execução ativa, outra raiz e confirmação de uma prévia que ficou desatualizada. |
+| `cargo test --locked -p ade-core --test executions retention_never` | Preservação da worktree externa usada em modo direto. |
+| `python3 tests/contract.py` | Proteção de uma tentativa referenciada por fluxos e indicação de origem removida na linhagem após descartar os checkpoints de teste. |
+
+A conferência do SQLite verifica os registros acessíveis pelo aplicativo. Ela não comprova apagamento físico em páginas livres, arquivos de diário ou backups. Guarde ou remova separadamente as exportações e cópias que você controla.

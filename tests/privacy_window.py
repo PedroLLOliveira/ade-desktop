@@ -11,7 +11,7 @@ from desktop import cli, testing
 def markers(label):
     return {
         field: f"SYNTHETIC_{label}_{field.upper()}"
-        for field in ("document", "answer", "tool", "title", "error", "prompt")
+        for field in ("document", "answer", "tool", "title", "error", "prompt", "comment", "reply")
     }
 
 
@@ -61,7 +61,28 @@ def create_run(root, marker):
     details = cli("details", id=run["id"])
     assert details["input"]["documents"][0]["text"] == marker["document"]
     assert marker["answer"] in details["result"]
-    return workspace, run
+    (comment,) = cli(
+        "comment", id=run["id"], path="context.txt", version="v1",
+        scope="file", visibility="private", text=marker["comment"],
+    )
+    cli("commentReply", id=run["id"], commentId=comment["id"], text=marker["reply"])
+    return workspace, run, comment["id"]
+
+
+def assert_records(data, ws, run, comment, present):
+    """Check logical deletion in the live database and in ADE's managed files."""
+    assert (data / "state" / "runs" / run["id"]).exists() == present
+    with sqlite3.connect(data / "state" / "ade.sqlite3") as db:
+        for table, column, key in [
+            ("runs", "id", run["id"]),
+            ("events", "run", run["id"]),
+            ("comments", "run", run["id"]),
+            ("comment_replies", "comment_id", comment),
+            ("comment_visibility", "comment_id", comment),
+            ("session_labels", "workspace", ws),
+        ]:
+            row = db.execute(f"SELECT 1 FROM {table} WHERE {column}=? LIMIT 1", (key,)).fetchone()
+            assert bool(row) == present, table
 
 
 def preview(driver, label):
@@ -90,8 +111,8 @@ def closed_review(driver):
 
 def exercise(driver, data):
     first, second = markers("FIRST"), markers("SECOND")
-    workspace, run = create_run(data / "first", first)
-    other, other_run = create_run(data / "second", second)
+    workspace, run, comment = create_run(data / "first", first)
+    other, other_run, other_comment = create_run(data / "second", second)
     cli("workspace", workspace=workspace)
 
     driver.start()
@@ -141,6 +162,8 @@ def exercise(driver, data):
         first["tool"],
         first["title"],
         first["error"],
+        first["comment"],
+        first["reply"],
         *second.values(),
     ):
         assert marker not in draft, marker
@@ -158,6 +181,12 @@ def exercise(driver, data):
     driver.key("\ue00c")
     closed_review(driver)
     assert not any(event["kind"] == "exported" for event in cli("events", id=run["id"]))
+
+    # Export explicitly reviewed content to a disposable folder outside ADE.
+    report["prompt"], report["result"] = "Revisado", "Exemplo sintético"
+    exported = Path(cli("export", id=run["id"], reviewed=True, folder=str(data), content=json.dumps(report)))
+    assert json.loads(exported.read_text()) == report
+    assert not any(marker in exported.read_text() for marker in (*first.values(), *second.values()))
 
     open_review(driver, "Criar caso")
     entry = preview(driver, "Revisar entrada do caso")
@@ -196,10 +225,15 @@ def exercise(driver, data):
     assert other_run["id"] not in dialog
     driver.button("Cancelar")
     assert cli("run", id=run["id"])["id"] == run["id"]
+    assert_records(data, workspace, run, comment, True)
+    assert_records(data, other, other_run, other_comment, True)
     driver.button("Limpar expiradas")
     driver.button("Excluir dados")
-    driver.wait("document.body.innerText.includes('1 tentativas removidas')")
+    driver.wait("document.body.innerText.includes('1 tentativa removida')")
     assert cli("runs", workspace=workspace) == []
+    assert_records(data, workspace, run, comment, False)
+    assert_records(data, other, other_run, other_comment, True)
+    assert json.loads(exported.read_text()) == report
     assert (data / "first" / "context.txt").read_text() == first["document"]
     assert cli("run", id=other_run["id"])["id"] == other_run["id"]
     assert cli("workspace", workspace=workspace)["lab"]["cases"]
