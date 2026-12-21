@@ -64,7 +64,9 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
         first = client.call("lsp", **ctx, **doc, method="sync")
         pids.append(first["pid"])
         diagnostic = client.wait(
-            lambda m: m.get("event") == "diagnostics" and m["data"]["rows"], 12
+            lambda m: m.get("event") == "diagnostics" and any(
+                r["line"] == 3 and r["severity"] == 1 for r in m["data"]["rows"]
+            ), 16
         )
         print(
             "LSP OK",
@@ -104,7 +106,9 @@ with tempfile.TemporaryDirectory(prefix="ade-protocols-") as tmp, Client(tmp) as
         definition = client.call("lsp", **other_ctx, **other_doc, method="definition", line=2, column=17)
         assert definition["root"] == 1 and definition["path"] == "main.ts"
 
-        disk = code.replace("double", "twice")
+        # Also remove the unused-variable suggestion (TS6133). Some versions
+        # report it separately from the type error, others in the same event.
+        disk = code.replace("double", "twice").replace("const value", "export const value")
         (client.project / "main.ts").write_text(disk)
         doc["content"] = (client.project / "main.ts").read_text()
         client.call("lsp", **ctx, **doc, method="sync")
