@@ -25,6 +25,8 @@ def create_run(root, marker):
         "}\n"
         "require('node:fs').readFileSync(0, 'utf8');\n"
         "console.log('token=synthetic_fixture_token ' + values.answer);\n"
+        "console.log('-----BEGIN PRIVATE KEY-----\\nsynthetic_fixture_key\\n-----END PRIVATE KEY-----');\n"
+        "console.log(JSON.stringify({client_secret: 'synthetic_fixture_client', password: 'inicio \\\"synthetic_fixture_password\\\" fim'}));\n"
     )
     workspace = cli("open", roots=[str(root)])["id"]
     cli("trust", workspace=workspace, trusted=True)
@@ -85,6 +87,9 @@ def exercise(driver, data):
     driver.button("Exportar")
     draft = preview(driver, "Revisar exportação")
     report = json.loads(draft)
+    assert report["app"]["version"] == cli("bootstrap")["version"]
+    assert report["app"]["os"] == cli("bootstrap")["os"]
+    assert set(report["app"]) == {"version", "os"}
     assert report["run"]["id"] == run["id"]
     assert first["prompt"] in report["prompt"] and first["answer"] in report["result"]
     assert "[REMOVIDO]" in report["prompt"] and "[REMOVIDO]" in report["result"]
@@ -110,6 +115,7 @@ def exercise(driver, data):
     driver.button("Confirmar")
     expected = preview(driver, "Revisar resultado esperado")
     assert first["answer"] in expected and "[REMOVIDO]" in expected
+    assert "synthetic_fixture_" not in expected
     driver.button("Cancelar")
     assert not (cli("workspace", workspace=workspace).get("lab") or {}).get("cases")
 
