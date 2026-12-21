@@ -11,11 +11,20 @@ import { SettingMeta } from './SettingsSearch'
 
 type Outcome = { ok: boolean; kind: string; status: number | null; message: string; ms: number }
 type Test = Outcome & { model: string }
-const useProviders = create<{ tests: Record<string, Test>; keys: Record<string, boolean> }>(() => ({
-  tests: {},
-  keys: {},
-}))
+const useProviders = create<{ tests: Record<string, Test>; keys: Record<string, boolean | 'unavailable'> }>(
+  () => ({
+    tests: {},
+    keys: {},
+  }),
+)
 const slot = (workspace: string, p: Provider) => JSON.stringify([workspace, p.id, p.url, p.credential])
+
+const target = (workspace: string, p: Provider) => ({
+  workspace,
+  id: p.id,
+  expectedUrl: p.url,
+  expectedCredential: p.credential,
+})
 
 /** Whether each provider that references a key has it in the system vault. Never reads the key itself. */
 export async function refreshKeys(workspace: string, providers: Provider[]) {
@@ -26,7 +35,9 @@ export async function refreshKeys(workspace: string, providers: Provider[]) {
         async (p) =>
           [
             slot(workspace, p),
-            await call<boolean>('credential', { id: p.id, workspace, check: true }).catch(() => false),
+            await call<boolean>('credential', { ...target(workspace, p), check: true }).catch(
+              () => 'unavailable' as const,
+            ),
           ] as const,
       ),
   )
@@ -40,6 +51,7 @@ export function providerState(
 ) {
   const ref = slot(workspace, p)
   const test = tests[ref]
+  if (p.credential && keys[ref] === 'unavailable') return { label: 'Cofre indisponível', tone: 'warn' }
   if (p.credential && keys[ref] === false) return { label: 'Sem chave', tone: 'warn' }
   if (test && (!p.models.length || p.models.includes(test.model)))
     return test.ok ? { label: 'Conectado', tone: 'ok' } : { label: 'Falhou', tone: 'bad' }
@@ -73,7 +85,9 @@ export function ProviderFields({
   const stored = useProviders((s) => s.keys[ref])
   const saved = config.providers.find((v) => v.id === p.id)
   const unsaved = !saved || JSON.stringify(saved) !== JSON.stringify(p)
-  const [secret, type] = useState('')
+  const [draft, setDraft] = useState({ ref, value: '' })
+  const secret = draft.ref === ref ? draft.value : ''
+  useEffect(() => setDraft({ ref, value: '' }), [ref])
   const [model, pick] = useState(p.models[0] || '')
   const [busy, working] = useState(false)
   const test = lastTest?.model === model.trim() ? lastTest : undefined
@@ -83,7 +97,7 @@ export function ProviderFields({
   }, [models])
   useEffect(() => {
     if (p.credential && saved) void refreshKeys(workspace, [saved])
-  }, [workspace, saved?.credential, saved?.url])
+  }, [workspace, saved?.id, saved?.credential, saved?.url])
   const state = providerState(p, workspace, useProviders())
   const Icon = icons[state.tone as keyof typeof icons]
   const clearTest = () =>
@@ -95,8 +109,12 @@ export function ProviderFields({
   const key = async (remove = false) => {
     if (remove && !(await confirmAction('Remover a chave deste endereço do cofre do sistema?', 'Remover')))
       return
-    await call('credential', { id: p.id, workspace, value: secret, delete: remove })
-    type('')
+    await call('credential', {
+      ...target(workspace, p),
+      value: remove ? undefined : secret,
+      delete: remove,
+    })
+    setDraft({ ref, value: '' })
     clearTest()
     await refreshKeys(workspace, [p])
     message(remove ? 'Chave removida do cofre.' : 'Chave salva no cofre do sistema.')
@@ -104,7 +122,7 @@ export function ProviderFields({
   const run = async () => {
     working(true)
     try {
-      const result = await call<Outcome>('testProvider', { workspace, id: p.id, model, value: secret })
+      const result = await call<Outcome>('testProvider', { ...target(workspace, p), model, value: secret })
       useProviders.setState((s) => ({ tests: { ...s.tests, [ref]: { ...result, model: model.trim() } } }))
     } catch (e) {
       fail(e)
@@ -155,11 +173,13 @@ export function ProviderFields({
                 type="password"
                 autoComplete="off"
                 aria-label="Chave de API"
-                placeholder={stored ? 'Chave salva. Digite outra para substituir.' : 'Cole a chave de API'}
+                placeholder={
+                  stored === true ? 'Chave salva. Digite outra para substituir.' : 'Cole a chave de API'
+                }
                 value={secret}
                 disabled={busy}
                 onChange={(e) => {
-                  type(e.target.value)
+                  setDraft({ ref, value: e.target.value })
                   clearTest()
                 }}
               />
@@ -173,16 +193,20 @@ export function ProviderFields({
               <IconButton
                 title="Remover chave"
                 icon={Trash2}
-                disabled={!stored || unsaved || busy}
+                disabled={stored !== true || unsaved || busy}
                 onClick={() => void key(true).catch(fail)}
               />
             </div>
             <small>
               {unsaved
                 ? 'Salve o provedor antes de gravar a chave. '
-                : stored
-                  ? 'Há uma chave no cofre do sistema. '
-                  : 'Nenhuma chave salva. '}
+                : stored === 'unavailable'
+                  ? 'Desbloqueie o cofre ou verifique o serviço de credenciais e reabra o provedor. '
+                  : stored === undefined
+                    ? 'Consultando o cofre. '
+                    : stored
+                      ? 'Há uma chave no cofre do sistema. '
+                      : 'Nenhuma chave salva. '}
               Ela nunca volta para a tela.
             </small>
             <SettingMeta id="credential" />

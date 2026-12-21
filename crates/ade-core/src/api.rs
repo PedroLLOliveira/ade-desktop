@@ -30,6 +30,28 @@ pub(crate) fn opt_i64(v: &Value, key: &str) -> Result<Option<i64>> {
     }
 }
 
+/// The provider ID alone can outlive an edit in a second window. Older API
+/// clients without a snapshot still use the currently saved provider.
+pub(crate) fn ensure_provider_target(v: &Value, provider: &Provider) -> Result<()> {
+    ensure!(
+        opt_str(v, "expectedUrl")?.is_none_or(|url| url == provider.url)
+            && opt_str(v, "expectedCredential")?.is_none_or(|id| id == provider.credential),
+        "O endereço ou a referência da chave mudou. Reabra o provedor e confira o destino."
+    );
+    Ok(())
+}
+
+pub(crate) async fn stored_secret(provider: &Provider) -> Result<String> {
+    let id = provider.credential.clone();
+    let endpoint = provider.url.clone();
+    tokio::task::spawn_blocking(move || {
+        secret_key(&id, &endpoint)?
+            .get_password()
+            .map_err(credential_error)
+    })
+    .await?
+}
+
 pub fn secret_key(id: &str, endpoint: &str) -> Result<keyring::Entry> {
     valid_id(id)?;
     keyring::Entry::new(
@@ -321,9 +343,14 @@ impl Core {
                     .iter()
                     .find(|p| p.id == id)
                     .context("Provedor não encontrado")?;
+                ensure_provider_target(v, p)?;
                 let entry = secret_key(&p.credential, &p.url)?;
                 if flag(v, "check") {
-                    return Ok(json!(entry.get_password().is_ok()));
+                    return match entry.get_password() {
+                        Ok(_) => Ok(json!(true)),
+                        Err(keyring::Error::NoEntry) => Ok(json!(false)),
+                        Err(error) => Err(credential_error(error)),
+                    };
                 }
                 if flag(v, "delete") {
                     entry.delete_credential().map_err(credential_error)?;

@@ -217,7 +217,11 @@ def exercise(d, temp, port):
 
     pick(d, "Fechado")
     d.button("Testar conexão")
-    provider_result(d, "Sem chave no cofre do sistema")
+    vault = os.environ.get("ADE_TEST_ISOLATED_KEYRING") == "1"
+    if vault:
+        provider_result(d, "Salve a chave para esta URL")
+    else:
+        d.wait("['Salve a chave para esta URL','Desbloqueie-o'].some(s => document.querySelector('.provider-result')?.innerText.includes(s))")
     assert d.js("return document.querySelector('input[aria-label=\"Chave de API\"]').type") == "password"
     d.text('input[aria-label="Chave de API"]', WRONG)
     d.button("Testar conexão")
@@ -228,10 +232,16 @@ def exercise(d, temp, port):
     d.button("Testar conexão")
     provider_result(d, "Conexão e modelo funcionando")
     no_secrets(d)
-    # The typed key worked, but only a saved key makes the agent run, so the state stays "Sem chave".
-    assert "Sem chave" in d.js("return document.querySelector('.item-list').innerText")
-
-    vault = os.environ.get("ADE_TEST_ISOLATED_KEYRING") == "1"
+    # A successful typed-key test must not imply that a key was saved.
+    state = d.js("return document.querySelector('.state-badge.large').innerText")
+    assert "Sem chave" in state or (not vault and "Cofre indisponível" in state)
+    d.js("""[...document.querySelectorAll('label.field')].find(el => el.innerText.startsWith('Endereço do provedor')).querySelector('input').id='provider-test-address'""")
+    address = "#provider-test-address"
+    d.text(address, base + "/novo/v1")
+    d.wait("""document.querySelector('input[aria-label="Chave de API"]').value === ''""")
+    d.text(address, base + "/fechado/v1")
+    d.wait("""document.querySelector('input[aria-label="Chave de API"]').value === ''""")
+    d.text('input[aria-label="Chave de API"]', KEY)
     try:
         if vault:
             d.button("Salvar chave")

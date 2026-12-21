@@ -17,6 +17,7 @@ impl Core {
             .into_iter()
             .find(|p| p.id == string(v, "id"))
             .context("Provedor não encontrado")?;
+        api::ensure_provider_target(v, &provider)?;
         let model = string(v, "model").trim().to_string();
         ensure!(!model.is_empty(), "Informe um modelo para o teste");
         let typed = opt_str(v, "value")?
@@ -24,24 +25,10 @@ impl Core {
             .map(String::from);
         let key = match typed {
             Some(key) => Some(key),
-            None if !provider.credential.is_empty() => {
-                let p = provider.clone();
-                let stored = tokio::task::spawn_blocking(move || -> Result<String> {
-                    Ok(api::secret_key(&p.credential, &p.url)?.get_password()?)
-                })
-                .await?
-                .ok();
-                if stored.is_none() {
-                    return Ok(outcome(
-                        false,
-                        "key",
-                        None,
-                        "Sem chave no cofre do sistema.",
-                        0,
-                    ));
-                }
-                stored
-            }
+            None if !provider.credential.is_empty() => match api::stored_secret(&provider).await {
+                Ok(key) => Some(key),
+                Err(error) => return Ok(outcome(false, "key", None, &error.to_string(), 0)),
+            },
             None => None,
         };
         let http = reqwest::Client::builder()
