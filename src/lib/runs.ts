@@ -73,6 +73,16 @@ export function pendingPermission(events: RunEvent[]) {
   }
 }
 
+// Streamed text updates the preview but cannot change the task plan, permissions,
+// files or checks. Look at the entire event batch, including rows before a delta.
+export function taskContextRevision(events: RunEvent[] = []) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { kind, seq } = events[i]
+    if (kind !== 'delta' && kind !== 'message' && kind !== 'log') return seq
+  }
+  return 0
+}
+
 // Bound reflow in the live preview. Finished answers and paged events remain
 // available independently. A CLI message can already contain its line ending.
 export function liveOutput(events: RunEvent[], limit = 4096) {

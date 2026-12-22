@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { shallow } from 'zustand/shallow'
 import { mergeRun, pruneRecord, pushNavEntry, resolveTaskSelection, taskIdOf } from './runs'
 import { call, confirmAction, describe, pickFolders } from './bridge'
 import { discardDraft, draftKey, loadDrafts, saveDraft, useDrafts, type DraftInput } from './editorDrafts'
@@ -138,6 +139,8 @@ type State = {
   loading: boolean
   workspace?: Workspace
   layout: Layout
+  // Persist with the layout, without invalidating every layout subscriber per key.
+  editorPositions?: Layout['editorPositions']
   config?: Config
   lab: Lab
   flows: Workflow[]
@@ -207,6 +210,22 @@ export const useApp = create<State>(() => ({
 }))
 export const get = useApp.getState
 export const set = useApp.setState
+export type TabHeader = Omit<Tab, 'base' | 'content'>
+
+// Header and attachment controls need identity and dirty state, never the buffer text.
+export function tabHeaderSelector() {
+  let lastTabs: Tab[] | undefined
+  let headers: TabHeader[] = []
+  return ({ tabs }: Pick<State, 'tabs'>) => {
+    if (tabs === lastTabs) return headers
+    lastTabs = tabs
+    const next = tabs.map(({ base: _base, content: _content, ...header }) => header)
+    if (next.length !== headers.length || next.some((header, i) => !shallow(header, headers[i])))
+      headers = next
+    return headers
+  }
+}
+
 export const layout = (patch: Partial<Layout>) =>
   set((s) => ({
     layout: {
@@ -226,7 +245,7 @@ export const toggleMaximized = (panel: WorkbenchPanel) =>
   set((s) => ({ maximized: s.maximized === panel ? undefined : panel }))
 
 export function recordEditorPosition(key: string, position: EditorPosition) {
-  const saved = get().layout.editorPositions
+  const saved = get().editorPositions
   const previous = saved?.[key]
   if (
     previous &&
@@ -236,7 +255,7 @@ export function recordEditorPosition(key: string, position: EditorPosition) {
     previous.left === position.left
   )
     return
-  layout({ editorPositions: pruneRecord(saved, key, position, 100) })
+  set({ editorPositions: pruneRecord(saved, key, position, 100) })
 }
 
 export const settingsDrafts = new Map<
@@ -321,10 +340,12 @@ export async function persistDraft() {
 export async function persistLayout() {
   window.clearTimeout(saveTimer)
   saveTimer = undefined
-  const { workspace, layout, tabs, page, navBack, navForward, focused, settingsTab } = get()
+  const { workspace, layout, editorPositions, tabs, page, navBack, navForward, focused, settingsTab } =
+    get()
   if (!workspace) return
   const data = {
     ...layout,
+    editorPositions,
     page,
     navBack,
     navForward,
@@ -350,6 +371,7 @@ useApp.subscribe((s, old) => {
   if (s.loading || !s.workspace || old.workspace?.id !== s.workspace.id) return
   if (
     old.layout !== s.layout ||
+    old.editorPositions !== s.editorPositions ||
     old.tabs.length !== s.tabs.length ||
     old.page !== s.page ||
     old.navBack !== s.navBack ||
@@ -576,7 +598,7 @@ export async function activate(id: string, sample = false) {
             { root: 0, path: 'README.md' },
           ]
         : options.tabs
-    const restored = await Promise.allSettled(
+    const restoring = Promise.allSettled(
       sources.slice(0, 50).map(async (s) => {
         try {
           return toTab(s, await fileCall<TextFile>(id, s, 'read'))
@@ -590,6 +612,10 @@ export async function activate(id: string, sample = false) {
         }
       }),
     )
+    const [restored, runs] = await Promise.all([
+      restoring,
+      call<Run[]>('runs', { workspace: id, limit: 150 }),
+    ])
     const tabs = restored.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
     if (!tabs.some((t) => t.id === options.active)) options.active = tabs[0]?.id || ''
     if (!tabs.some((t) => t.id === options.second)) {
@@ -601,8 +627,7 @@ export async function activate(id: string, sample = false) {
     if (!data.workspace.roots[options.root]) options.root = 0
     if (sample && !data.layout) options.explorer = ['0:src', '0:tests', '0:docs']
     const restoredDraft = restoreWorkspaceDraft(data.draft, data.workspace, data.config, options)
-    await closeTerminals()
-    const runs = await call<Run[]>('runs', { workspace: id, limit: 150 })
+    if (get().workspace || get().terminals.length) await closeTerminals()
     if (runs.length === 150) {
       const active = await call<Run[]>('runs', { workspace: id, active: true, limit: 500 })
       for (const run of active) if (!runs.some((row) => row.id === run.id)) runs.push(run)
@@ -623,9 +648,11 @@ export async function activate(id: string, sample = false) {
       if (!check || check.workspace !== id) options.activeTask = ''
     }
     taskReqSeq++
+    const { editorPositions, ...workspaceLayout } = options
     set({
       workspace: data.workspace,
-      layout: options,
+      layout: workspaceLayout,
+      editorPositions,
       config: data.config,
       lab: data.lab || emptyLab,
       flows: data.flows || [],
@@ -659,7 +686,8 @@ export async function activate(id: string, sample = false) {
     if (options.activeTask) void loadTaskContext(options.activeTask)
     void call('watch', { workspace: id }).catch(fail)
     void refreshGit().catch(fail)
-    await reload()
+    // Reopening the already active workspace uses the bootstrap just fetched by init.
+    if (get().boot?.active !== id || sample) await reload()
   } finally {
     set({ loading: false })
   }
@@ -703,6 +731,7 @@ export async function closeWorkspace() {
     config: undefined,
     git: undefined,
     layout: defaultLayout,
+    editorPositions: undefined,
     tabs: [],
     runs: [],
     replies: {},

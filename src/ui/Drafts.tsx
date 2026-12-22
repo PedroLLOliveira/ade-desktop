@@ -18,7 +18,7 @@ import {
 } from '../lib/store'
 import type { Details, Run, TextFile } from '../lib/types'
 import { Button, Dialog, IconButton } from './common'
-import { Versions } from './Review'
+import { Versions } from './Versions'
 
 function inWorkspace(draft: Draft) {
   const { boot, workspace } = get()
@@ -103,10 +103,12 @@ async function recover({ draft, disk }: Preview) {
 export function DraftsButton() {
   const workspace = useApp((state) => state.workspace?.id)
   const home = useApp((state) => state.boot?.home)
-  const entries = useDrafts((state) => state.entries)
-    .filter((draft) => draft.workspace === workspace && draft.home === home)
-    .sort((a, b) => b.updated - a.updated)
   const [open, show] = useState(false)
+  // While closed only the count is visible. A keystroke edits an existing draft.
+  const local = (draft: Draft) => draft.workspace === workspace && draft.home === home
+  const count = useDrafts((state) => state.entries.filter(local).length)
+  const drafts = useDrafts((state) => (open ? state.entries : null))
+  const entries = drafts?.filter(local).sort((a, b) => b.updated - a.updated) ?? []
   const [preview, inspect] = useState<Preview>()
   const [busy, working] = useState(false)
   const close = () => {
@@ -126,9 +128,9 @@ export function DraftsButton() {
   return (
     <>
       <IconButton
-        title={entries.length ? `Rascunhos locais (${entries.length})` : 'Rascunhos locais'}
+        title={count ? `Rascunhos locais (${count})` : 'Rascunhos locais'}
         icon={History}
-        className={entries.length ? 'on' : ''}
+        className={count ? 'on' : ''}
         onClick={() =>
           void run(() => {
             loadDrafts()

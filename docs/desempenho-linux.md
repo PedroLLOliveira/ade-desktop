@@ -1,5 +1,22 @@
 # Referência de desempenho no Linux
 
+## Pacotes publicados antes das otimizações de abertura e digitação
+
+Medições dos DEBs extraídos no Ubuntu 24.04.5 x64, Core i5-12450H, 12 CPUs lógicas, 19,24 GiB de RAM, Node 22.13.1 e WebKitGTK 2.52.6 em Xvfb 1600 × 1000 × 24 sem DMABUF. A máquina estava em uso. Os arquivos registram o commit de cada build, o do roteiro e os SHA-256 da janela e da CLI. Os tempos incluem a criação da sessão do WebKitWebDriver e terminam quando o CodeMirror recebe foco. A digitação mede até o segundo quadro após cada tecla, com quatro processos emitindo eventos. Cada ensaio confere o texto digitado e a resposta parcial no painel.
+
+| Pacote e projeto | Abertura p95 de 30 | PSS após 60 s | Digitação p95 de 100 |
+| --- | ---: | ---: | ---: |
+| Meta | ≤ 2.000 ms | ≤ 300 MiB | ≤ 50 ms |
+| [v0.4.0 · Órbita](evidencias/v0.4.0/desempenho.json) | 2.774,62 ms | 203,18 MiB | 102 ms |
+| [v0.6.0-rc.1 · Órbita](evidencias/v0.6.0-rc.1/desempenho.json) | 3.171,46 ms | 218,69 MiB | 67 ms |
+| v0.6.0-rc.1 · Órbita + 6.000 arquivos | 2.969,92 ms | 218,87 MiB | 65 ms |
+
+Na rc.1 a jornada de 240,61 s concluiu 170 ciclos e exibiu a revisão de 12.000 linhas com 1.000 trechos. A PSS da ADE chegou a 382,74 MiB na revisão, com mais 383,22 MiB de ferramentas. Ao fechar as ferramentas, o aplicativo manteve 379,13 MiB. Depois de fechar a janela não ficaram processos ou contêineres do teste. A meta de 300 MiB é medida em repouso antes da jornada. O aumento durante a revisão ainda merece acompanhamento.
+
+A revisão seguinte carrega o editor na abertura, deixa a revisão para o primeiro uso e restaura as abas em paralelo com o histórico. A posição do cursor continua no estado persistido de cada projeto. Durante a edição ela fica separada das dimensões dos painéis e a digitação preserva o cache das abas. O texto em fluxo atualiza a conversa sem reconsultar o contexto completo da tarefa a cada trecho. As metas só podem ser avaliadas de novo com a série completa no pacote correspondente.
+
+## Referência anterior de desenvolvimento
+
 A referência usa os binários da ADE compilados a partir de `d66d0f23e8b96aac811b57f9538594f7138a9fda` em perfil `release`, com Rust 1.96.1 e Node 22.13.1. A máquina foi um Acer Aspire A515-57 com Intel Core i5-12450H, 12 CPUs lógicas e 19,24 GiB de RAM, rodando Ubuntu 24.04.5 LTS x86-64 e kernel 7.0.0-44-generic. A janela Tauri usou WebKitGTK em Xvfb a 1600 × 1000 com 24 bits. As amostras foram coletadas no checkout indicado com os roteiros desta PR em desenvolvimento. Houve outras validações locais durante parte da coleta. Os checksums identificam o par de binários.
 
 | Métrica | Meta | Órbita | Órbita + 6.000 arquivos |

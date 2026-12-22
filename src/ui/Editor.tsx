@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   EditorView,
   lineNumbers,
@@ -60,6 +60,8 @@ import {
   openFile,
   saveTab,
   set,
+  tabHeaderSelector,
+  type TabHeader,
   toggleSplit,
   useApp,
 } from '../lib/store'
@@ -108,7 +110,7 @@ const langComp = new Compartment(),
 const serverComp = new Compartment()
 const cache = new Map<string, EditorState>()
 function makeState(tab: Tab, key: string) {
-  const position = get().layout.editorPositions?.[key]
+  const position = get().editorPositions?.[key]
   const length = tab.content.replaceAll('\r\n', '\n').length
   const offset = (value: number | undefined) =>
     Number.isSafeInteger(value) ? Math.min(length, Math.max(0, value!)) : 0
@@ -183,14 +185,18 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
     const state = cached?.sliceDoc() === tab.content ? cached : makeState(tab, positionKey)
     let pending = 0
     restoreScroll.current = true
-    const savePosition = (view: EditorView) => {
-      if (restoreScroll.current || get().workspace?.id !== workspace || !view.scrollDOM.clientHeight) return
+    const savePosition = (view: EditorView, measureScroll = true) => {
+      if (restoreScroll.current || get().workspace?.id !== workspace) return
+      // Reading scroll offsets right after a document change forces synchronous layout.
+      // Scroll events update the offsets on the next animation frame instead.
+      if (measureScroll && !view.scrollDOM.clientHeight) return
+      const saved = get().editorPositions?.[positionKey]
       const { anchor, head } = view.state.selection.main
       recordEditorPosition(positionKey, {
         anchor,
         head,
-        top: Math.round(view.scrollDOM.scrollTop),
-        left: Math.round(view.scrollDOM.scrollLeft),
+        top: measureScroll ? Math.round(view.scrollDOM.scrollTop) : (saved?.top ?? 0),
+        left: measureScroll ? Math.round(view.scrollDOM.scrollLeft) : (saved?.left ?? 0),
       })
     }
     const view = new EditorView({
@@ -201,7 +207,7 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
         if (transactions.some((tr) => tr.docChanged && !tr.annotation(external)))
           editTab(tab.id, { content: view.state.sliceDoc() })
         if (view.hasFocus) updateCursor(view)
-        if (transactions.some((tr) => tr.selection || tr.docChanged)) savePosition(view)
+        if (transactions.some((tr) => tr.selection || tr.docChanged)) savePosition(view, false)
       },
     })
     ref.current = view
@@ -253,7 +259,7 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
     const view = ref.current
     if (!view || !visible) return
     view.requestMeasure({
-      read: () => get().layout.editorPositions?.[positionKey],
+      read: () => get().editorPositions?.[positionKey],
       write(position) {
         if (view !== ref.current) return
         if (restoreScroll.current) {
@@ -338,6 +344,16 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
     />
   )
 }
+function ActiveBuffer({ id, pane }: { id: string; pane: 'active' | 'second' }) {
+  const tab = useApp((s) => s.tabs.find((tab) => tab.id === id))
+  return tab ? <Buffer tab={tab} pane={pane} /> : null
+}
+
+function saveOpenTab(id: string) {
+  const tab = get().tabs.find((tab) => tab.id === id)
+  if (tab) void saveTab(tab).catch(fail)
+}
+
 function Pane({
   pane,
   review = false,
@@ -349,12 +365,12 @@ function Pane({
   reviewContent?: ReactNode
   hidden?: boolean
 }) {
-  const tabs = useApp((s) => s.tabs)
+  const tabs = useApp(useMemo(tabHeaderSelector, []))
   const options = useApp((s) => s.layout)
   const workspace = useApp((s) => s.workspace!)
   const file = tabs.find((t) => t.id === options[pane])
   const active = useRef<HTMLButtonElement>(null)
-  const [context, showContext] = useState<Tab>()
+  const [context, showContext] = useState<TabHeader>()
   useEffect(() => {
     active.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [file?.id])
@@ -440,7 +456,7 @@ function Pane({
             />
           )}
           {!review && file?.dirty && (
-            <IconButton icon={Save} title="Salvar arquivo" onClick={() => void saveTab(file).catch(fail)} />
+            <IconButton icon={Save} title="Salvar arquivo" onClick={() => saveOpenTab(file.id)} />
           )}
           <IconButton icon={FilePlus2} title="Novo arquivo" onClick={() => void newFile().catch(fail)} />
           {!review && file && (
@@ -470,7 +486,7 @@ function Pane({
             </div>
             {file.remoteRoot && <RemoteDestination tab={file} />}
             {file.remoteError && <RemoteNotice tab={file} key={file.id} />}
-            {!file.remoteUnloaded && <Buffer tab={file} pane={pane} />}
+            {!file.remoteUnloaded && <ActiveBuffer id={file.id} pane={pane} />}
           </>
         ) : (
           <EditorHome />
@@ -504,7 +520,7 @@ function Pane({
               disabled={!context.dirty}
               onClick={() => {
                 showContext(undefined)
-                void saveTab(context).catch(fail)
+                saveOpenTab(context.id)
               }}
             >
               Salvar arquivo
@@ -523,7 +539,7 @@ function Pane({
     </section>
   )
 }
-function RemoteDestination({ tab }: { tab: Tab }) {
+function RemoteDestination({ tab }: { tab: TabHeader }) {
   const name = useApp((s) => s.config?.environments.find((env) => env.id === tab.remote)?.name)
   const root = tab.remoteRoot ?? ''
   const separator = root.includes('\\') ? '\\' : '/'
@@ -540,12 +556,13 @@ function RemoteDestination({ tab }: { tab: Tab }) {
   )
 }
 
-function RemoteNotice({ tab }: { tab: Tab }) {
+function RemoteNotice({ tab }: { tab: TabHeader }) {
   const [busy, setBusy] = useState(false)
   async function reconnect() {
     setBusy(true)
     try {
-      await reconnectFile(tab)
+      const current = get().tabs.find((item) => item.id === tab.id)
+      if (current) await reconnectFile(current)
     } catch (error) {
       fail(error)
     } finally {

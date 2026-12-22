@@ -199,6 +199,7 @@ export function shortcuts(e: KeyboardEvent) {
       e.stopPropagation()
     return
   }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) return
   if (e.defaultPrevented || document.querySelector('dialog[open]')) return
   const s = get()
   if (
@@ -714,6 +715,15 @@ export function Header({ width, drafts }: { width: number; drafts?: React.ReactN
     </header>
   )
 }
+function CursorPosition() {
+  const cursor = useApp((s) => s.cursor)
+  return (
+    <span>
+      Ln {cursor.line}, Col {cursor.column}
+    </span>
+  )
+}
+
 export function StatusBar() {
   const page = useApp((s) => s.page)
   const zoom = useApp((s) => interfaceZoom(s.layout.zoom))
@@ -721,7 +731,6 @@ export function StatusBar() {
   const config = useApp((s) => s.config)
   const environment = useApp((s) => s.layout.environment)
   const git = useApp((s) => s.git)
-  const cursor = useApp((s) => s.cursor)
   const active = useApp((s) => s.layout[s.focused])
   const name = useApp((s) => s.tabs.find((t) => t.id === active)?.path)
   const boot = useApp((s) => s.boot)
@@ -763,9 +772,7 @@ export function StatusBar() {
           )}
           {name && page === 'editor' && (
             <>
-              <span>
-                Ln {cursor.line}, Col {cursor.column}
-              </span>
+              <CursorPosition />
               <span>UTF-8</span>
               <button onClick={() => palette('symbols')}>
                 <Braces size={13} />
