@@ -117,6 +117,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -147,6 +149,11 @@ jobs:
         run: |
           python3 scripts/assemble-release.py assemble --tag "v$VERSION" --commit "$GITHUB_SHA" --output release --repeated repeated
 
+      - name: Atestar a procedência dos hashes da distribuição
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/SHA256SUMS
+
       - name: Enviar, baixar e conferir os ativos antes de publicar
         shell: bash
         env:
@@ -176,5 +183,5 @@ jobs:
             --title "ADE Desktop $VERSION" --generate-notes "${flags[@]}" release/*
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir downloaded
           cmp release/SHA256SUMS downloaded/SHA256SUMS
-          python3 scripts/assemble-release.py verify --tag "$tag" --commit "$GITHUB_SHA" --output downloaded
+          python3 scripts/assemble-release.py verify --tag "$tag" --commit "$GITHUB_SHA" --output downloaded --provenance
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

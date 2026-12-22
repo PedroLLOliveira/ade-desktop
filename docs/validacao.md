@@ -6,7 +6,7 @@ Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Se
 
 1. Prepare e revise a versão na `main` antes de publicar. Use o agente **ADE · Preparar versão** com `preparar X.Y.Z` para uma release estável ou `preparar X.Y.Z-rc.1` para uma pré-release.
 2. Em **Actions → Publicar ADE Desktop → Run workflow**, selecione `main` e informe exatamente a versão dos manifestos, sem o prefixo `v`. Escolha `release` para uma versão estável ou `prerelease` para versões com sufixo `-alpha.N`, `-beta.N` ou `-rc.N`.
-3. O workflow testa e gera DEB, NSIS e DMG nos sistemas correspondentes. Depois publica uma tag apontando para o commit da execução, os instaladores sem assinatura, o pacote de exemplos do SDK e `SHA256SUMS`. A pré-release inclui o link para o roteiro de homologação e preserva a release estável em destaque. A mesma tag não é publicada duas vezes.
+3. O workflow testa e gera DEB, NSIS e DMG nos sistemas correspondentes. Depois publica uma tag apontando para o commit da execução, os instaladores sem assinatura nativa, o pacote de exemplos do SDK e `SHA256SUMS`. Nas próximas publicações, atesta a procedência de `SHA256SUMS` pelo GitHub OIDC e verifica a atestação dos hashes baixados antes de tornar a release pública. Confira o [alcance e o roteiro de verificação](assinatura-distribuicao.md). A pré-release inclui o link para o roteiro de homologação e preserva a release estável em destaque. A mesma tag não é publicada duas vezes.
 
 Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
 
