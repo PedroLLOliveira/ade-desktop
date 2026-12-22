@@ -143,11 +143,19 @@ Os testes Rust injetam falhas nos registros do SQLite. No Linux, `tests/flow_win
 
 `maxConcurrentSteps` limita as etapas despachadas em cada fluxo e a fila continua sujeita às permissões e à concorrência do workspace. `maxDelegationDepth` aceita de 0 a 3 e é transmitido aos filhos. O campo `timeout` de uma etapa usa o menor valor entre os limites da etapa, do agente e do fluxo. Os campos novos são opcionais e podem ser ajustados na janela ou no JSON enviado pela CLI.
 
+As duas variantes de `flowPreview` mostram `limits` para cada etapa. O prazo efetivo é `timeout`, o teto individual é `maxCost`, a capacidade máxima simultânea é `concurrentSteps`, a profundidade da delegação é `delegationDepth` e a quantidade de reenvios elegíveis é `rateLimitRetries`. Dependências, aprovações, reservas e outros trabalhos no mesmo workspace podem restringir ainda mais a concorrência. As prévias de fluxo salvo e de JSON avulso fazem as mesmas verificações de custo. Se o fluxo define um teto e qualquer agente não tiver um limite compatível, o início falha antes da primeira chamada.
+
 O cancelamento de uma etapa interrompe as delegações que ela mantém. Se o prazo da etapa vence durante uma delegação, a tentativa pai registra o tempo excedido e a tentativa filha é cancelada. O histórico conserva o vínculo entre as duas tentativas.
 
 Uma etapa com teto financeiro que ainda oferece delegação é bloqueada na composição. A ADE exige que cada etapa tenha seu próprio limite antes de reservar uma parcela do orçamento compartilhado. Uma tentativa despachada com uso ausente ou incompleto mantém a parte da reserva que ainda não foi contabilizada e suspende os próximos despachos do fluxo com orçamento. O histórico mostra separadamente gasto informado e reserva.
 
+A cada turno do Runtime ADE, o histórico separa a estimativa antes do envio (`turn.estimatedMaxCost`), o uso devolvido pelo provedor (`usage`) e a reserva que continua comprometida. O cálculo prévio usa o tamanho em bytes do pedido, a saída máxima em tokens e os preços configurados por milhão. Essa estimativa não garante o valor da fatura externa. A confirmação depende das métricas que o provedor devolve. Uma tarifa desatualizada, um modelo multimodal ou regras de cobrança específicas podem alterar o custo real. O limite do Claude Code é repassado a `--max-budget-usd`. Um executor sem suporte verificável a teto não pode usar uma etapa com teto. Chamadas externas, autenticação e cobrança permanecem sob controle do executor.
+
 No runtime ADE, uma resposta HTTP 429 pode repetir a mesma requisição de modelo, com espera exponencial, no máximo `attempts - 1` vezes por tentativa de execução. A espera considera `Retry-After` em segundos. Outros formatos de cabeçalho deixam o erro visível sem repetir. A espera permanece sujeita ao tempo e cancelamento do agente. Erros de transporte seguem o caminho de reconciliação, e a repetição não escolhe outro provedor nem executa novamente as ferramentas anteriores.
+
+O evento `providerFailure` diferencia falha de rede, limite do provedor, recusa de credenciais, erro de requisição e resposta inconclusiva. Registra a categoria e o status HTTP quando disponível. A ADE descarta o corpo de erro do provedor, que pode repetir partes da requisição. Se a cobrança continuar desconhecida, a tentativa fica com a reserva pendente mesmo quando a causa da falha é conhecida. A troca de provedor exige revisar o fluxo, o destino e a seleção de dados antes de executar novamente.
+
+O [teste com duas instâncias](../tests/flow_budget.py) interrompe o controlador durante uma requisição, confere a reserva em outra instância e reabre a ADE para testar o bloqueio da repetição. Também mede os intervalos dos reenvios e simula cabeçalho incorreto, cota esgotada, credencial recusada e perda de conexão, tudo em loopback.
 
 Falhas permanentes não repetem a etapa inteira, mesmo com custo informado e `attempts > 1`. Esse campo limita as requisições elegíveis a repetição por HTTP 429 no Runtime ADE. Uma nova tentativa de etapa depende de revisão pela janela ou por `flowResume`/`flowStart`. Falhas de transporte ou cancelamentos após despacho podem ter efeitos incertos; o motor exige reconciliação antes de repetir.
 
@@ -239,3 +247,36 @@ Eventos remotos autenticados e webhooks ficam para uma fase que defina autentica
 ## Regressões de qualidade e operação
 
 A suíte de regressão compara um agente único e um fluxo revisável na mesma base sintética. Os cenários mostram como uma transferência incompleta afeta o teste da entrega e quais tentativas são reaproveitadas após uma falha. [Medir regressões em fluxos](regressoes-fluxos.md)
+
+## Navegação do Servente na entrega web
+
+Na etapa de leitura que verifica a entrega isolada do Pedreiro, habilite **Verificar no navegador**. Configure o comando do projeto (testes e/ou build), a pasta pública com `index.html`, a página inicial e as ações. A CLI usa o mesmo campo opcional `verification.browser` nos fluxos v3:
+
+```json
+{
+  "verification": {
+    "source": "pedreiro",
+    "command": "node --test",
+    "browser": {
+      "folder": "dist",
+      "path": "/",
+      "steps": [
+        { "action": "fill", "selector": "#nome", "value": "Ada" },
+        { "action": "click", "selector": "#saudar" },
+        { "action": "assertText", "selector": "#resultado", "value": "Olá Ada" }
+      ],
+      "screenshot": false
+    }
+  }
+}
+```
+
+O comando roda primeiro na cópia materializada da versão da entrega. Se passar, a ADE abre o mesmo servidor estático de **Preview web** nessa cópia, em porta automática de `127.0.0.1`, e executa o roteiro com Chrome/Chromium headless. Node.js e o navegador precisam estar disponíveis no ambiente Local; `ADE_PREVIEW_CHROMIUM` pode apontar para o executável absoluto. A prévia bloqueia o início se essas ferramentas estiverem ausentes. A autorização de **Executar verificação da entrega** apresenta comando, roteiro e versão. Confiança, permissão de comandos, acesso à entrega e políticas de rede continuam obrigatórios.
+
+O roteiro aceita de 1 a 20 ações `click`, `fill` (input ou textarea) e `assertText` (contém o texto), incluindo pelo menos uma conferência com texto não vazio. Cada conferência espera até 3 segundos; o processo completo do navegador tem limite de 20 segundos e também respeita cancelamento e prazo da etapa. Requisições fora da origem do preview são bloqueadas. Essa primeira entrega cobre aplicações estáticas locais; servidores de desenvolvimento, autenticação, abas adicionais e ferramentas de navegador externas ainda não participam deste contrato.
+
+Em **Revisar entrega**, abra a verificação obrigatória para conferir URL, horário, versão do navegador, console, falha e captura opcional. Os dados ficam no histórico local da tentativa verificadora, cobertos pelo hash da evidência e vinculados à tentativa e versão do Pedreiro. Console e mensagens recebem a redação usual; imagens e valores preenchidos podem conter dados privados. Revise antes de compartilhar. Esses dados não são enviados automaticamente a outro provedor.
+
+Falha no comando, na navegação, na conferência, timeout ou cancelamento bloqueia a aprovação da entrega. O preview e a árvore local de processos são encerrados ao sair da verificação. Reexecute o Pedreiro após uma correção e repita as etapas dependentes: a aprovação e as evidências da versão anterior deixam de autorizar a nova entrega. Para usar Playwright ou outro verificador do projeto, mantenha o comando de verificação existente; o roteiro embutido é opcional.
+
+A regressão local `ADE_BIN=/caminho/ade python3 tests/browser_delivery.py` demonstra preenchimento, clique, falha funcional, correção, evidências, timeout, cancelamento, recusa de evidência adulterada e aplicação humana da versão verificada, sem contas nem cota externa. O cenário complementa o Canteiro de Obras (#57) e a navegação do Servente (#59); a homologação com modelos autenticados do épico permanece separada.

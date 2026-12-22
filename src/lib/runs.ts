@@ -31,6 +31,7 @@ export function runActivity(events: RunEvent[]) {
     toolUpdate: 'Atividade de ferramenta',
     changes: 'Alterações registradas',
     checkStarted: 'Verificação iniciada',
+    browserStarted: 'Navegação da entrega iniciada',
     check: 'Verificação concluída',
     redirectStatus: 'Situação do ajuste atualizada',
     cancelRequested: 'Cancelamento solicitado',
@@ -211,6 +212,7 @@ export function describeApproval(request: Record<string, unknown>): ApprovalView
   add('Rede', request.network)
   add('Permissões pedidas', request.permissions)
   add('Agente', request.agent)
+  add('Entrega', request.delivery)
   return { reason: text(request.reason), code, facts }
 }
 

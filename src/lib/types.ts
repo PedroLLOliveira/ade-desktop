@@ -376,6 +376,11 @@ export interface Review {
   bufferOnly: boolean
 }
 export interface CheckResult {
+  browser?: {
+    capture: Omit<WebCapture, 'captured' | 'status'> & { status: number | null; error?: string }
+    plan: BrowserPlan
+    captured: number
+  } | null
   delivery?: {
     attempt: string
     base: string | null
@@ -665,6 +670,15 @@ export interface TransferItem {
   redacted: boolean
   truncated: boolean
 }
+export interface BrowserPlan {
+  folder: string
+  path: string
+  steps: (
+    | { action: 'click'; selector: string }
+    | { action: 'fill' | 'assertText'; selector: string; value: string }
+  )[]
+  screenshot: boolean
+}
 export interface Step {
   id: string
   name: string
@@ -676,7 +690,7 @@ export interface Step {
   requiredTools?: string[]
   acceptance?: string[]
   transfer?: Partial<Record<string, TransferKind[]>>
-  verification?: { source: string; command: string }
+  verification?: { source: string; command: string; browser?: BrowserPlan }
   task: Partial<TaskRequest>
 }
 export interface Workflow extends Named {
@@ -726,6 +740,8 @@ export interface Restored {
   draft?: WorkspaceDraft | null
 }
 export interface Diagnostic extends Source {
+  server: string
+  environment: string
   line: number
   column: number
   message: string

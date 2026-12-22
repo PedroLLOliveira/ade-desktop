@@ -39,12 +39,15 @@ function Logs() {
   )
 }
 function Problems() {
-  const rows = useApp((s) => s.diagnostics)
+  const environment = useApp((s) => s.layout.environment)
+  const roots = useApp((s) => s.workspace!.roots)
+  const rows = useApp((s) => s.diagnostics).filter((row) => row.environment === environment)
   return (
     <div className="logs scroll">
       {rows.length
         ? rows.map((row, i) => (
             <button className="log-line" key={i} onClick={() => void openFile(row, row.line, row.column)}>
+              {roots.length > 1 && `[${row.root + 1} · ${basename(roots[row.root])}] `}
               {row.path}:{row.line} · {row.message}
             </button>
           ))

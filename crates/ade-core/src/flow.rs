@@ -39,6 +39,8 @@ struct Step {
 struct Verification {
     source: String,
     command: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    browser: Option<delivery::BrowserPlan>,
 }
 impl Step {
     fn reviews_transfer(&self) -> bool {
@@ -138,6 +140,9 @@ fn order(spec: &Spec) -> Result<Vec<String>> {
             );
         }
         if let Some(check) = &s.verification {
+            if let Some(browser) = &check.browser {
+                browser.validate()?;
+            }
             ensure!(
                 spec.version == 3
                     && s.after.contains(&check.source)
@@ -274,14 +279,6 @@ impl Launch {
                 &self.spec,
             )?;
             hashes.insert(step.id.clone(), input_hash(&input)?);
-            let mut blocked = input.blocked;
-            if let Some(max) = self.spec.max_cost
-                && input.agent.max_cost.is_none_or(|cost| cost > max)
-            {
-                blocked.push(
-                    "O agente precisa de um limite de custo dentro do orçamento do fluxo.".into(),
-                );
-            }
             steps.push(json!({
                 "id": step.id,
                 "agent": input.agent.name,
@@ -292,7 +289,8 @@ impl Launch {
                 "tools": input.tools,
                 "capabilities": input.capabilities,
                 "policy": input.policy,
-                "blocked": blocked,
+                "blocked": input.blocked,
+                "limits": execution_limits(&input, &self.spec, step),
                 "composed": input.composed,
             }));
         }
@@ -320,6 +318,18 @@ fn step_request(step: &Step, ws: &str, context: Option<&FlowContext>) -> Request
         context.apply(&mut req);
     }
     req
+}
+
+fn execution_limits(input: &Input, spec: &Spec, step: &Step) -> Value {
+    let builtin = input.agent.runtime == "builtin";
+    let concurrent = spec.max_concurrent_steps.unwrap_or(spec.steps.len());
+    json!({
+        "timeout": input.agent.timeout,
+        "maxCost": input.agent.max_cost,
+        "concurrentSteps": concurrent.min(spec.steps.len()).min(input.policy.concurrency),
+        "delegationDepth": if input.has("delegate") { spec.max_delegation_depth.unwrap_or(3) } else { 0 },
+        "rateLimitRetries": if builtin { step.attempts - 1 } else { 0 },
+    })
 }
 
 fn input_hash(input: &Input) -> Result<String> {
@@ -350,6 +360,8 @@ pub(crate) struct Executor {
     blocked: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sharing: Option<BTreeMap<String, Vec<transfer::Kind>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limits: Option<Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -462,6 +474,24 @@ impl Core {
                 "A verificação exige ambiente Local e políticas que permitam comandos e o acesso à entrega.".into(),
             );
         }
+        if step
+            .verification
+            .as_ref()
+            .is_some_and(|check| check.browser.is_some())
+        {
+            for result in [
+                crate::web_evidence::browser().map(|_| ()),
+                which::which("node")
+                    .map(|_| ())
+                    .map_err(anyhow::Error::from),
+            ] {
+                if let Err(error) = result {
+                    input
+                        .blocked
+                        .push(format!("Navegador obrigatório indisponível: {error}"));
+                }
+            }
+        }
         if spec.steps.iter().any(|verifier| {
             verifier
                 .verification
@@ -477,6 +507,13 @@ impl Core {
             .agent
             .timeout
             .min(step.timeout.unwrap_or(spec.timeout).min(spec.timeout));
+        if let Some(max) = spec.max_cost
+            && input.agent.max_cost.is_none_or(|cost| cost > max)
+        {
+            input.blocked.push(
+                "O agente precisa de um limite de custo dentro do orçamento do fluxo.".into(),
+            );
+        }
         if input.agent.max_cost.is_some() && input.has("delegate") {
             input.blocked.push("Este executor não consegue repartir o teto de custo entre agentes filhos. Remova a delegação ou use uma etapa separada.".into());
         }
@@ -528,6 +565,7 @@ impl Core {
             capabilities: input.capabilities.clone(),
             blocked: input.blocked.clone(),
             sharing: None,
+            limits: None,
         })
     }
 
@@ -578,10 +616,11 @@ impl Core {
             .map(|step| {
                 let mut req = step.task.clone();
                 req.workspace = ws.into();
-                let mut executor = self
+                let input = self
                     .flow_input(step, req, spec)
-                    .and_then(|input| self.flow_executor(&input))
                     .with_context(|| format!("Etapa {}", step.id))?;
+                let mut executor = self.flow_executor(&input)?;
+                executor.limits = Some(execution_limits(&input, spec, step));
                 executor.sharing = (spec.version == 3).then(|| step.transfer.clone());
                 Ok((step.id.clone(), executor))
             })
@@ -756,42 +795,44 @@ impl Core {
             );
             return;
         }
-        node.state = if run.remote_unconfirmed && possible_effect {
-            node.error = Some(format!(
-                "O ambiente remoto não confirmou o estado final. {}",
+        node.state =
+            if run.remote_unconfirmed && possible_effect {
+                node.error = Some(format!(
+                    "O ambiente remoto não confirmou o estado final. {}",
+                    run.error.as_deref().unwrap_or_default()
+                ));
+                "uncertain"
+            } else if unresolved_usage {
+                node.error = Some(format!(
+                "Uso incompleto ou desconhecido. Repetição suspensa no fluxo com orçamento. {}",
                 run.error.as_deref().unwrap_or_default()
-            ));
-            "uncertain"
-        } else if unresolved_usage {
-            node.error = Some(
-                "Uso incompleto ou desconhecido. Repetição suspensa no fluxo com orçamento.".into(),
-            );
-            "uncertain"
-        } else if run.status == "completed" {
-            if self.valid_flow_artifacts(run) {
-                "completed"
+            ).trim_end().to_owned());
+                "uncertain"
+            } else if run.status == "completed" {
+                if self.valid_flow_artifacts(run) {
+                    "completed"
+                } else {
+                    node.error = Some("Artefato ausente ou alterado desde o checkpoint".into());
+                    "invalid"
+                }
+            } else if (run.status == "interrupted"
+                || run.status == "cancelled"
+                || (run.status == "failed" && run.exit_code.is_none()))
+                && possible_effect
+            {
+                node.error = Some(format!(
+                    "Efeito sem confirmação. {}",
+                    run.error.as_deref().unwrap_or_default()
+                ));
+                "uncertain"
+            } else if run.status == "interrupted" {
+                "interrupted"
+            } else if run.status == "cancelled" {
+                "cancelled"
             } else {
-                node.error = Some("Artefato ausente ou alterado desde o checkpoint".into());
-                "invalid"
+                "failed"
             }
-        } else if (run.status == "interrupted"
-            || run.status == "cancelled"
-            || (run.status == "failed" && run.exit_code.is_none()))
-            && possible_effect
-        {
-            node.error = Some(format!(
-                "Efeito sem confirmação. {}",
-                run.error.as_deref().unwrap_or_default()
-            ));
-            "uncertain"
-        } else if run.status == "interrupted" {
-            "interrupted"
-        } else if run.status == "cancelled" {
-            "cancelled"
-        } else {
-            "failed"
-        }
-        .into();
+            .into();
     }
     pub(crate) fn delivery_checks(&self, run: &Run) -> Result<Vec<DeliveryCheck>> {
         let (Some(original), Some(source)) = (&run.flow, &run.step) else {
@@ -1337,7 +1378,7 @@ impl Core {
             .map(|(id, _)| id.clone())
             .unwrap_or_else(uid);
         let task_id = task_id.or_else(|| Some(batch_id.clone()));
-        let mut executors = if spec.version >= 2 {
+        let mut executors = if spec.version >= 2 || spec.max_cost.is_some() {
             let executors = self.flow_executors(ws, &spec)?;
             for (id, executor) in &executors {
                 ensure!(
@@ -1617,6 +1658,7 @@ impl Core {
                 (
                     b.nodes[&check.source].run.clone().unwrap_or_default(),
                     check.command.clone(),
+                    check.browser.clone(),
                 )
             });
             if b.spec.version < 3 {

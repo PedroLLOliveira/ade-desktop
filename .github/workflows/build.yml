@@ -144,12 +144,18 @@ jobs:
           }
           "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV
 
+      - name: Preparar o servidor de linguagem para a janela empacotada
+        if: runner.os == 'Linux'
+        run: npm run prepare:tests
+
       - name: Validate desktop and CLI on the native runner
         id: distribution
         shell: bash
         env:
+          ADE_TEST_NATIVE_TOOLS: '1'
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
+          ADE_RECOVERY_REPORT: .local/validation/flow-recovery.json
         run: |
           args=(--report "$REPORT" --check-credentials)
           if [[ -n "$INSTALLER" ]]; then args+=(--installer "$INSTALLER"); fi
@@ -189,7 +195,6 @@ jobs:
         id: integrations
         if: runner.os == 'Linux'
         run: |
-          npm run prepare:tests
           python -u tests/terminal_composition.py
           python -u tests/contract.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/canteiro_window.py
@@ -198,10 +203,12 @@ jobs:
           python -u tests/models.py
           python -u tests/mcp_inspector.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/mcp_inspector_window.py
+          python -u tests/flow_budget.py
           python -u tests/flow_triggers.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/web_preview.py
+          python -u tests/browser_delivery.py
           python -u tests/wsl_transport.py
           SKIP_DAP=1 python -u tests/protocols.py
 
@@ -255,11 +262,20 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
+      - name: Guardar evidência de recuperação com a CLI do pacote
+        if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/flow-recovery.json') != '' }}
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ${{ inputs.repeat_release && 'flow-recovery-rebuild' || 'flow-recovery' }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/validation/flow-recovery.json
+          include-hidden-files: true
+          retention-days: 14
+
       - name: Upload flow regression report
         if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/flow-regression.json') != '' }}
         uses: actions/upload-artifact@v6.0.0
         with:
-          name: flow-regression-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ inputs.repeat_release && 'flow-regression-rebuild' || 'flow-regression' }}-${{ github.sha }}-${{ github.run_attempt }}
           path: .local/validation/flow-regression.json
           include-hidden-files: true
           retention-days: 14
@@ -268,7 +284,7 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' && hashFiles('.local/validation/eval-suite/*.json') != '' }}
         uses: actions/upload-artifact@v6.0.0
         with:
-          name: project-eval-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ inputs.repeat_release && 'project-eval-rebuild' || 'project-eval' }}-${{ github.sha }}-${{ github.run_attempt }}
           path: .local/validation/eval-suite/*.json
           include-hidden-files: true
           retention-days: 14

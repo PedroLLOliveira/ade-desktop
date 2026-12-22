@@ -74,7 +74,7 @@ import {
 } from '../lib/store'
 import { call, windowControl } from '../lib/bridge'
 import { languageName } from '../lib/languages'
-import { definition, lsp } from '../lib/protocol'
+import { definition, lsp, restartLanguageServer } from '../lib/protocol'
 import { binding, composingText, keyChord, shortcutError } from '../lib/shortcuts'
 import { visibleAuxiliary } from '../lib/drafts'
 import type { Page, SearchResult, Side } from '../lib/types'
@@ -143,6 +143,7 @@ const commands: Command[] = [
   { label: 'Novo terminal', shortcut: 'Ctrl Shift `', run: () => openTerminal(true) },
   { label: 'Git e histórico', shortcut: 'Ctrl Shift G', run: () => showSide('git', false) },
   { label: 'Símbolos do arquivo', shortcut: 'Ctrl Shift O', run: () => palette('symbols') },
+  { label: 'Reiniciar servidor de linguagem', run: restartLanguageServer },
   { label: 'Ir para definição', shortcut: 'F12', run: definition },
   { label: 'Depuração', run: () => showSide('debug', false) },
   {
