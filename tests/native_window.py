@@ -39,14 +39,7 @@ def run_macos(env, reopen):
     return json.loads(result.stdout)
 
 
-def run_windows(env, data, reopen):
-    folder = data / ("webview-reopen" if reopen else "webview")
-    folder.mkdir()
-    result = subprocess.run(
-        ["node", HERE / "webview2.mjs", str(folder), "resume" if reopen else "edit"],
-        env=env, stdout=subprocess.PIPE, check=True, timeout=210,
-    )
-    return json.loads(result.stdout)
+from webview2_test import run_windows
 
 
 def journey(data):
