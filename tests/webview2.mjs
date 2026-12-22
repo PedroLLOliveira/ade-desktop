@@ -24,14 +24,13 @@ const app = spawn(ADE_APP, [], {
   env: {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: folder,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
-      '--remote-debugging-address=' + local + ' --remote-debugging-port=' + port,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
   },
 })
 const closed = once(app, 'exit')
 
 async function page() {
-  const deadline = Date.now() + 45000
+  const deadline = Date.now() + 25000
   const diagnostics = new Set()
   while (Date.now() < deadline) {
     assert.equal(app.exitCode, null, 'A janela encerrou antes de abrir o WebView2')
@@ -73,7 +72,29 @@ async function page() {
     }
     await delay(150)
   }
-  console.error({ diagnostics: [...diagnostics], profileFiles: (await readdir(folder)).length })
+  const status = spawnSync(
+    'powershell.exe',
+    [
+      '-NonInteractive',
+      '-NoProfile',
+      '-Command',
+      `
+    $app = Get-Process -Id ${app.pid}
+    Write-Output ('App has window ' + ($app.MainWindowHandle -ne 0))
+    Get-CimInstance -ClassName Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=${app.pid}" | ForEach-Object {
+      Write-Output ('Runtime ' + (Get-Item -LiteralPath $_.ExecutablePath).VersionInfo.FileVersion)
+      Write-Output ('Port configured ' + $_.CommandLine.Contains('--remote-debugging-port=${port}'))
+      Write-Output ('Loopback connected ' + ((Get-NetTCPConnection -State Listen -OwningProcess $_.ProcessId -ErrorAction SilentlyContinue | Where-Object LocalPort -eq ${port}).Count -gt 0))
+    }
+  `,
+    ],
+    { encoding: 'utf8', timeout: 15000 },
+  )
+  console.error({
+    diagnostics: [...diagnostics],
+    profileFiles: (await readdir(folder)).length,
+    status: status.stdout,
+  })
   throw new Error('A janela local da ADE não apareceu no WebView2')
 }
 
