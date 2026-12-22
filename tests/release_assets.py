@@ -4,6 +4,7 @@ import importlib.util
 import json
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import zipfile
 from pathlib import Path
@@ -20,7 +21,7 @@ spec.loader.exec_module(release)
 def fixture(root):
     release.ROOT = root
     for name in ("package.json", "package-lock.json", "Cargo.toml", "Cargo.lock",
-                 "examples/sdk/package.json", "src-tauri/tauri.conf.json", "scripts/versions.mjs"):
+                 "examples/sdk/package.json", "examples/sdk/LICENSE", "examples/sdk/NOTICE", "src-tauri/tauri.conf.json", "scripts/versions.mjs"):
         target = root / name
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(ROOT / name, target)
@@ -68,6 +69,22 @@ def windows_inventory(root):
     assert result["checks"]["nsis_uninstall"] == "success"
 
 
+def package_notices(root):
+    for executable, resources in (
+        ("usr/bin/ade-desktop", "usr/lib/ADE"),
+        ("win/ade-desktop.exe", "win"),
+        ("ADE.app/Contents/MacOS/ade", "ADE.app/Contents/Resources"),
+    ):
+        app = root / executable
+        base = root / resources / "licenses"
+        shutil.copytree(ROOT / "licenses", base / "third-party")
+        for name in ("LICENSE", "NOTICE"):
+            shutil.copyfile(ROOT / name, base / name)
+        distribution.check_notices(app)
+        (base / "third-party/DEPENDENCIAS-RUST.txt").write_text("altered")
+        reject(lambda: distribution.check_notices(app), "DEPENDENCIAS-RUST.txt")
+
+
 def exercise(root):
     commit = fixture(root)
     version = json.loads((root / "package.json").read_text())["version"]
@@ -84,7 +101,11 @@ def exercise(root):
     out = root / "output"
     out.mkdir()
     installers = [f"ADE_{version}_amd64.deb", f"ADE_{version}_x64-setup.exe", f"ADE_{version}_aarch64.dmg"]
-    for name in (*installers, f"ade-exemplo-adaptadores-{sdk}.tgz"):
+    sdk_file = out / f"ade-exemplo-adaptadores-{sdk}.tgz"
+    with tarfile.open(sdk_file, "w:gz") as package:
+        for name in ("LICENSE", "NOTICE", "package.json"):
+            package.add(root / "examples/sdk" / name, arcname=f"package/{name}")
+    for name in installers:
         (out / name).write_text("fixture")
     for name, installer in zip(release.PLATFORMS, installers, strict=True):
         metadata = {"name": installer, "sha256": release.sha256(out / installer), "files": ["ade", "ade-desktop"]}
@@ -98,6 +119,10 @@ def exercise(root):
     with zipfile.ZipFile(out / f"ADE_{version}_source.zip") as zipped:
         assert not any(name.endswith((".env", "local.json", "scratch.txt")) for name in zipped.namelist())
         assert json.loads(zipped.read("ade-desktop/package.json"))["version"] == version
+    incomplete = root / "incomplete.tgz"
+    with tarfile.open(incomplete, "w:gz") as package:
+        package.add(root / "examples/sdk/LICENSE", arcname="package/LICENSE")
+    reject(lambda: release.verify_sdk(incomplete, commit), "NOTICE")
     (out / f"ADE_{version}_amd64.deb").write_text("altered")
     reject(lambda: release.verify(out, tag, commit), "SHA-256")
     release.git("add", "-f", ".env")
@@ -111,6 +136,7 @@ def exercise(root):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         windows_inventory(Path(temporary))
+        package_notices(Path(temporary))
     with tempfile.TemporaryDirectory() as temporary:
         exercise(Path(temporary))
     print("OK tag, ZIP, exclusão de dados locais e detecção de ativos alterados")
