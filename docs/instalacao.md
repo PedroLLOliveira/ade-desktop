@@ -12,7 +12,7 @@ Para versões publicadas com atestação GitHub, [verifique a procedência assin
 
 Use `sha256sum <arquivo>` no Linux, `shasum -a 256 <arquivo>` no macOS ou `Get-FileHash -Algorithm SHA256 <arquivo>` no PowerShell, substituindo `<arquivo>` pelo caminho real. Compare o resultado com a linha do mesmo pacote em `SHA256SUMS`. Se houver divergência ou o sistema bloquear a abertura do pacote, registre o nome do arquivo, a versão e o aviso antes de tentar novamente.
 
-O SHA-256 confere a integridade do download. A v0.6.0-rc.1 tem instaladores sem assinatura de distribuição e DMG sem notarização; a conferência do hash não substitui essas verificações de procedência. Baixe pelo repositório oficial e confira as limitações nas notas da versão. Não desative a proteção do sistema para abrir um pacote bloqueado.
+O SHA-256 confere a integridade do download. A v1.0.0-rc.1 tem instaladores sem assinatura de distribuição e DMG sem notarização. O hash não comprova a identidade do publicador. Baixe pelo repositório oficial e confira as limitações nas notas da versão. Não desative a proteção do sistema para abrir um pacote bloqueado.
 
 Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa que só vai instalar e usar a ADE pode começar pelo instalador. Quem for compilar a ADE deve conferir as dependências de desenvolvimento em [Compilar a partir do código-fonte](../README.md#compilar-a-partir-do-código-fonte). Nos projetos reais, instale também as ferramentas exigidas pelos perfis e adaptadores que você selecionar.
 
@@ -25,7 +25,7 @@ Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa
 
 ## Escolher uma atualização
 
-Na versão em desenvolvimento, abra **Versão e atualizações** na barra inferior. Na tela inicial o botão exibe a versão instalada. Com um projeto aberto ele mostra o ícone de download. A CLI aceita `ade --version` e `ade -V` mesmo com a pasta de dados indisponível. Nas versões anteriores, confira o campo `version` de `ade bootstrap` e use a página de [versões oficiais](https://github.com/PedroLLOliveira/ade-desktop/releases).
+Na v1.0.0-rc.1, abra **Versão e atualizações** na barra inferior. Na tela inicial o botão exibe a versão instalada. Com um projeto aberto ele mostra o ícone de download. A CLI aceita `ade --version` e `ade -V` mesmo com a pasta de dados indisponível. Nas versões anteriores, confira o campo `version` de `ade bootstrap` e use a página de [versões oficiais](https://github.com/PedroLLOliveira/ade-desktop/releases).
 
 1. Escolha **Estável** para consultar a publicação estável atual. **Incluir pré-lançamentos** compara as últimas 30 publicações e inclui versões de teste. A ADE compara as versões e oferece apenas uma mais recente para a plataforma instalada. A seleção fica salva nesta janela entre aberturas.
 2. Use **Consultar versões** quando quiser. A consulta usa a API pública do GitHub e não envia conteúdo do projeto ou chaves. Confira o nome do arquivo, o tamanho, a versão e as notas. Em **Conferência de integridade**, compare a revisão e o SHA-256 com a publicação. Para sair sem baixar, use **Adiar**.
