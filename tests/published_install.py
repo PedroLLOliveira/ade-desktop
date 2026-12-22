@@ -112,16 +112,21 @@ class Installation:
             document = home / "exemplo/orbita/src/orbita.mjs"
             before = document.read_text(encoding="utf-8")
             call_installed(self.cli, home, "saveState", workspace=workspace, key="layout",
-                           data={"tabs": [{"root": 0, "path": "src/orbita.mjs"}]})
+                           data={"tabs": [{"root": 0, "path": "src/orbita.mjs"}], "orbitaStep": 1})
             output = subprocess.check_output(
                 ["powershell.exe", "-NoProfile", "-Sta", "-File", ROOT / "tests/launch_windows.ps1",
-                 self.app, document], env={**env, "ADE_HOME": str(home)}, timeout=130,
+                 self.app, document], env={**env, "ADE_HOME": str(home)}, timeout=240,
             )
             match = re.search(rb"WebView2 ([0-9.]+)", output)
             if not match:
                 raise ValueError("Sem versão do WebView2")
             assert document.read_text(encoding="utf-8") == "/* Órbita ç */ " + before
-            return {"source": "UI Automation", "webview2": match[1].decode(), "save": "Ctrl+S"}
+            [run] = call_installed(self.cli, home, "runs", workspace=workspace)
+            assert run["status"] == "completed" and run["mode"] == "isolated"
+            assert call_installed(self.cli, home, "checks", id=run["id"])["check"]["code"] == 0
+            assert b"OK WebView2 node --test" in output
+            return {"source": "UI Automation", "webview2": match[1].decode(), "save": "Ctrl+S",
+                    "tests": 4, "isolated": True, "approved": True}
         if sys.platform == "darwin":
             execute("swift", ROOT / "tests/launch_macos.swift", self.app.parents[2], data / "desktop", env=env)
             return {"source": "Launch Services", "isolatedProfile": True}

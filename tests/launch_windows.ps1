@@ -1,4 +1,4 @@
-# Exercise the installed copy with the native Windows accessibility tree.
+﻿# Exercise the installed copy with the native Windows accessibility tree.
 param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Document)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !(Test-Path -LiteralPath "$env:ADE_HOME\.native-test")) {
@@ -20,6 +20,37 @@ $change = '/* ' + [char]0xD3 + 'rbita ' + [char]0xE7 + ' */ '
 $condition = [System.Windows.Automation.PropertyCondition]::new(
     [System.Windows.Automation.AutomationElement]::NameProperty, $editorName
 )
+function Find-AdeControl([string]$Name) {
+    $query = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 250
+        $targets = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $query)
+        foreach ($control in $targets) {
+            if ($control.Current.IsEnabled) { return $control }
+        }
+    } until ([DateTime]::UtcNow -gt $deadline)
+    throw "Cannot find enabled control: $Name"
+}
+
+function Invoke-AdeButton([string]$Name) {
+    $control = Find-AdeControl $Name
+    $action = $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $action.Invoke()
+}
+
+function Send-AdeKeys($Control, [string[]]$Keys) {
+    $Control.SetFocus()
+    foreach ($key in $Keys) {
+        Start-Sleep -Milliseconds 350
+        if ([AdeWindow]::GetForegroundWindow() -ne $hwnd -or !$Control.Current.HasKeyboardFocus) {
+            throw 'Keyboard focus left the ADE control'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait($key)
+    }
+}
 $appProcess = Start-Process -FilePath $App -PassThru
 try {
     $limit = [DateTime]::UtcNow.AddSeconds(45)
@@ -44,15 +75,8 @@ try {
     $version = (Get-Item -LiteralPath $engine.ExecutablePath).VersionInfo.FileVersion
     Write-Output "WebView2 $version"
     [void][AdeWindow]::SetForegroundWindow($hwnd)
-    $input.SetFocus()
     [System.Windows.Forms.Clipboard]::SetText($change)
-    foreach ($key in @('^{HOME}', '^v', '^s')) {
-        Start-Sleep -Milliseconds 350
-        if ([AdeWindow]::GetForegroundWindow() -ne $hwnd -or !$input.Current.HasKeyboardFocus) {
-            throw 'Keyboard focus left the ADE editor'
-        }
-        [System.Windows.Forms.SendKeys]::SendWait($key)
-    }
+    Send-AdeKeys $input @('^{HOME}', '^v', '^s')
     $limit = [DateTime]::UtcNow.AddSeconds(15)
     do {
         Start-Sleep -Milliseconds 250
@@ -60,6 +84,34 @@ try {
     } until ($saved -or [DateTime]::UtcNow -gt $limit)
     if (!$saved) { throw 'The edit was not saved' }
     Write-Output 'OK WebView2 Ctrl+S'
+    foreach ($action in @('Preparar tarefa local', 'Ver contexto', 'Revisar confiança do projeto',
+            'Autorizar projeto', 'Executar tarefa', 'Permitir uma vez')) {
+        Invoke-AdeButton $action
+    }
+    1..3 | ForEach-Object { Invoke-AdeButton 'Avançar no roteiro' }
+    Invoke-AdeButton 'Abrir proposta'
+    $file = Join-Path $env:ADE_HOME 'exemplo\orbita\tests\limites.test.mjs'
+    if (Test-Path -LiteralPath $file) { throw 'Patch was applied before approval' }
+    Invoke-AdeButton 'Revisar aplicação (1)'
+    Invoke-AdeButton 'Aprovar e gravar'
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    while (!(Test-Path -LiteralPath $file)) {
+        if ([DateTime]::UtcNow -gt $limit) { throw 'Approved file is missing' }
+        Start-Sleep -Milliseconds 250
+    }
+    1..3 | ForEach-Object { Invoke-AdeButton 'Avançar no roteiro' }
+    Invoke-AdeButton 'Abrir terminal do Órbita'
+    $terminal = Find-AdeControl 'Entrada do terminal'
+    Start-Sleep -Seconds 2
+    [System.Windows.Forms.Clipboard]::SetText('node --test | Tee-Object -FilePath ..\..\resultado.txt')
+    Send-AdeKeys $terminal @('^v', '{ENTER}')
+    $limit = [DateTime]::UtcNow.AddSeconds(30)
+    $report = Join-Path $env:ADE_HOME 'resultado.txt'
+    do {
+        Start-Sleep -Milliseconds 300
+        if ([DateTime]::UtcNow -gt $limit) { throw 'No result in the terminal' }
+    } until ((Test-Path -LiteralPath $report) -and [IO.File]::ReadAllText($report) -match '\bpass\s+4\b')
+    Write-Output 'OK WebView2 node --test'
 } finally {
     if (!$appProcess.HasExited) {
         [void]$appProcess.CloseMainWindow()
