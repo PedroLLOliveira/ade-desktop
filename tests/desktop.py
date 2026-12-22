@@ -132,7 +132,7 @@ class Driver:
 
     def button(self, label):
         expression = (
-            'Array.from(document.querySelectorAll("button")).find(el=>el.offsetWidth&&el.textContent.trim()==='
+            'Array.from(document.querySelectorAll("button")).find(el=>el.offsetWidth&&!el.matches(":disabled")&&el.textContent.trim()==='
             + json.dumps(label)
             + ")"
         )
@@ -223,6 +223,18 @@ def smoke(driver):
     print("Abrindo", APP, flush=True)
     print(driver.start(), flush=True)
     driver.wait("document.querySelector('.welcome-inner')!==null")
+    driver.js("""
+    const button = document.createElement('button');
+    button.id = 'driver-button-check';
+    button.textContent = 'Aguardar habilitação';
+    button.disabled = true;
+    button.onclick = () => button.dataset.clicked = 'true';
+    document.body.append(button);
+    setTimeout(() => button.disabled = false, 500);
+    """)
+    driver.button("Aguardar habilitação")
+    assert driver.js("return document.querySelector('#driver-button-check').dataset.clicked === 'true'")
+    driver.js("document.querySelector('#driver-button-check').remove()")
     driver.capture("welcome")
     driver.click(".example-link")
     driver.wait(
