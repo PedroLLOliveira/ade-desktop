@@ -14,6 +14,7 @@ mod index;
 mod integrate;
 mod interaction;
 mod jobs;
+mod mcp_inspector;
 mod process;
 mod protocol;
 mod provider_test;
@@ -101,6 +102,7 @@ struct Inner {
     redirects: Mutex<HashMap<String, jobs::Redirects>>,
     protocols: Mutex<HashMap<String, Arc<protocol::Server>>>,
     web_previews: Mutex<HashMap<String, web_preview::Preview>>,
+    mcp_inspections: Mutex<HashMap<String, (String, CancellationToken)>>,
 }
 impl Core {
     pub fn new(home: &Path, emit: Emit) -> Result<Self> {
@@ -134,6 +136,7 @@ impl Core {
             redirects: Mutex::default(),
             protocols: Mutex::default(),
             web_previews: Mutex::default(),
+            mcp_inspections: Mutex::default(),
             flow_guard: Mutex::default(),
         }));
         core.recover()?;
@@ -233,6 +236,9 @@ impl Core {
         Ok(())
     }
     pub fn shutdown(&self) {
+        for (_, token) in lock(&self.0.mcp_inspections).values() {
+            token.cancel();
+        }
         for token in lock(&self.0.jobs).values() {
             token.cancel();
         }

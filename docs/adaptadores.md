@@ -215,3 +215,7 @@ Se a conexão cair, a aba remota mantém as edições em memória. Use **Reconec
 As tarefas nesses destinos usam o modo **Checkout atual**, com confirmação e comparação do estado remoto antes e depois. Prefira um checkout remoto dedicado. Documentos de perfis vêm das raízes locais. Para anexar um documento remoto a uma tarefa, abra o arquivo em **Arquivos do ambiente** e selecione a aba correspondente em **Anexar**. A ADE lê a versão salva pelo auxiliar e mostra ambiente, caminho e SHA-256 em **Ver contexto**. Dois arquivos com o mesmo caminho relativo aparecem separados pela origem. A ADE relê os documentos ao iniciar a tarefa e registra o conteúdo efetivamente usado. Uma chave de destino desatualizada exige reabrir o arquivo. As etapas de fluxo e configurações versionáveis continuam usando anexos locais.
 
 A ADE bloqueia **Cópia isolada** antes de executar nesses ambientes. Para editar com revisão e aplicação seletiva, use uma cópia local ou Docker. Para editar diretamente no ambiente remoto, a ADE confere o hash na hora de gravar. Se houver conflito, revise a mesclagem e salve novamente. Cancelar a comparação preserva os arquivos salvos. O Runtime ADE atua em arquivos locais ou na montagem Docker.
+
+## Diagnosticar MCP sem um modelo
+
+Em **Configurações → Adaptadores → Inspecionar MCP**, consulte o servidor stdio, confira os catálogos e valide uma chamada antes de usar o adaptador em um agente. Veja o [roteiro do inspetor MCP](inspetor-mcp.md) para permissões, confirmação por chamada, exportação revisada e limites.

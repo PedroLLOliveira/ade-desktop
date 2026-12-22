@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { call, confirmAction, describe } from '../lib/bridge'
 import { Resources } from './Resources'
+import { McpInspector } from './McpInspector'
 import { ConfigImport, importedAgents } from './ConfigImport'
 import { ProviderBadge, ProviderFields, refreshKeys } from './Providers'
 import { SearchBox, SearchResults, SettingMeta } from './SettingsSearch'
@@ -460,6 +461,7 @@ function Collection({ kind }: { kind: Kind }) {
   const config = useApp((s) => s.config!)
   const items: Item[] = config[kind]
   const ws = useApp((s) => s.workspace!.id)
+  const inspectorRoot = useApp((s) => s.layout.root)
   const cacheKey = ws + '/' + kind
   const cached = settingsDrafts.get(cacheKey)
   const [selected, pick] = useState<string | undefined>(cached ? cached.selected : items[0]?.id)
@@ -468,6 +470,7 @@ function Collection({ kind }: { kind: Kind }) {
   const [raw, type] = useState(cached ? cached.raw : stringify(items[0]) || '')
   const [busy, working] = useState(false)
   const [probeOpen, showProbe] = useState(false)
+  const [mcpOpen, showMcp] = useState(false)
   const [probeEnvironment, setProbeEnvironment] = useState('local')
   const [probing, setProbing] = useState(false)
   const [probeError, setProbeError] = useState('')
@@ -656,6 +659,18 @@ function Collection({ kind }: { kind: Kind }) {
             </div>
             {dirty && <small className="warning">Não salvo</small>}
             <div className="grow" />
+            {old && 'kind' in old && old.kind === 'mcp' && (
+              <Button disabled={!!dirty || !!old.disabled} onClick={() => showMcp(true)}>
+                Inspecionar MCP
+              </Button>
+            )}
+            {mcpOpen && old && 'kind' in old && old.kind === 'mcp' && (
+              <McpInspector
+                key={ws + '/' + inspectorRoot + '/' + JSON.stringify(old)}
+                adapter={old as Adapter}
+                close={() => showMcp(false)}
+              />
+            )}
             {probeItem && (
               <>
                 <Button disabled={!!dirty || busy} onClick={() => void toggleAdapter().catch(fail)}>

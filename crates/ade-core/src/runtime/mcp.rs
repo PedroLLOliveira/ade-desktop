@@ -1,19 +1,36 @@
 use crate::{api::string, jobs::Job, process::Process, *};
 use anyhow::{bail, ensure};
 
-pub(super) struct Server {
+#[derive(Debug)]
+pub(crate) struct MethodNotFound;
+impl std::fmt::Display for MethodNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Método MCP não suportado")
+    }
+}
+impl std::error::Error for MethodNotFound {}
+
+pub(crate) struct Server {
     pub id: String,
     process: Process,
     serial: u64,
 }
 impl Server {
-    async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub fn new(id: String, process: Process) -> Self {
+        Self {
+            id,
+            process,
+            serial: 0,
+        }
+    }
+    pub async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
         self.serial += 1;
         self.process
             .json(json!({"jsonrpc":"2.0","id":self.serial,"method":method,"params":params}))
             .await?;
         loop {
             let row = self.process.receive().await?;
+            ensure!(row["jsonrpc"] == "2.0", "Resposta JSON-RPC inválida");
             if row.get("method").is_some() {
                 if let Some(id) = row.get("id") {
                     let msg = if row["method"] == "ping" {
@@ -27,55 +44,86 @@ impl Server {
             }
             ensure!(row["id"] == self.serial, "ID de resposta MCP inválido");
             if let Some(err) = row.get("error") {
+                if err["code"] == -32601 {
+                    return Err(MethodNotFound.into());
+                }
                 bail!("Erro MCP: {err}");
             }
+            ensure!(row["result"].is_object(), "Resultado MCP inválido");
             return Ok(row["result"].clone());
         }
     }
-    pub async fn connect(job: &Job, a: &Adapter) -> Result<Self> {
-        let process = job.spawn(&a.command, Default::default())?;
-        let mut s = Self {
-            id: a.id.clone(),
-            process,
-            serial: 0,
-        };
-        let init=s.rpc("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ade","version":env!("CARGO_PKG_VERSION")}})).await?;
+    pub async fn initialize(&mut self) -> Result<Value> {
+        self.rpc("initialize", json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ade","version":env!("CARGO_PKG_VERSION")}})).await
+    }
+    pub fn validate_init(init: &Value) -> Result<()> {
         ensure!(
             matches!(
-                string(&init, "protocolVersion"),
+                string(init, "protocolVersion"),
                 "2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05"
-            ) && init["capabilities"]["tools"].is_object(),
-            "MCP incompatível ou sem ferramentas"
+            ) && init["capabilities"].is_object()
+                && init["serverInfo"]["name"].is_string()
+                && init["serverInfo"]["version"].is_string(),
+            "MCP incompatível"
         );
-        s.process
+        Ok(())
+    }
+    pub async fn initialized(&mut self) -> Result<()> {
+        self.process
             .json(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
-            .await?;
+            .await
+    }
+    pub async fn connect(job: &Job, a: &Adapter) -> Result<Self> {
+        let process = job.spawn(&a.command, Default::default())?;
+        let mut s = Self::new(a.id.clone(), process);
+        let init = s.initialize().await?;
+        Self::validate_init(&init)?;
+        ensure!(
+            init["capabilities"]["tools"].is_object(),
+            "MCP sem ferramentas"
+        );
+        s.initialized().await?;
         job.event(
             "mcpConnected",
             json!({"server":s.id,"info":init["serverInfo"],"protocol":init["protocolVersion"]}),
         )?;
         Ok(s)
     }
-    pub async fn tools(&mut self) -> Result<Vec<Value>> {
-        let mut tools = vec![];
+    pub async fn catalog(&mut self, method: &str, field: &str) -> Result<Vec<Value>> {
+        let mut items = vec![];
         let mut params = json!({});
+        let mut cursors = std::collections::HashSet::new();
         for _ in 0..20 {
-            let page = self.rpc("tools/list", params).await?;
-            for item in page["tools"]
-                .as_array()
-                .context("Sem lista de ferramentas")?
-            {
-                ensure!(
-                    item["name"].is_string() && item["inputSchema"].is_object(),
-                    "Ferramenta MCP inválida"
-                );
-                tools.push(item.clone());
-                ensure!(tools.len() <= 80, "Limite de 80 ferramentas por servidor");
+            let page = self.rpc(method, params).await?;
+            let rows = page[field].as_array().context("Catálogo MCP inválido")?;
+            items.extend(rows.iter().cloned());
+            ensure!(
+                serde_json::to_vec(&items)?.len() <= 1024 * 1024,
+                "Catálogo MCP maior que 1 MiB"
+            );
+            ensure!(items.len() <= 80, "Limite de 80 itens por catálogo MCP");
+            match page.get("nextCursor") {
+                None => return Ok(items),
+                Some(Value::String(next)) if !next.is_empty() => {
+                    ensure!(cursors.insert(next.clone()), "Cursor MCP repetido");
+                    params = json!({"cursor":next});
+                }
+                _ => bail!("Cursor MCP inválido"),
             }
-            let Some(next) = page["nextCursor"].as_str() else {
-                break;
-            };
-            params = json!({"cursor":next});
+        }
+        bail!("Limite de páginas MCP excedido")
+    }
+    pub async fn tools(&mut self) -> Result<Vec<Value>> {
+        let tools = self.catalog("tools/list", "tools").await?;
+        let mut names = std::collections::HashSet::new();
+        for item in &tools {
+            ensure!(
+                item["name"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty() && names.insert(name))
+                    && item["inputSchema"].is_object(),
+                "Ferramenta MCP inválida"
+            );
         }
         Ok(tools)
     }

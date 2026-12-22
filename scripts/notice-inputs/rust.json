@@ -136,5 +136,28 @@
       "LICENSE.md": "objc2-LICENSE.md.txt",
       "MIT": "MIT-terms.txt"
     }
+  },
+  {
+    "repo": "Stranger6667/jsonschema",
+    "commit": "fbaca1d845dd9a5e74c61c6c87546c6fbe01bc0b",
+    "packages": [
+      "jsonschema-graph-0.67.0",
+      "jsonschema-regex-0.67.0",
+      "jsonschema-value-0.67.0"
+    ],
+    "files": {
+      "LICENSE": "jsonschema-LICENSE.txt"
+    }
+  },
+  {
+    "repo": "Nugine/simd",
+    "commit": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "packages": [
+      "uuid-simd-0.8.0",
+      "vsimd-0.8.0"
+    ],
+    "files": {
+      "LICENSE": "simd-LICENSE.txt"
+    }
   }
 ]

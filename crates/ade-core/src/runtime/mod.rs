@@ -2,7 +2,7 @@ mod acp;
 mod builtin;
 mod cli;
 mod codex;
-mod mcp;
+pub(crate) mod mcp;
 mod tools;
 use crate::jobs::Job;
 use crate::*;

@@ -20,6 +20,7 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 ignore = "0.4"
+jsonschema = { version = "0.67", default-features = false }
 libc = "0.2"
 notify = "8"
 percent-encoding = "2"

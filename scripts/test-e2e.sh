@@ -10,6 +10,7 @@ python3 tests/orbita.py
 python3 tests/wsl_transport.py
 if [[ "${ADE_CODEX:-0}" == 1 ]]; then python3 tests/codex_local.py; fi
 python3 tests/models.py
+python3 tests/mcp_inspector.py
 python3 tests/flow_budget.py
 python3 tests/sdk.py
 python3 tests/contract.py
