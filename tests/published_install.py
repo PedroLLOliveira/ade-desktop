@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import platform
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -103,6 +104,24 @@ class Installation:
 
     def exercise_window(self, data, version):
         env = {**os.environ, "ADE_APP": str(self.app), "ADE_BIN": str(self.cli)}
+        if sys.platform == "win32":
+            windows_shortcut(self.app)
+            home = data / "state"
+            workspace = call_installed(self.cli, home, "sample")["id"]
+            (home / ".native-test").touch()
+            document = home / "exemplo/orbita/src/orbita.mjs"
+            before = document.read_text(encoding="utf-8")
+            call_installed(self.cli, home, "saveState", workspace=workspace, key="layout",
+                           data={"tabs": [{"root": 0, "path": "src/orbita.mjs"}]})
+            output = subprocess.check_output(
+                ["powershell.exe", "-NoProfile", "-Sta", "-File", ROOT / "tests/launch_windows.ps1",
+                 self.app, document], env={**env, "ADE_HOME": str(home)}, timeout=130,
+            )
+            match = re.search(rb"WebView2 ([0-9.]+)", output)
+            if not match:
+                raise ValueError("Sem versão do WebView2")
+            assert document.read_text(encoding="utf-8") == "/* Órbita ç */ " + before
+            return {"source": "UI Automation", "webview2": match[1].decode(), "save": "Ctrl+S"}
         if sys.platform == "darwin":
             execute("swift", ROOT / "tests/launch_macos.swift", self.app.parents[2], data / "desktop", env=env)
             return {"source": "Launch Services", "isolatedProfile": True}
@@ -110,8 +129,6 @@ class Installation:
         command = [sys.executable, "-u", ROOT / "tests/native_window.py", report]
         if sys.platform == "linux":
             command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", *command]
-        else:
-            windows_shortcut(self.app)
         execute(*command, env=env)
         window = json.loads(report.read_text(encoding="utf-8"))
         assert window["first"]["version"] == window["restart"]["version"] == version
