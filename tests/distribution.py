@@ -200,6 +200,14 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
                     command = ["bash", "scripts/test-credentials-linux.sh", sys.executable]
                 subprocess.run(command, cwd=ROOT, env=env, check=True)
                 checks["credentials"] = "success"
+                if sys.platform == "linux" and env.get("ADE_RECOVERY_REPORT"):
+                    checks["recovery"] = "failure"
+                    proof = json.loads((ROOT / env["ADE_RECOVERY_REPORT"]).read_text(encoding="utf-8"))
+                    assert proof["commit"] == result["commit"]
+                    assert proof["cliSha256"] == result["binaries"]["cli"]["sha256"]
+                    assert proof["adeVersion"] == version and proof["checks"]
+                    assert all(value == "success" for value in proof["checks"].values())
+                    checks["recovery"] = "success"
             checks["desktop"] = "failure"
             if sys.platform == "linux":
                 subprocess.run(["bash", "scripts/test-desktop.sh"], cwd=ROOT, env=env, check=True)

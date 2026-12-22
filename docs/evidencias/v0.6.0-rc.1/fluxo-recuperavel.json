@@ -1,0 +1,90 @@
+{
+  "format": "ade.recovery/1",
+  "mode": "synthetic-loopback",
+  "approval": "simulated",
+  "commit": "fd8884529bb2b8fbf13fa62c2fbf082a8d472656",
+  "scenarioSha256": "c5374a3fdbedb7a36f465a3ed14eed4fd381f23298289528826d86631da343a0",
+  "adeVersion": "0.6.0-rc.1",
+  "cliSha256": "621ce0aa9c68ca64ebde99bf83d319701854dfa0368120fe199ed2e8849fb23e",
+  "platform": "Linux",
+  "node": "v22.13.1",
+  "case": "rotas",
+  "externalRequests": 0,
+  "credentialDestinations": 2,
+  "reused": [
+    "planner",
+    "probe"
+  ],
+  "finalDiffSha256": "96b15d5c897a8dab50efb3f63a3e68439ae0424e1e049858d3c10cd5fbe409eb",
+  "attempts": [
+    {
+      "step": "planner",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "planning",
+      "items": []
+    },
+    {
+      "step": "probe",
+      "status": "interrupted",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": []
+    },
+    {
+      "step": "probe",
+      "status": "completed",
+      "attempt": 2,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": []
+    },
+    {
+      "step": "writer",
+      "status": "failed",
+      "attempt": 1,
+      "runtime": "fixture-error",
+      "provider": null,
+      "items": [
+        "answer",
+        "acceptance"
+      ]
+    },
+    {
+      "step": "writer",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "implementation",
+      "items": [
+        "answer",
+        "acceptance"
+      ]
+    },
+    {
+      "step": "reviewer",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": [
+        "patch",
+        "checks"
+      ]
+    }
+  ],
+  "checks": {
+    "reconcile": "success",
+    "reuse": "success",
+    "switchExecutor": "success",
+    "rejectStaleReview": "success",
+    "selectiveHandoff": "success",
+    "separateKeys": "success",
+    "verifyDiff": "success",
+    "reopen": "success",
+    "git": "success",
+    "finalCheck": "success"
+  }
+}
