@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKey } from 'react'
+import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKey } from 'react'
 import {
   Bot,
   ArrowLeft,
@@ -10,7 +10,7 @@ import {
   Bug,
   ChevronDown,
   ClipboardList,
-  CodeXml,
+  Download,
   Columns2,
   FileDiff,
   Files,
@@ -724,7 +724,10 @@ function CursorPosition() {
   )
 }
 
+const Updates = lazy(() => import('./Updates'))
+
 export function StatusBar() {
+  const [updates, openUpdates] = useState(false)
   const page = useApp((s) => s.page)
   const zoom = useApp((s) => interfaceZoom(s.layout.zoom))
   const ws = useApp((s) => s.workspace)
@@ -736,70 +739,86 @@ export function StatusBar() {
   const boot = useApp((s) => s.boot)
   const count = useApp((s) => s.runs.filter(activeRun).length)
   return (
-    <footer className="statusbar">
-      {ws && config ? (
-        <>
-          <Select
-            label="Ambiente de execução"
-            value={environment}
-            options={config.environments.filter((env) => !env.disabled)}
-            onChange={setEnvironment}
-          />
-          {git?.git && (
-            <button onClick={() => showSide('git', false)}>
-              <GitFork size={13} />
-              {git.branch} {git.files.length ? '· ' + git.files.length : ''}
-            </button>
-          )}
-          <button onClick={() => void openTerminal().catch(fail)} title="Abrir terminal">
-            <SquareTerminal size={14} />
-            Terminal
-          </button>
-          <button
-            title="Permissões do workspace"
-            onClick={() => (ws.trusted ? settings() : void trust().catch(fail))}
-          >
-            {ws.trusted ? <ShieldCheck size={13} /> : <Shield size={13} />}
-            {ws.trusted ? 'Confiável' : 'Modo restrito'}
-          </button>
-          <div className="grow" />
-          <ApprovalQueue />
-          {!!count && (
-            <button onClick={() => navigate('runs')}>
-              <i className="pulse" />
-              {count} em execução
-            </button>
-          )}
-          {name && page === 'editor' && (
-            <>
-              <CursorPosition />
-              <span>UTF-8</span>
-              <button onClick={() => palette('symbols')}>
-                <Braces size={13} />
-                {languageName(name)}
+    <>
+      <footer className="statusbar">
+        {ws && config ? (
+          <>
+            <Select
+              label="Ambiente de execução"
+              value={environment}
+              options={config.environments.filter((env) => !env.disabled)}
+              onChange={setEnvironment}
+            />
+            {git?.git && (
+              <button onClick={() => showSide('git', false)}>
+                <GitFork size={13} />
+                {git.branch} {git.files.length ? '· ' + git.files.length : ''}
               </button>
-            </>
-          )}
-        </>
-      ) : (
-        <>
-          <span>
-            <CodeXml size={14} /> ADE {boot?.version}
-          </span>
-          <div className="grow" />
-          <button onClick={() => palette('shortcuts')}>
-            <Keyboard size={14} /> Atalhos
+            )}
+            <button onClick={() => void openTerminal().catch(fail)} title="Abrir terminal">
+              <SquareTerminal size={14} />
+              Terminal
+            </button>
+            <button
+              title="Permissões do workspace"
+              onClick={() => (ws.trusted ? settings() : void trust().catch(fail))}
+            >
+              {ws.trusted ? <ShieldCheck size={13} /> : <Shield size={13} />}
+              {ws.trusted ? 'Confiável' : 'Modo restrito'}
+            </button>
+            <div className="grow" />
+            <ApprovalQueue />
+            {!!count && (
+              <button onClick={() => navigate('runs')}>
+                <i className="pulse" />
+                {count} em execução
+              </button>
+            )}
+            {name && page === 'editor' && (
+              <>
+                <CursorPosition />
+                <span>UTF-8</span>
+                <button onClick={() => palette('symbols')}>
+                  <Braces size={13} />
+                  {languageName(name)}
+                </button>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <button title="Versão e atualizações" onClick={() => openUpdates(true)}>
+              <Download size={14} /> ADE {boot?.version}
+            </button>
+            <div className="grow" />
+            <button onClick={() => palette('shortcuts')}>
+              <Keyboard size={14} /> Atalhos
+            </button>
+          </>
+        )}
+        {ws && (
+          <button title="Restaurar zoom da interface" onClick={() => layout({ zoom: 1 })}>
+            <span role="status">{Math.round(zoom * 100)}%</span>
           </button>
-        </>
-      )}
-      {ws && (
-        <button title="Restaurar zoom da interface" onClick={() => layout({ zoom: 1 })}>
-          <span role="status">{Math.round(zoom * 100)}%</span>
+        )}
+        {ws && (
+          <button
+            title="Versão e atualizações"
+            aria-label="Versão e atualizações"
+            onClick={() => openUpdates(true)}
+          >
+            <Download size={14} />
+          </button>
+        )}
+        <button title="Configuração de atalhos" onClick={() => palette('shortcuts')}>
+          <Columns2 size={13} />
         </button>
+      </footer>
+      {updates && boot && (
+        <Suspense fallback={null}>
+          <Updates version={boot.version} close={() => openUpdates(false)} />
+        </Suspense>
       )}
-      <button title="Configuração de atalhos" onClick={() => palette('shortcuts')}>
-        <Columns2 size={13} />
-      </button>
-    </footer>
+    </>
   )
 }
