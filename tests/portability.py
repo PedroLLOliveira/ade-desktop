@@ -33,7 +33,18 @@ def exercise(data):
         assert proc.returncode == 0, (method, proc.stdout[:2500])
         return json.loads(proc.stdout)
 
+    if not via_wine:
+        unopened = Path(state) / "version-only"
+        versions = []
+        for flag in ("--version", "-V"):
+            reported = subprocess.check_output(
+                cli + [flag], env={**os.environ, "ADE_HOME": str(unopened)}, timeout=10,
+            )
+            versions.append(reported.decode().strip())
+            assert not unopened.exists()
     boot = call("bootstrap")
+    if not via_wine:
+        assert versions == ["ADE " + boot["version"]] * 2
     print(boot["os"], boot["version"], flush=True)
     if expected := os.environ.get("ADE_EXPECTED_VERSION"):
         assert boot["version"] == expected, boot

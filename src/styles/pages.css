@@ -2099,3 +2099,17 @@ td.positive {
     margin-bottom: var(--panel-gap);
   }
 }
+
+.update-channel {
+  margin-bottom: var(--space-3);
+}
+.update-review {
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.update-review pre {
+  max-height: 24vh;
+  white-space: pre-wrap;
+}
