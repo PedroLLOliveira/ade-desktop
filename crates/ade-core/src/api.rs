@@ -85,6 +85,7 @@ impl Core {
             "suiteExport" | "suiteImport" => return self.lab_suite(action, &v),
             "evaluate" => return self.evaluate(&v).await,
             "resources" => return self.sample_resources().await,
+            "updateCheck" | "updateDownload" => return crate::updates::handle(action, &v).await,
             "pending" => return Ok(json!(lock(&self.0.jobs).len())),
             "shutdown" => {
                 self.close().await;

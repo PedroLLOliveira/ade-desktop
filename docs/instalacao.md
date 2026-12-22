@@ -23,6 +23,17 @@ Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa
 3. Revise as transferências e autorize `node --test` a cada solicitação do roteiro. Em **Revisar entrega**, confira o diff e a verificação antes de aplicar.
 4. Feche e reabra a ADE para conferir o histórico. Projetos Órbita abertos em versões anteriores conservam suas configurações. O roteiro mostra como importar o exemplo se for preciso.
 
+## Escolher uma atualização
+
+Na versão em desenvolvimento, abra **Versão e atualizações** na barra inferior. Na tela inicial o botão exibe a versão instalada. Com um projeto aberto ele mostra o ícone de download. A CLI aceita `ade --version` e `ade -V` mesmo com a pasta de dados indisponível. Nas versões anteriores, confira o campo `version` de `ade bootstrap` e use a página de [versões oficiais](https://github.com/PedroLLOliveira/ade-desktop/releases).
+
+1. Escolha **Estável** para consultar a publicação estável atual. **Incluir pré-lançamentos** compara as últimas 30 publicações e inclui versões de teste. A ADE compara as versões e oferece apenas uma mais recente para a plataforma instalada. A seleção fica salva nesta janela entre aberturas.
+2. Use **Consultar versões** quando quiser. A consulta usa a API pública do GitHub e não envia conteúdo do projeto ou chaves. Confira o nome do arquivo, o tamanho, a versão e as notas. Em **Conferência de integridade**, compare a revisão e o SHA-256 com a publicação. Para sair sem baixar, use **Adiar**.
+3. **Escolher pasta e baixar** pede uma pasta de destino. A ADE repete a consulta, confere se a publicação continua igual à revisada e cruza a tag, o commit, a plataforma e os hashes do GitHub, de `distribution.json` e de `SHA256SUMS`. O arquivo final só aparece após conferir tamanho e SHA-256. Arquivos existentes são preservados. Se houver mudança de versão ou falha, consulte novamente e escolha uma pasta com espaço disponível e permissão de escrita.
+4. O aplicativo não executa o instalador. Verifique as limitações de assinatura nas notas antes de decidir instalar. Esse mecanismo exige os manifestos da série 0.6 e não verifica assinaturas nativas ou notarização.
+
+Em uma instalação gerenciada, escolha **Gerenciado pela organização**. Essa opção mantém a consulta e a instalação a cargo do gerenciador de pacotes ou da equipe responsável.
+
 ## Atualizar e remover
 
 Feche a ADE antes de instalar outra versão. Guarde uma cópia dos seus projetos e siga o procedimento de backup descrito nas notas da versão instalada antes de trocar de versão. Use o novo DEB ou NSIS para atualizar pelo respectivo instalador. No macOS, copie o novo bundle de acordo com a instrução da versão. Reabra o mesmo workspace e confira o histórico e os arquivos antes de remover qualquer backup.
@@ -56,7 +67,7 @@ Para desinstalar, remova o pacote `ade` pelo gerenciador de pacotes no Linux, us
 
 ## Diagnóstico
 
-Compare a versão na janela com a versão retornada por `ade bootstrap`. Em **Configurações**, confira a seção de ferramentas detectadas e verifique se o runtime, o LSP ou o depurador corresponde ao ambiente selecionado. Se uma tentativa foi interrompida, inspecione o histórico e o estado do processo ou destino antes de repetir a ação.
+Compare a versão na janela com a versão retornada por `ade --version` ou, em versões anteriores, `ade bootstrap`. Em **Configurações**, confira a seção de ferramentas detectadas e verifique se o runtime, o LSP ou o depurador corresponde ao ambiente selecionado. Se uma tentativa foi interrompida, inspecione o histórico e o estado do processo ou destino antes de repetir a ação.
 
 | Sintoma | Próximo passo |
 | --- | --- |
