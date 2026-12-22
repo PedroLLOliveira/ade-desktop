@@ -802,9 +802,16 @@ export function currentTab() {
   const s = get()
   return s.tabs.find((t) => t.id === s.layout[s.focused])
 }
-export function editTab(id: string, patch: Partial<Tab>) {
-  const wasDirty = get().tabs.find((tab) => tab.id === id)?.dirty
+type EditorUpdate = { cursor?: State['cursor']; viewport?: { key: string; position: EditorPosition } }
+export function editTab(id: string, patch: Partial<Tab>, { cursor, viewport }: EditorUpdate = {}) {
+  const initial = get().tabs.find((tab) => tab.id === id)
+  if (!initial) return
+  const wasDirty = initial.dirty
   set((s) => ({
+    ...(cursor ? { cursor } : {}),
+    ...(viewport
+      ? { editorPositions: pruneRecord(s.editorPositions, viewport.key, viewport.position, 100) }
+      : {}),
     tabs: s.tabs.map((t) => {
       if (t.id !== id) return t
       const next = { ...t, ...patch }

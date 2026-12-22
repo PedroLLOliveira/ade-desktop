@@ -26,6 +26,7 @@ mod store;
 mod terminal;
 mod transfer;
 mod types;
+mod updates;
 mod watch;
 mod web_evidence;
 mod web_preview;
