@@ -97,6 +97,10 @@ jobs:
           npm test
           echo "number=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
 
+      - name: Conferir licenças das três plataformas com os lockfiles
+        if: runner.os == 'Linux'
+        run: python scripts/license-inventory.py --check-notices
+
       - name: Testar montagem por tag com arquivos sintéticos
         if: runner.os == 'Linux'
         run: python -u tests/release_assets.py
