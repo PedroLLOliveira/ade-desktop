@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -121,8 +122,20 @@ def journey(data):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="ade janela edição ") as tmp:
-        outcome = journey(Path(tmp))
+    tmp = tempfile.TemporaryDirectory(prefix="ade janela edição ")
+    try:
+        outcome = journey(Path(tmp.name))
         if len(sys.argv) == 2:
             Path(sys.argv[1]).write_text(json.dumps(outcome) + "\n", encoding="utf-8")
         print("OK janela nativa", json.dumps(outcome), flush=True)
+    finally:
+        # WebView2 can keep its profile open briefly after the host process exits.
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)

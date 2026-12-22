@@ -90,9 +90,28 @@ async function nativeJourney(reopen, mac) {
   await wait('prévia', () => has('.context-preview', 'docs/contrato.md'))
   await button('Revisar confiança do projeto')
   await button('Autorizar projeto')
+  // Authorizing the project recomputes the preview asynchronously.
+  await wait(
+    'prévia autorizada',
+    () =>
+      has('dialog[open] .context-preview', 'docs/contrato.md') &&
+      $('dialog[open] footer button.primary:enabled'),
+  )
   await button('Executar tarefa')
-  await wait('aprovação', () => has('.approval', 'node --test'))
-  await button('Permitir uma vez')
+  await wait('fechar prévia', () => !$('dialog[open] .context-preview'))
+  const approval = await wait('aprovação', () => {
+    const card = $('.approval[data-kind="approval"]')
+    return card?.querySelector('.approval-code')?.textContent.trim() === 'node --test' && card
+  }).catch(async (error) => {
+    const [attempt] = await call('runs', { workspace })
+    const detail = $('.composer-error, [role="alert"]')?.innerText.slice(0, 250)
+    throw new Error([error.message, attempt?.status || 'sem execução', detail].filter(Boolean).join(' · '))
+  })
+  const permit = [...approval.querySelectorAll('button:enabled')].find(
+    (b) => b.offsetWidth && b.textContent.trim() === 'Permitir uma vez',
+  )
+  check(permit, 'ação de aprovação visível')
+  permit.click()
   const run = await wait('tarefa isolada', async () => {
     const [attempt] = await call('runs', { workspace })
     check(!['failed', 'blocked', 'cancelled'].includes(attempt?.status), 'falha na tarefa local')
