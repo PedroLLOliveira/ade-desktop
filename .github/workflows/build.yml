@@ -158,6 +158,13 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run prepare:tests
 
+      - name: Compilar o teste da janela WKWebView fora do DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/ade-build-env.sh" ]]; then source "$RUNNER_TEMP/ade-build-env.sh"; fi
+          cargo build --locked --release -p ade-desktop --features custom-protocol --example native_window
+
       - name: Validate desktop and CLI on the native runner
         id: distribution
         shell: bash

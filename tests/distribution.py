@@ -98,6 +98,24 @@ def call_installed(cli, state, method, **params):
     return json.loads(response.stdout)
 
 
+def windows_shortcut(app):
+    # Read a shortcut created by NSIS without creating or rewriting it.
+    script = r"""
+        $ErrorActionPreference = "Stop"
+        $shell = New-Object -ComObject WScript.Shell
+        foreach ($folder in @("Programs", "CommonPrograms")) {
+            $dir = [Environment]::GetFolderPath($folder)
+            foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -Filter ADE.lnk) {
+                $shortcut = $shell.CreateShortcut($file.FullName)
+                if ($shortcut.TargetPath -eq $env:ADE_APP) { exit 0 }
+            }
+        }
+        throw "Atalho do menu Iniciar ausente ou com outro destino"
+    """
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                   env={**os.environ, "ADE_APP": str(app)}, check=True, timeout=30)
+
+
 @contextmanager
 def windows_upgrade(previous, installer, data, result):
     install_dir = data / "ADE instalação"
@@ -129,6 +147,9 @@ def windows_upgrade(previous, installer, data, result):
         # The state directory and the sample project are outside the NSIS installation.
         result["installer"]["files"] = installed_files(install_dir)
         checks["nsis_upgrade"] = "success"
+        checks["start_menu"] = "failure"
+        windows_shortcut(app)
+        checks["start_menu"] = "success"
         checks["legacy_migration"] = "failure"
         upgrade.exercise(previous_cli, cli, data / "legacy-state")
         checks["legacy_migration"] = "success"
@@ -265,9 +286,26 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
                         cwd=ROOT, env=clean, check=True,
                     )
                     checks["editorTools"] = "success"
+            elif sys.platform == "darwin" and installer_pattern:
+                checks["launch_services"] = "failure"
+                subprocess.run(
+                    ["swift", ROOT / "tests/launch_macos.swift", app.parents[2], data / "desktop-state"],
+                    env=env, check=True, timeout=150,
+                )
+                checks["launch_services"] = "success"
             else:
                 launch_desktop(app, data, env)
             checks["desktop"] = "success"
+            if env.get("ADE_TEST_NATIVE_TOOLS") == "1":
+                checks["window_journey"] = "failure"
+                window = data / "window.json"
+                command = [sys.executable, "-u", "tests/native_window.py", str(window)]
+                if sys.platform == "linux":
+                    command = ["xvfb-run", "-a", "-s", "-screen 0 1600x1000x24", *command]
+                subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=480)
+                result["window"] = json.loads(window.read_text(encoding="utf-8"))
+                assert result["window"]["first"]["version"] == version
+                checks["window_journey"] = "success"
     finally:
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
