@@ -28,24 +28,17 @@ def run_gtk(data, reopen):
         return driver.js("return window.journey")
 
 
-def run_macos(env, reopen):
-    # This additional executable is not distributed. The DMG itself is opened by Launch Services.
+def run_example(env, reopen):
+    # This additional executable is not distributed. The packaged executable is validated separately.
     example = ROOT / "target" / env.get("ADE_EXAMPLE_PROFILE", "release") / "examples/native_window"
+    if os.name == "nt":
+        example = example.with_suffix(".exe")
+        env = {**env, "WEBVIEW2_USER_DATA_FOLDER": str(Path(env["ADE_HOME"]).parent / "webview")}
     result = subprocess.run(
         [example, "resume" if reopen else "edit"], env=env, capture_output=True, timeout=180,
     )
     if result.returncode:
         raise RuntimeError(f"Falha na janela de teste ({result.returncode}): {result.stderr[-1000:]!r}")
-    return json.loads(result.stdout)
-
-
-def run_windows(env, data, reopen):
-    folder = data / ("webview-reopen" if reopen else "webview")
-    folder.mkdir()
-    result = subprocess.run(
-        ["node", HERE / "webview2.mjs", str(folder), "resume" if reopen else "edit"],
-        env=env, stdout=subprocess.PIPE, check=True, timeout=210,
-    )
     return json.loads(result.stdout)
 
 
@@ -92,17 +85,21 @@ def journey(data):
             folder.rmdir()
     results = []
     for reopen in (False, True):
-        if sys.platform == "win32":
-            report = run_windows(env, data, reopen)
-        elif sys.platform == "darwin" or env.get("ADE_EXAMPLE_PROFILE"):
-            report = run_macos(env, reopen)
+        if reopen and sys.platform == "win32":
+            layout = cli("workspace", workspace=workspace)["layout"]
+            cli("saveState", workspace=workspace, key="layout", data={**layout, "zoom": 1.2})
+        if sys.platform in ("darwin", "win32") or env.get("ADE_EXAMPLE_PROFILE"):
+            report = run_example(env, reopen)
         else:
             report = run_gtk(data, reopen)
         if "error" in report:
             raise AssertionError(report["error"])
         value = report["value"]
         assert value["version"] == cli("bootstrap")["version"]
-        assert value["width"] >= 900 and value["height"] >= 550, value
+        zoom = 1.2 if reopen and sys.platform == "win32" else 1
+        assert round(value["width"] * zoom) >= 900 and round(value["height"] * zoom) >= 550, value
+        if sys.platform == "win32":
+            assert value["zoom"] == f"{round(zoom * 100)}%" and value["webview2"]
         if reopen:
             assert value["history"]
         else:
@@ -116,7 +113,7 @@ def journey(data):
     subprocess.run(["node", "--test"], cwd=root, check=True, stdout=subprocess.PIPE, timeout=30)
     return {
         "engine": {"win32": "WebView2", "darwin": "WKWebView"}.get(sys.platform, "WebKitGTK"),
-        "source": "test executable" if sys.platform == "darwin" or env.get("ADE_EXAMPLE_PROFILE") else "desktop",
+        "source": "test executable" if sys.platform in ("darwin", "win32") or env.get("ADE_EXAMPLE_PROFILE") else "desktop",
         "node": subprocess.check_output(["node", "--version"], text=True).strip(),
         "git": subprocess.check_output(["git", "--version"], text=True).strip(),
         "first": results[0], "restart": results[1],

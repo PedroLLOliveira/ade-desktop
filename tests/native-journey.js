@@ -37,6 +37,11 @@ async function nativeJourney(reopen, mac) {
   const target = 'tests/limites.test.mjs'
   const accent = '/* Órbita · Ação e composição */ '
   const result = { version, scale: devicePixelRatio, width: innerWidth, height: innerHeight }
+  if (navigator.userAgent.includes('Edg/')) {
+    result.webview2 = navigator.userAgent.match(/Edg\/([0-9.]+)/)?.[1]
+    const status = await wait('zoom', () => $('button[title="Restaurar zoom da interface"] [role=status]'))
+    result.zoom = status.textContent
+  }
   if (reopen) {
     await click('nav [title="Execuções"]')
     await click('.session-results .session-item > .run-row')
