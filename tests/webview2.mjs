@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, readdir } from 'node:fs/promises'
-import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -13,18 +12,14 @@ assert(process.platform === 'win32' && ADE_APP && ADE_HOME && ['edit', 'resume']
 await readFile(join(ADE_HOME, '.native-test'))
 const script = await readFile(new URL('./native-journey.js', import.meta.url), 'utf8')
 const local = '127.0.0.1'
-const server = createServer()
-server.listen(0, local)
-await once(server, 'listening')
-const { port } = server.address()
-await new Promise((done) => server.close(done))
+let port = 0
 
 const app = spawn(ADE_APP, [], {
   stdio: ['ignore', 'ignore', 'inherit'],
   env: {
     ...process.env,
     WEBVIEW2_USER_DATA_FOLDER: folder,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0',
   },
 })
 const closed = once(app, 'exit')
@@ -34,6 +29,19 @@ async function page() {
   const diagnostics = new Set()
   while (Date.now() < deadline) {
     assert.equal(app.exitCode, null, 'A janela encerrou antes de abrir o WebView2')
+    if (!port) {
+      for (const parent of [folder, join(folder, 'EBWebView')]) {
+        const descriptor = await readFile(join(parent, 'DevToolsActivePort'), 'utf8').catch(() => '')
+        if (!descriptor) continue
+        port = Number(descriptor.split('\n')[0])
+        assert(Number.isInteger(port) && port > 0 && port < 65536)
+        break
+      }
+      if (!port) {
+        await delay(150)
+        continue
+      }
+    }
     const targets = await fetch('http://' + local + ':' + port + '/json/list', {
       signal: AbortSignal.timeout(2000),
       redirect: 'error',
@@ -83,12 +91,14 @@ async function page() {
     Write-Output ('App has window ' + ($app.MainWindowHandle -ne 0))
     Get-CimInstance -ClassName Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=${app.pid}" | ForEach-Object {
       Write-Output ('Runtime ' + (Get-Item -LiteralPath $_.ExecutablePath).VersionInfo.FileVersion)
-      Write-Output ('Port configured ' + $_.CommandLine.Contains('--remote-debugging-port=${port}'))
+      Write-Output ('Port configured ' + $_.CommandLine.Contains('--remote-debugging-port'))
+      Write-Output ('Uses test dir ' + $_.CommandLine.Contains($env:ADE_EXTRA_PROFILE))
+      Write-Output ('Developer tools enabled by process arguments ' + $_.CommandLine.Contains('--enable-automation'))
       Write-Output ('Loopback connected ' + ((Get-NetTCPConnection -State Listen -OwningProcess $_.ProcessId -ErrorAction SilentlyContinue | Where-Object LocalPort -eq ${port}).Count -gt 0))
     }
   `,
     ],
-    { encoding: 'utf8', timeout: 15000 },
+    { encoding: 'utf8', env: { ...process.env, ADE_EXTRA_PROFILE: folder }, timeout: 15000 },
   )
   console.error({
     diagnostics: [...diagnostics],
