@@ -158,6 +158,32 @@ jobs:
           python -c 'import hashlib, pathlib, sys; actual = hashlib.file_digest(pathlib.Path(sys.argv[1]).open("rb"), "sha256").hexdigest(); sys.exit(0 if actual == sys.argv[2] else "SHA-256 do instalador de referência divergente")' "$reference" "$digest"
           echo "PREVIOUS_INSTALLER=$reference" >> "$GITHUB_ENV"
 
+      - name: Comparar interfaces em perfis descartáveis
+        id: comparison
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_interfaces
+        shell: bash
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm ci --prefix tests/interfaces --ignore-scripts --no-audit --no-fund
+          python tests/interfaces/bindgen.py
+          export PATH="$PWD/.local/ui-tools:$PATH"
+          if [[ -f "$RUNNER_TEMP/ade-build-env.sh" ]]; then source "$RUNNER_TEMP/ade-build-env.sh"; fi
+          args=(python -u tests/interfaces/measure.py)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 SHELL=/bin/sh
+            args=(xvfb-run -a -s "-screen 0 1600x1000x24" "${args[@]}")
+          fi
+          "${args[@]}"
+
+      - name: Guardar resultados da comparação
+        if: steps.comparison.outcome == 'success'
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ui-comparison-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/ui-comparison.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Preparar o servidor de linguagem para a janela empacotada
         if: runner.os == 'Linux'
         run: npm run prepare:tests
@@ -253,32 +279,6 @@ jobs:
           gdb --version
           gdb -nx --batch -ex 'python import gdb.dap'
           SKIP_LSP=1 /usr/bin/python3 -u tests/protocols.py
-
-      - name: Comparar interfaces em perfis descartáveis
-        id: comparison
-        if: github.event_name == 'workflow_dispatch' && inputs.compare_interfaces
-        shell: bash
-        run: |
-          rustup target add wasm32-unknown-unknown
-          npm ci --prefix tests/interfaces --ignore-scripts --no-audit --no-fund
-          python tests/interfaces/bindgen.py
-          export PATH="$PWD/.local/ui-tools:$PATH"
-          if [[ -f "$RUNNER_TEMP/ade-build-env.sh" ]]; then source "$RUNNER_TEMP/ade-build-env.sh"; fi
-          args=(python -u tests/interfaces/measure.py)
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            export WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 SHELL=/bin/sh
-            args=(xvfb-run -a -s "-screen 0 1600x1000x24" "${args[@]}")
-          fi
-          "${args[@]}"
-
-      - name: Guardar resultados da comparação
-        if: steps.comparison.outcome == 'success'
-        uses: actions/upload-artifact@v6.0.0
-        with:
-          name: ui-comparison-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: .local/ui-comparison.json
-          if-no-files-found: error
-          retention-days: 14
 
       - name: Record validation results
         if: ${{ !cancelled() }}
