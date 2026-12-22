@@ -7,3 +7,4 @@ for test in desktop tutorial_window accessibility_window daily edits watch_windo
 done
 xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/trust_window.py
 xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/canteiro_window.py
+xvfb-run -a -s "-screen 0 1600x1000x24" python3 tests/flow_triggers_window.py
