@@ -102,18 +102,26 @@ def windows_shortcut(app):
     # Read a shortcut created by NSIS without creating or rewriting it.
     script = r"""
         $ErrorActionPreference = "Stop"
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
         $shell = New-Object -ComObject WScript.Shell
         foreach ($folder in @("Programs", "CommonPrograms")) {
             $dir = [Environment]::GetFolderPath($folder)
             foreach ($file in Get-ChildItem -LiteralPath $dir -Recurse -Filter ADE.lnk) {
                 $shortcut = $shell.CreateShortcut($file.FullName)
-                if ($shortcut.TargetPath -eq $env:ADE_APP) { exit 0 }
+                Write-Output $shortcut.TargetPath
             }
         }
-        throw "Atalho do menu Iniciar ausente ou com outro destino"
     """
-    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
-                   env={**os.environ, "ADE_APP": str(app)}, check=True, timeout=30)
+    targets = subprocess.check_output(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], timeout=30,
+    ).decode("utf-8-sig").splitlines()
+    # The runner may use an 8.3 spelling for TEMP while Explorer returns the long path.
+    if not targets:
+        raise AssertionError("O menu Iniciar não contém ADE.lnk")
+    existing = [Path(target) for target in targets if target and Path(target).is_file()]
+    if not existing:
+        raise AssertionError("O destino do atalho ADE.lnk não existe")
+    assert any(app.samefile(target) for target in existing), "O atalho aponta para outro executável"
 
 
 @contextmanager
@@ -147,13 +155,13 @@ def windows_upgrade(previous, installer, data, result):
         # The state directory and the sample project are outside the NSIS installation.
         result["installer"]["files"] = installed_files(install_dir)
         checks["nsis_upgrade"] = "success"
-        checks["start_menu"] = "failure"
-        windows_shortcut(app)
-        checks["start_menu"] = "success"
         checks["legacy_migration"] = "failure"
         upgrade.exercise(previous_cli, cli, data / "legacy-state")
         checks["legacy_migration"] = "success"
         yield app, cli
+        checks["start_menu"] = "failure"
+        windows_shortcut(app)
+        checks["start_menu"] = "success"
     finally:
         if uninstaller.is_file():
             checks["nsis_uninstall"] = "failure"

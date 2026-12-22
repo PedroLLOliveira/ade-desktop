@@ -66,10 +66,10 @@ def windows_inventory(root):
         distribution.windows_upgrade(installer, installer, root, result),
     ):
         assert result["installer"]["files"] == ["ade-desktop.exe", "bin/ade.exe", "uninstall.exe"]
-        shortcut.assert_called_once_with(install / "ade-desktop.exe")
-        assert result["checks"]["start_menu"] == "success"
         migration.assert_called_once_with(root / "previous-ade.exe", install / "bin/ade.exe", root / "legacy-state")
         assert result["checks"]["legacy_migration"] == "success"
+    shortcut.assert_called_once_with(install / "ade-desktop.exe")
+    assert result["checks"]["start_menu"] == "success"
     assert result["checks"]["nsis_uninstall"] == "success"
 
 
