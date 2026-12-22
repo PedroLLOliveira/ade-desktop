@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, describe, pickFolders } from '../lib/bridge'
-import { scrub } from '../lib/privacy'
+import { scrub, scrubJsonField } from '../lib/privacy'
 import { get, message, requestText, trust, useApp } from '../lib/store'
 import type { Adapter } from '../lib/types'
 import { Button, Dialog, Field, Select } from './common'
@@ -41,6 +41,7 @@ const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 export function McpInspector({ adapter, close }: { adapter: Adapter; close: () => void }) {
   const ws = useApp((s) => s.workspace!.id)
   const root = useApp((s) => s.layout.root)
+  const folder = useApp((s) => s.workspace!.roots[root])
   const environments = useApp((s) => s.config!.environments).filter((env) => !env.disabled)
   const [environment, setEnvironment] = useState(get().layout.environment)
   const [catalog, setCatalog] = useState<Inspection>()
@@ -72,6 +73,7 @@ export function McpInspector({ adapter, close }: { adapter: Adapter; close: () =
     setOutcome(undefined)
     setLastInput(undefined)
     setTool('')
+    setRaw('{}')
     setError('')
     confirm(false)
   }
@@ -92,6 +94,11 @@ export function McpInspector({ adapter, close }: { adapter: Adapter; close: () =
         root,
         environment,
         id: adapter.id,
+        expectedDestination: {
+          command: adapter.command,
+          root: folder,
+          environment: environments.find((env) => env.id === environment),
+        },
         request,
         op,
         key: catalog?.key,
@@ -130,7 +137,7 @@ export function McpInspector({ adapter, close }: { adapter: Adapter; close: () =
           input: lastInput,
           outcome,
         },
-        (_, value) => (typeof value === 'string' ? scrub(value) : value),
+        scrubJsonField,
         2,
       )
       const content = await requestText(
@@ -171,6 +178,14 @@ export function McpInspector({ adapter, close }: { adapter: Adapter; close: () =
             }}
           />
         </Field>
+        <div>
+          <b>Comando salvo e raiz</b>
+          <pre className="text-preview">
+            {scrub(JSON.stringify(adapter.command))}
+            {'\n'}
+            {folder}
+          </pre>
+        </div>
         <p>
           Ao consultar, você autoriza iniciar o comando salvo na raiz e no ambiente selecionados. O servidor
           pode acessar arquivos e rede conforme esse ambiente. Cada operação abre um processo temporário,

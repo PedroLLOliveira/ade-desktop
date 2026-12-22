@@ -79,6 +79,17 @@ impl Core {
             "A política exige contêiner sem rede"
         );
         let root = ws.root(number(v, "root"))?;
+        // Another window may have replaced the command or environment under the same ID
+        // before the first catalog request. Only execute the saved, displayed destination.
+        if let Some(expected) = v.get("expectedDestination") {
+            let viewed: Environment = api::parse(&expected["environment"])?;
+            ensure!(
+                expected["command"] == json!(&adapter.command)
+                    && expected["root"] == json!(&root)
+                    && serde_json::to_value(viewed)? == serde_json::to_value(&environment)?,
+                "O destino mudou. Reabra o projeto e confira a configuração antes de consultar."
+            );
+        }
         let target = sha(&serde_json::to_vec(&(
             &ws.id,
             ws.trust_epoch,

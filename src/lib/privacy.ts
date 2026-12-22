@@ -15,6 +15,18 @@ export function scrub(value: string) {
     )
 }
 
+// Run the replacer before serializing. A password stored under a dedicated JSON
+// key may be an ordinary string with no recognizable prefix of its own.
+export function scrubJsonField(key: string, value: unknown) {
+  if (
+    /^(?:password|senha|(?:x[_-]?)?api[_-]?key|(?:(?:access|refresh)[_-]?)?token|(?:client[_-]?)?secret|authorization)$/i.test(
+      key,
+    )
+  )
+    return '[REMOVIDO]'
+  return typeof value === 'string' ? scrub(value) : value
+}
+
 export function exportDraft(
   { run, input, result, events }: Details,
   app?: Pick<Bootstrap, 'version' | 'os'>,
@@ -73,5 +85,5 @@ export function exportDraft(
       return { kind, seq, ts }
     }),
   }
-  return JSON.stringify(report, (_, v) => (typeof v === 'string' ? scrub(v) : v), 2)
+  return JSON.stringify(report, scrubJsonField, 2)
 }

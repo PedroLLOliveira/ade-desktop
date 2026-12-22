@@ -44,14 +44,23 @@ def exercise(c, data):
                     status = Path(f'/proc/{pid}/stat')
                     if status.exists() and status.read_text().split(') ')[1].startswith('Z'):
                         break
-                except ProcessLookupError:
+                except (FileNotFoundError, ProcessLookupError):
                     break
                 time.sleep(.02)
             else:
                 raise AssertionError(f'Process still running: {pid}')
 
     configure()
-    catalog = inspect()
+    displayed = {
+        'command': cfg['adapters'][0]['command'],
+        'root': str(c.project.resolve()),
+        'environment': next(env for env in cfg['environments'] if env['id'] == 'local'),
+    }
+    for changed in ({'command': ['outro']}, {'root': 'outra'},
+                    {'environment': {**displayed['environment'], 'path': 'outra'}}):
+        reject(lambda: inspect(expectedDestination={**displayed, **changed}), 'destino mudou')
+        assert not pids.exists()
+    catalog = inspect(expectedDestination=displayed)
     assert catalog['ok'] and catalog['catalog']['protocol'] == '2025-11-25', catalog
     assert len(catalog['catalog']['tools']) == 1
     assert catalog['catalog']['resources'][0]['uri'] == 'fixture://readme'
