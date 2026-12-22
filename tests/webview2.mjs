@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -32,15 +32,36 @@ const closed = once(app, 'exit')
 
 async function page() {
   const deadline = Date.now() + 45000
+  const diagnostics = new Set()
   while (Date.now() < deadline) {
     assert.equal(app.exitCode, null, 'A janela encerrou antes de abrir o WebView2')
     const targets = await fetch('http://' + local + ':' + port + '/json/list', {
       signal: AbortSignal.timeout(2000),
       redirect: 'error',
     })
-      .then((r) => r.json())
-      .catch(() => [])
-    const target = targets.find((t) => /^https?:\/\/tauri\.localhost\/?$/.test(t.url))
+      .then((r) => {
+        diagnostics.add('HTTP ' + r.status)
+        return r.json()
+      })
+      .catch((error) => {
+        diagnostics.add(error.cause?.code ?? error.name)
+        return []
+      })
+    const target = targets.find((t) => {
+      const url = URL.parse(t.url)
+      const host = url?.hostname
+      diagnostics.add(
+        [t.type, url?.protocol, host === 'tauri.localhost' ? host : 'outro', !!t.webSocketDebuggerUrl].join(
+          '/',
+        ),
+      )
+      return (
+        host === 'tauri.localhost' &&
+        ['http:', 'https:'].includes(url.protocol) &&
+        !url.port &&
+        ['/', '/index.html'].includes(url.pathname)
+      )
+    })
     if (target?.webSocketDebuggerUrl) {
       const url = new URL(target.webSocketDebuggerUrl)
       assert.equal(url.protocol, 'ws:')
@@ -52,6 +73,7 @@ async function page() {
     }
     await delay(150)
   }
+  console.error({ diagnostics: [...diagnostics], profileFiles: (await readdir(folder)).length })
   throw new Error('A janela local da ADE não apareceu no WebView2')
 }
 

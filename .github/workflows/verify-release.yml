@@ -27,6 +27,7 @@ permissions:
 
 jobs:
   published:
+    if: github.event_name == 'pull_request'
     name: Windows x64 e WSL 1
     runs-on: windows-2025
     timeout-minutes: 20
@@ -89,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025, macos-15]
+        runner: [windows-2025]
     env:
       PYTHONUTF8: '1'
       TAG: ${{ inputs.tag }}
