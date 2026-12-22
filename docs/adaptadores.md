@@ -106,9 +106,9 @@ cancelamento e erros de limite sem uma conta. [Validação local](validacao.md)
 Em 16 de dezembro de 2026, a ADE 0.5.0 instalada no Linux completou a tarefa
 sintética com o Codex CLI 0.177.4 autenticado. A tentativa retornou o código
 esperado, registrou a sessão, emitiu eventos de processo e resposta e informou
-tokens. O custo ficou desconhecido. A prova usou um turno. A retomada e o
-cancelamento autenticados, além dos outros executores, seguem na
-[#9](https://github.com/PedroLLOliveira/ade-desktop/issues/9).
+tokens. O custo ficou desconhecido. A prova usou um turno. A [matriz do DEB v0.6.0-rc.1](homologacao-nativa.md#clis-autenticadas--9)
+documenta a transferência e o cancelamento do Codex, a retomada nativa
+do Claude e a cobertura local de OpenCode.
 
 ## Homologar um Runtime ADE autohospedado
 

@@ -3,12 +3,13 @@
 // The fixture never reads the target file. It only returns a nonce found in a tool result.
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname, basename, resolve } from 'node:path'
 
 const kind = basename(process.argv[1]).split('.')[0]
 const home = mkdtempSync(join(tmpdir(), 'ade-matrix-'))
+let nativePid
 const server = createServer(async (req, res) => {
   let body = ''
   for await (const chunk of req) body += chunk
@@ -20,6 +21,13 @@ const server = createServer(async (req, res) => {
   if (!body || !req.url.match(/(messages|completions)/)) return sendJSON({ data: [] })
   const q = JSON.parse(body)
   const messages = JSON.stringify(q.messages || [])
+  if (messages.includes('ADE-FIXTURE-CANCEL-LOCAL')) {
+    // Leave this request open until ADE interrupts the whole process group.
+    const pending = join(dirname(process.argv[1]), kind + '.pending')
+    writeFileSync(pending + '.tmp', JSON.stringify([process.pid, nativePid]))
+    renameSync(pending + '.tmp', pending)
+    return
+  }
   const nonce = messages.match(/ADE-NONCE-[a-f0-9]{16}/)?.[0]
   const profiled = messages.includes('PERFIL-MATRIZ')
   const goal = messages.includes('contrato.txt')
@@ -135,6 +143,7 @@ server.listen(0, '127.0.0.1', () => {
     env,
     stdio: 'inherit',
   })
+  nativePid = child.pid
   child.on('exit', (code) => {
     server.close()
     rmSync(home, { recursive: true, force: true })

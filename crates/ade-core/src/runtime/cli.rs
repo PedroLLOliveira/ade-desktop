@@ -77,6 +77,45 @@ fn claude_reply(request: &Value, ask: bool, reply: &Reply) -> Value {
     }
 }
 
+fn claude_tokens(usage: &Value) -> Option<u64> {
+    let mut total = usage["input_tokens"]
+        .as_u64()?
+        .checked_add(usage["output_tokens"].as_u64()?)?;
+    for cache in ["cache_creation_input_tokens", "cache_read_input_tokens"] {
+        if let Some(value) = usage.get(cache) {
+            total = total.checked_add(value.as_u64()?)?;
+        }
+    }
+    Some(total)
+}
+
+fn claude_failure(result: &Value, assistant_error: &str) -> String {
+    let message = match (string(result, "subtype"), assistant_error) {
+        ("error_max_budget_usd", _) => {
+            "Orçamento da tentativa atingido. Confira o custo e o limite do agente."
+        }
+        ("error_max_turns", _) => "Limite de turnos da tentativa atingido.",
+        (_, "rate_limit") => {
+            "Limite de uso atingido. Confira a cota e aguarde antes de tentar novamente."
+        }
+        (_, "authentication_failed") => "Falha de autenticação. Confira o acesso da conta na CLI.",
+        (_, "billing_error") => "Confira o saldo e o faturamento da conta na CLI.",
+        _ => {
+            let diagnostic = format!(
+                "{} {} {}",
+                string(result, "subtype"),
+                string(result, "result"),
+                result["errors"]
+            );
+            return format!(
+                "Claude Code: {}",
+                clip(&crate::transfer::redact(&diagnostic), 2048)
+            );
+        }
+    };
+    format!("Claude Code: {message}")
+}
+
 impl Job {
     pub(crate) async fn cli(&self) -> Result<String> {
         let agent = &self.input.agent;
@@ -166,6 +205,7 @@ impl Job {
         let mut answer = String::new();
         let mut failed = None;
         let mut received = false;
+        let mut assistant_error = String::new();
         while let Some(line) = p.line().await? {
             if input.adapter.as_ref().is_some_and(|a| a.kind == "cli") {
                 self.event("message", json!({"text":clip(&line,16384)}))?;
@@ -204,6 +244,11 @@ impl Job {
                     }
                     "system" if string(&row,"subtype")=="permission_denied"=>self.event("log",json!({"text":format!("Claude negou {}: {}",row["tool_name"],row["message"])}))?,
                     "assistant"=>{
+                        assistant_error = string(&row, "error").to_owned();
+                        if !assistant_error.is_empty() {
+                            // A structured CLI error can echo account details in a text block.
+                            continue;
+                        }
                         if let Some(blocks)=row["message"]["content"].as_array(){
                             for block in blocks{
                                 match string(block,"type"){
@@ -219,12 +264,10 @@ impl Job {
                         p.stdin.take();
                         answer=string(&row,"result").into();
                         if row["is_error"]==true || row["subtype"]!="success" {
-                            failed=Some(format!("Claude Code: {} {} {}",row["subtype"],answer,row["errors"]));
+                            failed=Some(claude_failure(&row, &assistant_error));
                         }
-                        let usage=&row["usage"];
-                        let total=usage["input_tokens"].as_u64().zip(usage["output_tokens"].as_u64())
-                            .map(|(a,b)|a+b+usage["cache_creation_input_tokens"].as_u64().unwrap_or(0)+usage["cache_read_input_tokens"].as_u64().unwrap_or(0));
-                        self.usage(total,row["total_cost_usd"].as_f64())?;
+                        let cost = row["total_cost_usd"].as_f64().filter(|n| n.is_finite() && *n >= 0.);
+                        self.usage(claude_tokens(&row["usage"]),cost)?;
                     }
                     "system" if string(&row,"subtype").starts_with("task_")=>self.event("subagent",json!({"id":row["task_id"],"title":row["description"],"status":row["subtype"],"source":"native"}))?,
                     _=>()
@@ -281,6 +324,50 @@ impl Job {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_usage_distinguishes_unknown_from_zero() {
+        assert_eq!(
+            claude_tokens(&json!({"input_tokens":0,"output_tokens":0})),
+            Some(0)
+        );
+        assert_eq!(
+            claude_tokens(
+                &json!({"input_tokens":8,"output_tokens":3,"cache_creation_input_tokens":4,"cache_read_input_tokens":9})
+            ),
+            Some(24)
+        );
+        for usage in [
+            json!({"input_tokens":1}),
+            json!({"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":-1}),
+            json!({"input_tokens":u64::MAX,"output_tokens":1}),
+        ] {
+            assert_eq!(claude_tokens(&usage), None);
+        }
+    }
+
+    #[test]
+    fn claude_failure_does_not_echo_account_information() {
+        let result =
+            json!({"result":"token=abc123 user@example.test","errors":["API_KEY=test123"]});
+        for (code, hint) in [
+            ("rate_limit", "cota"),
+            ("authentication_failed", "autenticação"),
+            ("billing_error", "saldo"),
+            ("", "[REMOVIDO]"),
+        ] {
+            let message = claude_failure(&result, code);
+            assert!(message.contains(hint));
+            assert!(
+                !message.contains("abc123")
+                    && !message.contains("example.test")
+                    && !message.contains("test123")
+            );
+        }
+        assert!(
+            claude_failure(&json!({"subtype":"error_max_budget_usd"}), "").contains("Orçamento")
+        );
+    }
 
     fn bash() -> Value {
         json!({"input":{"command":"ls"},"permission_suggestions":[
