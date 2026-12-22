@@ -303,6 +303,33 @@ describe('store draft protection, recovery and workspace isolation', () => {
     expect(select({ tabs: [] })).toHaveLength(0)
   })
 
+  it('publica texto, posição e cursor juntos e ignora edições recebidas após fechar a aba', async () => {
+    const store = await import('./store')
+    const before = store.get()
+    const tab = { root: 0, path: 'a.txt', id: '0:a.txt', hash: 'x', content: 'a', base: 'a', dirty: false }
+    const key = 'active:0:a.txt'
+    const position = { anchor: 2, head: 2, top: 0, left: 0 }
+    const cursor = { line: 1, column: 3 }
+    const edit = { cursor, viewport: { key, position } }
+    store.set({ tabs: [tab], workspace: undefined, editorPositions: undefined })
+    const changed = vi.fn()
+    const stop = store.useApp.subscribe(changed)
+    try {
+      store.editTab(tab.id, { content: 'ab' }, edit)
+      expect(changed).toHaveBeenCalledTimes(1)
+      expect(store.get().tabs[0]).toMatchObject({ content: 'ab', dirty: true })
+      expect(store.get().cursor).toEqual(cursor)
+      expect(store.get().editorPositions?.[key]).toEqual(position)
+      store.set({ tabs: [] })
+      changed.mockClear()
+      store.editTab(tab.id, { content: 'abc' }, edit)
+      expect(changed).not.toHaveBeenCalled()
+    } finally {
+      stop()
+      store.set(before, true)
+    }
+  })
+
   it('salva o cursor sem invalidar o layout e separa as posições entre projetos', async () => {
     const store = await import('./store')
     const before = store.get()

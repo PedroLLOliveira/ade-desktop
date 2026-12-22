@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { call, confirmAction, desktop, on } from './lib/bridge'
@@ -67,7 +67,7 @@ class Boundary extends Component<{ children: ReactNode }, { error?: string }> {
 }
 
 function useEvents() {
-  useEffect(() => {
+  useLayoutEffect(() => {
     let gitTimer: number | undefined, eventTimer: number | undefined
     let reading = false,
       polling = false,
