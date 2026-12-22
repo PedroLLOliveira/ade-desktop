@@ -1,0 +1,231 @@
+{
+  "format": "ade.cli/1",
+  "commit": "fd8884529bb2b8fbf13fa62c2fbf082a8d472656",
+  "tag": "v0.6.0-rc.1",
+  "platform": "Linux x64",
+  "package": "DEB",
+  "cliSha256": "621ce0aa9c68ca64ebde99bf83d319701854dfa0368120fe199ed2e8849fb23e",
+  "environment": "local",
+  "authenticated": {
+    "codex": {
+      "authorizedAttempts": 3,
+      "account": "available",
+      "attempts": [
+        {
+          "version": "0.179.0",
+          "case": "initial",
+          "status": "completed",
+          "expectedResponse": true,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "message": 1,
+            "usage": 1,
+            "completed": 1
+          },
+          "tokens": 15997,
+          "costUsd": null
+        },
+        {
+          "version": "0.179.0",
+          "case": "continuation",
+          "status": "completed",
+          "expectedResponse": true,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "message": 1,
+            "usage": 1,
+            "completed": 1
+          },
+          "tokens": 15998,
+          "costUsd": null,
+          "kind": "transfer",
+          "reviewedAnswerOnly": true
+        },
+        {
+          "version": "0.179.0",
+          "case": "cancellation",
+          "status": "cancelled",
+          "expectedResponse": null,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "cancelRequested": 1,
+            "cancelled": 1
+          },
+          "tokens": null,
+          "costUsd": null,
+          "requested": true
+        }
+      ]
+    },
+    "claude": {
+      "authorizedAttempts": 3,
+      "account": "available",
+      "maxCostPerAttemptUsd": 0.1,
+      "attempts": [
+        {
+          "version": "2.1.353",
+          "case": "initial",
+          "status": "failed",
+          "expectedResponse": false,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "message": 1,
+            "usage": 1,
+            "failed": 1
+          },
+          "tokens": 0,
+          "costUsd": 0.0,
+          "failure": "rate_limit"
+        },
+        {
+          "version": "2.1.354",
+          "case": "initial",
+          "status": "completed",
+          "expectedResponse": true,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "message": 1,
+            "usage": 1,
+            "completed": 1
+          },
+          "tokens": 5712,
+          "costUsd": 0.0011521,
+          "model": "haiku"
+        },
+        {
+          "version": "2.1.354",
+          "case": "continuation",
+          "status": "completed",
+          "expectedResponse": true,
+          "events": {
+            "queued": 1,
+            "context": 1,
+            "process": 1,
+            "message": 1,
+            "usage": 1,
+            "completed": 1
+          },
+          "tokens": 6289,
+          "costUsd": 0.00134116,
+          "kind": "native",
+          "sameNativeSession": true,
+          "model": "haiku"
+        }
+      ]
+    }
+  },
+  "loopback": {
+    "versions": {
+      "claude": "2.1.346",
+      "opencode": "1.19.6"
+    },
+    "matrix": [
+      {
+        "runtime": "claude",
+        "environment": "local",
+        "profile": "vazio",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 449,
+        "ok": true
+      },
+      {
+        "runtime": "claude",
+        "environment": "local",
+        "profile": "team",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 400,
+        "ok": true
+      },
+      {
+        "runtime": "opencode",
+        "environment": "local",
+        "profile": "vazio",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 5966,
+        "ok": true
+      },
+      {
+        "runtime": "opencode",
+        "environment": "local",
+        "profile": "team",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 5636,
+        "ok": true
+      },
+      {
+        "runtime": "claude",
+        "environment": "docker",
+        "profile": "vazio",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 1283,
+        "ok": true
+      },
+      {
+        "runtime": "claude",
+        "environment": "docker",
+        "profile": "team",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 785,
+        "ok": true
+      },
+      {
+        "runtime": "opencode",
+        "environment": "docker",
+        "profile": "vazio",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 7192,
+        "ok": true
+      },
+      {
+        "runtime": "opencode",
+        "environment": "docker",
+        "profile": "team",
+        "status": "completed",
+        "toolCalls": 1,
+        "ms": 5866,
+        "ok": true
+      }
+    ],
+    "cancellation": {
+      "claude": {
+        "status": "cancelled",
+        "events": [
+          "process",
+          "cancelRequested",
+          "cancelled"
+        ],
+        "processesStopped": true,
+        "tokens": null,
+        "costUsd": null
+      },
+      "opencode": {
+        "status": "cancelled",
+        "events": [
+          "process",
+          "cancelRequested",
+          "cancelled"
+        ],
+        "processesStopped": true,
+        "tokens": null,
+        "costUsd": null
+      }
+    }
+  }
+}

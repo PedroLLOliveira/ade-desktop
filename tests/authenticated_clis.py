@@ -1,6 +1,7 @@
 """Check one explicitly authorized CLI account using a synthetic ADE workspace."""
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -13,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 from uuid import uuid4
 
-from driver import Client
+from driver import CLI, Client
 
 
 CASES = 3
@@ -22,6 +23,19 @@ EVENTS = {
     "delta", "failed", "message", "process", "queued", "stop", "tool", "usage",
 }
 STATES = {"blocked", "cancelled", "completed", "failed", "interrupted"}
+
+
+class LimitedClient(Client):
+    def __init__(self, data, report):
+        self.report = report
+        super().__init__(data)
+
+    def call(self, action, **params):
+        if action == "start":
+            if self.report["attempts"] >= self.report["authorizedAttempts"]:
+                raise RuntimeError("Limite autorizado alcançado")
+            self.report["attempts"] += 1
+        return super().call(action, **params)
 
 
 def safe_version(text):
@@ -149,15 +163,19 @@ def exercise(client, args, report):
     if report["initial"]["status"] != "completed" or not report["initial"]["expectedResponse"]:
         return False
 
+    if args.authorize_attempts == 1:
+        return True
     linked = continue_run(client, request, first, report, marker)
-    report["cancellation"] = cancel_run(client, request, marker)
     continuation = report["continuation"]
-    return (
+    continued = (
         linked
         and continuation["status"] == "completed"
         and continuation["expectedResponse"]
-        and report["cancellation"]["status"] == "cancelled"
     )
+    if args.authorize_attempts == 2 or not continued:
+        return continued
+    report["cancellation"] = cancel_run(client, request, marker)
+    return report["cancellation"]["requested"] and report["cancellation"]["status"] == "cancelled"
 
 
 def main():
@@ -166,12 +184,12 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--account-state", choices=["available", "expired"], default="available")
-    parser.add_argument("--authorize-attempts", required=True, type=int, choices=[1, CASES])
+    parser.add_argument("--authorize-attempts", required=True, type=int, choices=range(1, CASES + 1))
     parser.add_argument("--claude-max-cost", type=float, default=0.10)
     args = parser.parse_args()
-    attempts = CASES if args.account_state == "available" else 1
-    if args.authorize_attempts != attempts:
-        parser.error(f"Autorize {attempts} tentativa(s) para o estado de conta selecionado.")
+    attempts = args.authorize_attempts
+    if args.account_state == "expired" and attempts != 1:
+        parser.error("Para uma conta expirada autorize só uma tentativa.")
     if not os.environ.get("ADE_BIN"):
         parser.error("Aponte ADE_BIN para a CLI da ADE a validar.")
     if not math.isfinite(args.claude_max_cost) or args.claude_max_cost <= 0:
@@ -180,12 +198,14 @@ def main():
     report = {
         "runtime": args.runtime, "platform": platform.system(), "environment": "local",
         "declaredAccountState": args.account_state, "authorizedAttempts": attempts,
-        "result": "needs-review",
+        "result": "needs-review", "attempts": 0,
     }
     try:
+        with CLI.open("rb") as package:
+            report["cliSha256"] = hashlib.file_digest(package, "sha256").hexdigest()
         report["cliVersion"] = cli_version(args.runtime)
         if report["cliVersion"] is not None:
-            with tempfile.TemporaryDirectory(prefix="ade-auth-cli-") as tmp, Client(tmp) as client:
+            with tempfile.TemporaryDirectory(prefix="ade-auth-cli-") as tmp, LimitedClient(tmp, report) as client:
                 if exercise(client, args, report):
                     report["result"] = "passed"
     except (OSError, RuntimeError, TimeoutError, subprocess.TimeoutExpired):

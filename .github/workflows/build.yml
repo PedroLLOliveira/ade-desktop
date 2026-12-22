@@ -193,6 +193,7 @@ jobs:
           npm run prepare:tests
           python -u tests/terminal_composition.py
           python -u tests/contract.py
+          python -u tests/cli_cancellation.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/canteiro_window.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/transfer_window.py
           python -u tests/orbita.py

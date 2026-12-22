@@ -80,11 +80,13 @@ Para cada caso, registre **passou**, **falhou** ou **pendente**, a revisão test
 
 ## CLIs autenticadas · #9
 
-Use a CLI da ADE incluída no instalador e uma conta de teste com cota autorizada no executor escolhido. Confira os limites da conta antes de rodar. Selecione um executor por vez e aponte `ADE_BIN` para a CLI da ADE. Execute apenas em um perfil de teste, com a configuração autenticada do próprio executor. O roteiro usa três tentativas da ADE com conteúdo sintético em um workspace temporário. O executor e o provedor podem fazer suas próprias requisições por tentativa.
+Use a CLI da ADE incluída no instalador e uma conta de teste com cota autorizada no executor escolhido. Confira os limites da conta antes de rodar. Selecione um executor por vez e aponte `ADE_BIN` para a CLI da ADE. Execute apenas em um perfil de teste, com a configuração autenticada do próprio executor. O roteiro aceita de uma a três tentativas da ADE com conteúdo sintético em um workspace temporário. O executor e o provedor podem fazer suas próprias requisições por tentativa.
 
 ```sh
 ADE_BIN=/caminho/para/ade python3 -u tests/authenticated_clis.py --runtime codex --authorize-attempts 3 --report .local/validation/codex.json
 ```
+
+O valor de `--authorize-attempts` também seleciona o roteiro. Com 1, confira a resposta. Com 2, confira também a continuação. Com 3, inclua o cancelamento. Uma resposta ou continuação inválida interrompe o teste. A contagem começa antes de enviar cada pedido à ADE. O relatório inclui a contagem iniciada e o SHA-256 do executável testado. Ao repetir o script, considere o gasto das invocações anteriores e respeite a autorização total da conta.
 
 No PowerShell, defina `$env:ADE_BIN` para o `ade.exe` instalado antes do comando Python. Repita para `claude` e `opencode`. Use `--model` se o teste exigir um modelo específico. Para Claude, `--claude-max-cost` configura o limite por tentativa (US$ 0,10 por padrão). Confirme a cota na conta usada para Codex e OpenCode.
 
@@ -92,4 +94,25 @@ O relatório registra as versões, o estado de autenticação informado pelo ope
 
 Para testar uma conta que já esteja com acesso expirado, use `--account-state expired --authorize-attempts 1`. Confira localmente se a mensagem informa um problema de autenticação, registre essa classificação no handoff e mantenha o diagnóstico bruto no perfil de teste. Se quiser verificar limite ou cota esgotada, use uma conta de teste já nessa condição. Registre se a falha foi reconhecível e se custo e tokens foram informados. Publique somente os resultados sanitizados.
 
+### Resultado do DEB v0.6.0-rc.1 em Linux x64
+
+O [relatório sanitizado](evidencias/v0.6.0-rc.1/clis.json) identifica o binário de [fd88845](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.6.0-rc.1) pelo SHA-256 do `distribution.json`. As contas de Codex e Claude estavam disponíveis. Cada uma teve autorização para três tentativas com marcadores sintéticos, sem arquivos do projeto ou ferramentas.
+
+| Executor e versão | Resultado da tentativa | Tokens | Custo comunicado em US$ |
+| --- | --- | ---: | ---: |
+| Codex 0.179.0 | Resposta esperada | 15.997 | Desconhecido |
+| Codex 0.179.0 | Nova tentativa com apenas a resposta revisada na prévia | 15.998 | Desconhecido |
+| Codex 0.179.0 | Cancelamento solicitado e concluído | Desconhecido | Desconhecido |
+| Claude Code 2.1.353 | Limite de uso, tentativa encerrada | 0 | 0 |
+| Claude Code 2.1.354 | Haiku após renovação da cota, resposta esperada | 5.712 | 0,0011521 |
+| Claude Code 2.1.354 | Haiku retomou a mesma sessão nativa | 6.289 | 0,00134116 |
+
+O teto do Claude foi de US$ 0,10 por tentativa. O adaptador Codex da ADE nessa revisão ofereceu transferência. O cancelamento conectado do Claude ficou fora do saldo de tentativas. Os números são os valores informados pelos executores. O relatório exclui textos, caminhos pessoais, dados de conta e identificadores de sessão.
+
+As oito combinações locais de Claude Code 2.1.346 e OpenCode 1.19.6 passaram em Linux e Docker, com e sem perfil. Servidores de loopback forneceram respostas controladas. No DEB, o cancelamento com ambos os executores locais encerrou também o processo filho e preservou custo e tokens desconhecidos. Essa matriz cobre integrações individuais. A prova conjunta com dois destinos autenticados e uma decisão humana continua na [#45](https://github.com/PedroLLOliveira/ade-desktop/issues/45).
+
+### Reprodução com modelos locais
+
 A alternativa offline usa `python3 tests/codex_local.py` com um servidor Responses local e `npm run prepare:tests` seguido de `npm run test:matrix -- --local` para Claude e OpenCode com respostas controladas.
+
+Após preparar as dependências, rode `python3 tests/cli_cancellation.py` no Linux x64. O teste espera o processo real chegar a um modelo de loopback antes de cancelar. Outro executável simulado confere o limite de tentativas, o diagnóstico de cota, os eventos e a diferença entre zero informado e valor desconhecido. Esses testes não precisam de login.
