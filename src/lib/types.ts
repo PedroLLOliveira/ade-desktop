@@ -740,6 +740,8 @@ export interface Restored {
   draft?: WorkspaceDraft | null
 }
 export interface Diagnostic extends Source {
+  server: string
+  environment: string
   line: number
   column: number
   message: string

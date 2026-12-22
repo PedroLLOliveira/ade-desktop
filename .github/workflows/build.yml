@@ -144,10 +144,15 @@ jobs:
           }
           "PREVIOUS_INSTALLER=$reference" >> $env:GITHUB_ENV
 
+      - name: Preparar o servidor de linguagem para a janela empacotada
+        if: runner.os == 'Linux'
+        run: npm run prepare:tests
+
       - name: Validate desktop and CLI on the native runner
         id: distribution
         shell: bash
         env:
+          ADE_TEST_NATIVE_TOOLS: '1'
           INSTALLER: ${{ steps.installer.outcome == 'success' && matrix.installer || '' }}
           REPORT: .local/validation/distribution.json
           ADE_RECOVERY_REPORT: .local/validation/flow-recovery.json
@@ -190,7 +195,6 @@ jobs:
         id: integrations
         if: runner.os == 'Linux'
         run: |
-          npm run prepare:tests
           python -u tests/terminal_composition.py
           python -u tests/contract.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/canteiro_window.py
