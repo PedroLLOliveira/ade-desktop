@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   EditorView,
   lineNumbers,
@@ -28,6 +36,7 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { lintKeymap } from '@codemirror/lint'
 import { codeHighlight } from '../lib/codeHighlight'
+import { noteEditorInput } from '../lib/liveOutput'
 import {
   ChevronRight,
   Columns2,
@@ -157,13 +166,16 @@ function makeState(tab: Tab, key: string) {
     ],
   })
 }
-function updateCursor(view: EditorView) {
+function cursorFor(view: EditorView) {
   const pos = view.state.selection.main.head
   const line = view.state.doc.lineAt(pos)
   const column = pos - line.from + 1
-  const previous = get().cursor
-  if (previous.line !== line.number || previous.column !== column)
-    set({ cursor: { line: line.number, column } })
+  if (get().cursor.line !== line.number || get().cursor.column !== column)
+    return { line: line.number, column }
+}
+function updateCursor(view: EditorView) {
+  const cursor = cursorFor(view)
+  if (cursor) set({ cursor })
 }
 function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
   const host = useRef<HTMLDivElement>(null)
@@ -179,33 +191,48 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
   const visible = useApp((s) => s.page === 'editor' && (!s.maximized || s.maximized === 'editor'))
   const restoreScroll = useRef(true)
   const positionKey = `${pane}:${tab.id}`
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = `${workspace}:${positionKey}`
     const cached = cache.get(key)
     const state = cached?.sliceDoc() === tab.content ? cached : makeState(tab, positionKey)
     let pending = 0
     restoreScroll.current = true
-    const savePosition = (view: EditorView, measureScroll = true) => {
+    const positionFor = (view: EditorView, measureScroll: boolean) => {
       if (restoreScroll.current || get().workspace?.id !== workspace) return
       // Reading scroll offsets right after a document change forces synchronous layout.
       // Scroll events update the offsets on the next animation frame instead.
       if (measureScroll && !view.scrollDOM.clientHeight) return
       const saved = get().editorPositions?.[positionKey]
       const { anchor, head } = view.state.selection.main
-      recordEditorPosition(positionKey, {
+      return {
         anchor,
         head,
         top: measureScroll ? Math.round(view.scrollDOM.scrollTop) : (saved?.top ?? 0),
         left: measureScroll ? Math.round(view.scrollDOM.scrollLeft) : (saved?.left ?? 0),
-      })
+      }
+    }
+    const savePosition = (view: EditorView, measureScroll = true) => {
+      const position = positionFor(view, measureScroll)
+      if (position) recordEditorPosition(positionKey, position)
     }
     const view = new EditorView({
       state,
       parent: host.current!,
       dispatchTransactions(transactions, view) {
         view.update(transactions)
-        if (transactions.some((tr) => tr.docChanged && !tr.annotation(external)))
-          editTab(tab.id, { content: view.state.sliceDoc() })
+        if (transactions.some((tr) => tr.docChanged && !tr.annotation(external))) {
+          noteEditorInput()
+          const position = positionFor(view, false)
+          editTab(
+            tab.id,
+            { content: view.state.sliceDoc() },
+            {
+              cursor: view.hasFocus ? cursorFor(view) : undefined,
+              viewport: position && { key: positionKey, position },
+            },
+          )
+          return
+        }
         if (view.hasFocus) updateCursor(view)
         if (transactions.some((tr) => tr.selection || tr.docChanged)) savePosition(view, false)
       },
@@ -255,7 +282,7 @@ function Buffer({ tab, pane }: { tab: Tab; pane: 'active' | 'second' }) {
       view.destroy()
     }
   }, [tab.id, pane, workspace, positionKey])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = ref.current
     if (!view || !visible) return
     view.requestMeasure({

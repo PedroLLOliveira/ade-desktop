@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { startTransition, useEffect, useState } from 'react'
+import { outputDelay } from '../lib/liveOutput'
 import { Clock3, FileDiff, Square } from 'lucide-react'
 import { call, describe, on } from '../lib/bridge'
 import { scrub } from '../lib/privacy'
@@ -44,7 +45,8 @@ export function useDetails(id?: string) {
               ...current,
               events: [...current.events.filter((e) => e.seq < first), ...page].slice(-400),
             }
-            show(current)
+            const next = current
+            startTransition(() => show(next))
           }
           if (page.length === 250) pending = true
         }
@@ -58,11 +60,26 @@ export function useDetails(id?: string) {
     let pending = false
     function schedule() {
       pending = true
-      if (!open || loading || timer !== undefined) return
-      timer = window.setTimeout(() => {
+      if (!open || loading) return
+      // Opening a run, changing status or waiting for approval takes priority over stream batching.
+      if (reload) {
+        window.clearTimeout(timer)
         pending = false
         void read()
-      }, 80)
+        return
+      }
+      if (timer !== undefined) return
+      const queued = performance.now()
+      function flush() {
+        const delay = outputDelay(queued)
+        if (delay > 0) {
+          timer = window.setTimeout(flush, Math.ceil(delay))
+          return
+        }
+        pending = false
+        void read()
+      }
+      flush()
     }
     const stop = useApp.subscribe((state, prev) => {
       if (state.runs === prev.runs) return
