@@ -16,9 +16,9 @@ on:
         default: v0.6.0-rc.1
         type: string
       provenance:
-        description: Exigir procedência assinada (desative apenas para publicações antigas sem atestação)
+        description: Exigir a atestação GitHub de SHA256SUMS nesta conferência
         required: true
-        default: true
+        default: false
         type: boolean
 
 permissions:

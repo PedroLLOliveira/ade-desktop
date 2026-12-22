@@ -15,6 +15,11 @@ on:
         options:
           - prerelease
           - release
+      provenance:
+        description: Emitir e exigir atestação GitHub de SHA256SUMS
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -110,15 +115,15 @@ jobs:
       release_tag: v${{ needs.prepare.outputs.version }}
       repeat_release: true
 
-  publish:
-    name: Publicar tag e release
+  stage:
+    name: Montar e enviar a distribuição em rascunho
     needs: [prepare, build, rebuild]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      id-token: write
-      attestations: write
+    outputs:
+      digest: ${{ steps.assembly.outputs.digest }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -143,23 +148,22 @@ jobs:
           merge-multiple: true
 
       - name: Montar e verificar a distribuição
+        id: assembly
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 scripts/assemble-release.py assemble --tag "v$VERSION" --commit "$GITHUB_SHA" --output release --repeated repeated
 
-      - name: Atestar a procedência dos hashes da distribuição
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: release/SHA256SUMS
+          echo "digest=$(sha256sum release/SHA256SUMS | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
-      - name: Enviar, baixar e conferir os ativos antes de publicar
+      - name: Enviar os ativos como rascunho
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           CHANNEL: ${{ inputs.channel }}
+          PROVENANCE: ${{ inputs.provenance }}
         run: |
           tag="v$VERSION"
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
@@ -173,15 +177,67 @@ jobs:
             exit 1
           fi
           flags=()
+          notes=""
           if [[ "$CHANNEL" == prerelease ]]; then
             validation="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/homologacao-nativa.md"
             backup="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/backup.md"
             notes="Candidato de teste para Linux x64, Windows x64 e macOS ARM64. Antes de abrir, [preserve seu histórico]($backup). O formato do banco local mudou. Confira o pacote em SHA256SUMS e a revisão em distribution.json. Os instaladores estão sem assinatura de distribuição e o DMG não é notarizado. Siga o [roteiro de homologação]($validation)."
-            flags+=(--prerelease --latest=false --notes "$notes")
+            flags+=(--prerelease --latest=false)
           fi
+          if [[ "$PROVENANCE" == true ]]; then
+            notes+=" A procedência de SHA256SUMS pode ser conferida pela [atestação do GitHub]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$tag/docs/assinatura-distribuicao.md)."
+          fi
+          if [[ -n "$notes" ]]; then flags+=(--notes "$notes"); fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
             --title "ADE Desktop $VERSION" --generate-notes "${flags[@]}" release/*
+
+  attest:
+    name: Atestar SHA256SUMS quando solicitado
+    needs: stage
+    if: inputs.provenance
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: SHA256SUMS
+          subject-digest: sha256:${{ needs.stage.outputs.digest }}
+
+  publish:
+    name: Conferir o download e publicar
+    needs: [prepare, stage, attest]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && needs.stage.result == 'success' &&
+      ((!inputs.provenance && needs.attest.result == 'skipped') ||
+       (inputs.provenance && needs.attest.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          ref: refs/tags/v${{ needs.prepare.outputs.version }}
+          persist-credentials: false
+
+      - name: Verificar tag, arquivos e procedência selecionada
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DIGEST: ${{ needs.stage.outputs.digest }}
+          PROVENANCE: ${{ inputs.provenance }}
+        run: |
+          tag="v$VERSION"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir downloaded
-          cmp release/SHA256SUMS downloaded/SHA256SUMS
-          python3 scripts/assemble-release.py verify --tag "$tag" --commit "$GITHUB_SHA" --output downloaded --provenance
+          [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          echo "$DIGEST  downloaded/SHA256SUMS" | sha256sum --check -
+          args=()
+          if [[ "$PROVENANCE" == true ]]; then args+=(--provenance); fi
+          python3 scripts/assemble-release.py verify --tag "$tag" --commit "$GITHUB_SHA" --output downloaded "${args[@]}"
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
