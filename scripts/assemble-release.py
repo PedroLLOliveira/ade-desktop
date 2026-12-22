@@ -132,7 +132,7 @@ def record(out, name, commit, report):
     validation = json.loads(report.read_text(encoding="utf-8"))
     require(validation["commit"] == commit, "Relatório de extração divergente")
     require(validation["installer"].get("files"), "Inventário do instalador ausente")
-    require({"binaries", "cli", "desktop"} <= validation["checks"].keys()
+    require({"binaries", "cli", "desktop", "notices"} <= validation["checks"].keys()
             and all(check == "success" for check in validation["checks"].values()),
             "Validação nativa incompleta")
     out.write_text(json.dumps({
@@ -140,6 +140,15 @@ def record(out, name, commit, report):
         "toolchain": tools, "installer": validation["installer"], "binaries": validation["binaries"],
         "checks": validation["checks"], "platformVersion": validation["platform_version"],
     }, indent=2) + "\n", encoding="utf-8")
+
+
+def verify_sdk(archive, commit):
+    with tarfile.open(archive, "r:gz") as sdk:
+        for name in ("LICENSE", "NOTICE", "package.json"):
+            entries = [item for item in sdk if item.name == f"package/{name}"]
+            require(len(entries) == 1 and entries[0].isfile(), f"SDK sem arquivo único: {name}")
+            expected = git("show", f"{commit}:examples/sdk/{name}")
+            require(sdk.extractfile(entries[0]).read() == expected, f"SDK divergente: {name}")
 
 
 def checksums(out, tag):
@@ -177,6 +186,8 @@ def verify(out, tag, commit, provenance=False):
     require({path.name for path in out.iterdir()} == {*sums, "distribution.json", "SHA256SUMS"},
             "Ativo inesperado na distribuição")
     verify_source(out / f"ADE_{tag[1:]}_source.zip", commit)
+    [sdk] = out.glob("ade-exemplo-adaptadores-*.tgz")
+    verify_sdk(sdk, commit)
 
 
 def assemble(out, tag, commit, repeated):
