@@ -80,3 +80,75 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+
+  installation:
+    if: github.event_name == 'workflow_dispatch'
+    name: Instalar e restaurar · ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
+    env:
+      PYTHONUTF8: '1'
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6.2.0
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: '24'
+
+      - name: Conferir as fontes, os instaladores e o SDK publicados
+        id: assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_PROVENANCE: ${{ inputs.provenance }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]
+          commit=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          gh release download "$TAG" --dir .local/packages
+          args=()
+          if [[ "$VERIFY_PROVENANCE" == true ]]; then args+=(--provenance); fi
+          python scripts/assemble-release.py verify --tag "$TAG" --commit "$commit" --output .local/packages "${args[@]}"
+          case "$RUNNER_OS" in
+            Linux) version=0.4.0; suffix=amd64.deb ;;
+            Windows) version=0.4.0; suffix=x64-setup.exe ;;
+            macOS) version=0.4.3; suffix=aarch64.dmg ;;
+            *) exit 1 ;;
+          esac
+          gh release download "v$version" --pattern "ADE_${version}_$suffix" --dir .local/reference
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Preparar WebKitGTK e sessão gráfica
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-0 libgtk-3-0t64 webkit2gtk-driver xvfb xauth
+
+      - name: Instalar, atualizar, recuperar a versão anterior e remover
+        shell: bash
+        env:
+          COMMIT: ${{ steps.assets.outputs.commit }}
+        run: |
+          python -u tests/published_install.py --tag "$TAG" --commit "$COMMIT" \
+            --assets .local/packages --reference .local/reference --report .local/validation/install.json
+
+      - uses: actions/upload-artifact@v6.0.0
+        with:
+          name: install-${{ matrix.runner }}-${{ env.TAG }}-${{ github.run_attempt }}
+          path: .local/validation/install.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14

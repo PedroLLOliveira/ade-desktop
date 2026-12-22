@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import distribution
+import published_install
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("assemble_release", ROOT / "scripts/assemble-release.py")
@@ -38,6 +39,24 @@ def reject(action, message):
         assert message in str(error), error
     else:
         raise AssertionError(message)
+
+
+def reference_installer(root, out, tag, commit):
+    target, version, suffix, _ = published_install.REFERENCES["linux"]
+    reference = root / f"ADE_{version}_{suffix}"
+    reference.write_text("previous")
+    config = (target, version, suffix, release.sha256(reference))
+    with patch.dict(published_install.REFERENCES, {published_install.sys.platform: config}):
+        old, current, build = published_install.packages(out, root, tag, commit)
+        assert old == reference and current.name == build["installer"]["name"]
+        reject(lambda: published_install.packages(out, root, tag, "0" * 40), "revisão")
+        old.write_text("changed")
+        reject(lambda: published_install.packages(out, root, tag, commit), "referência")
+        old.write_text("previous")
+        content = current.read_bytes()
+        current.write_text("partial")
+        reject(lambda: published_install.packages(out, root, tag, commit), "inventário")
+        current.write_bytes(content)
 
 
 def windows_inventory(root):
@@ -120,6 +139,7 @@ def exercise(root):
     shutil.copytree(out, repeated)
     release.assemble(out, tag, commit, repeated)
     release.verify(out, tag, commit)
+    reference_installer(root, out, tag, commit)
     original_run = subprocess.run
 
     def attest_or_run(command, **kwargs):
