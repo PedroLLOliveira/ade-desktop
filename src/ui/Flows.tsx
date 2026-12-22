@@ -69,6 +69,7 @@ import type { BrowserPlan, FlowBatch, Run, Step, TransferItem, TransferKind, Wor
 import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select, StatusIndicator } from './common'
 import { TransferItems, transferLabels } from './Transfer'
 import { Combine } from './Review'
+import { FlowTriggers } from './FlowTriggers'
 import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
 
 function BrowserEditor({ plan, onChange }: { plan: BrowserPlan; onChange: (plan: BrowserPlan) => void }) {
@@ -1475,6 +1476,7 @@ export default function Flows() {
         icon={Graph}
         actions={
           <>
+            <FlowTriggers key={ws.id} workspace={ws.id} />
             {!library && batch && (batch.taskId || batch.sourceRun || navBack.length > 0) && (
               <Button
                 icon={ArrowLeft}

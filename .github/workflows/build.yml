@@ -215,6 +215,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/mcp_inspector_window.py
           python -u tests/flow_budget.py
           python -u tests/flow_triggers.py
+          xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_triggers_window.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/flow_windows.py
           python -u tests/sdk.py
           xvfb-run -a -s "-screen 0 1600x1000x24" python -u tests/web_preview.py
