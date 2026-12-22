@@ -20,3 +20,8 @@ tokio.workspace = true
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+ui-comparison = ["custom-protocol"]
+
+[[example]]
+name = "ui_comparison"
+required-features = ["ui-comparison"]

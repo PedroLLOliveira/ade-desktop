@@ -9,6 +9,10 @@ on:
         description: Validar os instaladores e guardar os artefatos
         default: true
         type: boolean
+      compare_interfaces:
+        description: Medir React, Preact e Yew em executáveis separados
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       release_tag:
@@ -250,6 +254,32 @@ jobs:
           gdb -nx --batch -ex 'python import gdb.dap'
           SKIP_LSP=1 /usr/bin/python3 -u tests/protocols.py
 
+      - name: Comparar interfaces em perfis descartáveis
+        id: comparison
+        if: github.event_name == 'workflow_dispatch' && inputs.compare_interfaces
+        shell: bash
+        run: |
+          rustup target add wasm32-unknown-unknown
+          npm ci --prefix tests/interfaces --ignore-scripts --no-audit --no-fund
+          python tests/interfaces/bindgen.py
+          export PATH="$PWD/.local/ui-tools:$PATH"
+          if [[ -f "$RUNNER_TEMP/ade-build-env.sh" ]]; then source "$RUNNER_TEMP/ade-build-env.sh"; fi
+          args=(python -u tests/interfaces/measure.py)
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export WEBKIT_DISABLE_DMABUF_RENDERER=1 GDK_BACKEND=x11 SHELL=/bin/sh
+            args=(xvfb-run -a -s "-screen 0 1600x1000x24" "${args[@]}")
+          fi
+          "${args[@]}"
+
+      - name: Guardar resultados da comparação
+        if: steps.comparison.outcome == 'success'
+        uses: actions/upload-artifact@v6.0.0
+        with:
+          name: ui-comparison-${{ matrix.artifact }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: .local/ui-comparison.json
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Record validation results
         if: ${{ !cancelled() }}
         shell: bash
@@ -268,6 +298,7 @@ jobs:
           | CLI, cofre e aplicação nativos | ${{ steps.distribution.outcome || 'skipped' }} |
           | Integrações com fixtures locais (Linux) | ${{ steps.integrations.outcome || 'skipped' }} |
           | Depuração GDB/DAP (Linux) | ${{ steps.dap.outcome || 'skipped' }} |
+          | Comparação de interfaces | ${{ steps.comparison.outcome || 'skipped' }} |
           | Provedores autenticados, SSH real e Docker | Execução opcional fora da CI |
           EOF
 

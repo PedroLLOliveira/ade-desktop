@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "name": "ade-ui-comparison",
+  "type": "module",
+  "version": "0.0.0",
+  "devDependencies": {
+    "preact": "10.29.8"
+  }
+}

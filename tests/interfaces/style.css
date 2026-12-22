@@ -1,0 +1,49 @@
+body {
+  margin: 0;
+  font: 14px/1.45 system-ui;
+  color: #e2e8eb;
+  background: #15171a;
+}
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 20px;
+  padding: 20px;
+}
+h1,
+h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+#editor {
+  background: #202427;
+  overflow: hidden;
+}
+.cm-editor {
+  height: 340px;
+}
+output {
+  display: block;
+  padding: 8px;
+}
+#terminal {
+  background: #000;
+  padding: 8px;
+}
+aside {
+  display: grid;
+  grid-template-rows: repeat(4, 148px);
+  gap: 12px;
+}
+article {
+  background: #202427;
+  padding: 10px;
+  min-width: 0;
+}
+pre {
+  overflow: auto;
+  height: 90px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
