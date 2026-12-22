@@ -280,6 +280,81 @@ describe('store draft protection, recovery and workspace isolation', () => {
     bridgeMock.confirmAction.mockResolvedValue(true)
   })
 
+  it('atualiza abas e anexos ao mudar o estado salvo, sem copiar o texto das edições', async () => {
+    const { tabHeaderSelector } = await import('./store')
+    const select = tabHeaderSelector()
+    const tab = {
+      root: 0,
+      path: 'a.txt',
+      id: '0:a.txt',
+      hash: 'x',
+      content: 'novo',
+      base: 'base',
+      dirty: true,
+    }
+    const first = select({ tabs: [tab] })
+    expect(first[0]).not.toHaveProperty('content')
+    expect(first[0]).not.toHaveProperty('base')
+    expect(select({ tabs: [{ ...tab, content: 'outro texto' }] })).toBe(first)
+    const saved = select({ tabs: [{ ...tab, dirty: false }] })
+    expect(saved).not.toBe(first)
+    expect(saved[0].dirty).toBe(false)
+    expect(select({ tabs: [{ ...tab, remoteError: 'offline' }] })[0].remoteError).toBe('offline')
+    expect(select({ tabs: [] })).toHaveLength(0)
+  })
+
+  it('salva o cursor sem invalidar o layout e separa as posições entre projetos', async () => {
+    const store = await import('./store')
+    const before = store.get()
+    const key = 'active:0:src/orbita.mjs'
+    const position = { anchor: 43, head: 54, left: 7, top: 170 }
+    const restored = { ...position, anchor: 0, head: 0 }
+    const layout = makeLayout()
+    bridgeMock.call.mockImplementation(async (action: string) => {
+      if (action === 'workspace')
+        return {
+          workspace: wsB,
+          config: makeConfig(),
+          layout: { ...layout, editorPositions: { [key]: restored } },
+          flows: [],
+          lab: null,
+          draft: null,
+        } satisfies Restored
+      if (action === 'runs') return []
+      if (action === 'git') return { git: false, files: [] }
+      if (action === 'bootstrap') return { active: wsB.id, recent: [wsB, wsA] }
+      return null
+    })
+    try {
+      store.set({
+        workspace: wsA,
+        loading: false,
+        config: makeConfig(),
+        layout,
+        editorPositions: undefined,
+      })
+      store.recordEditorPosition(key, position)
+      expect(store.get().layout).toBe(layout)
+      const positions = store.get().editorPositions
+      store.recordEditorPosition(key, { ...position })
+      expect(store.get().editorPositions).toBe(positions)
+      await store.activate(wsB.id)
+      expect(bridgeMock.call).toHaveBeenCalledWith(
+        'saveState',
+        expect.objectContaining({
+          workspace: wsA.id,
+          key: 'layout',
+          data: expect.objectContaining({ editorPositions: { [key]: position } }),
+        }),
+      )
+      expect(store.get().editorPositions).toEqual({ [key]: restored })
+      await store.closeWorkspace()
+      expect(store.get().editorPositions).toBeUndefined()
+    } finally {
+      store.set(before, true)
+    }
+  })
+
   it('protege rascunho em Ctrl+L repetido, permite cancelar, descartar e recuperar integralmente', async () => {
     const store = await import('./store')
     const cfg = makeConfig()

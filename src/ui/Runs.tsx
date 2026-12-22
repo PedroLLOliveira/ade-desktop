@@ -31,6 +31,7 @@ import { hasTaskDraft, isComposerVisible } from '../lib/drafts'
 import {
   aggregateTaskMetrics,
   liveOutput,
+  taskContextRevision,
   pendingPermission,
   resolutions,
   taskIdOf,
@@ -733,7 +734,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
   const navForward = useApp((s) => s.navForward)
   const activeSection = useApp((s) => s.layout.taskSections?.[taskId] || 'conversation')
   const section: TaskSection = compact ? 'conversation' : activeSection
-  const evTick = useApp((s) => s.events)
+  const contextRevision = taskContextRevision(details?.events)
   const [info, inspect] = useState(false)
   const text = useApp((s) => s.replies[run.id] || '')
   const change = (value: string) => setReply(run, value)
@@ -756,7 +757,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
     !details?.artifacts.includes('remote-base.json')
   useEffect(() => {
     if (taskId) void loadTaskContext(taskId)
-  }, [taskId, run.id, run.status, run.revision, evTick])
+  }, [taskId, run.id, run.status, run.revision, contextRevision])
   useEffect(() => {
     if (!live || section !== 'conversation' || history || paused || !follow.current) return
     const frame = requestAnimationFrame(() => {

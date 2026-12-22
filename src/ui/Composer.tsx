@@ -1,5 +1,5 @@
 import { composingText } from '../lib/shortcuts'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
   BookOpen,
@@ -45,6 +45,7 @@ import {
   startTask,
   trust,
   useApp,
+  tabHeaderSelector,
 } from '../lib/store'
 import type {
   Composed,
@@ -192,7 +193,7 @@ export function Attachments({
   sources: Source[]
   onChange: (sources: Source[]) => void
 }) {
-  const tabs = useApp((s) => s.tabs)
+  const tabs = useApp(useMemo(tabHeaderSelector, []))
   const root = useApp((s) => s.layout.root)
   const [options, expand] = useState(false)
   const optionsId = useId()

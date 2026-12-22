@@ -11,6 +11,7 @@ import {
   interactionKind,
   mergeRun,
   liveOutput,
+  taskContextRevision,
   runActivity,
   flowLevels,
   missingFields,
@@ -288,4 +289,22 @@ it('apresenta a identidade e a versão da entrega na autorização', () => {
   expect(view.code).toBe('node --test')
   expect(view.facts.find(([label]) => label === 'Entrega')?.[1]).toContain('entrega-1')
   expect(view.facts.find(([label]) => label === 'Entrega')?.[1]).toContain('pedreiro-1')
+})
+
+it('mostra a saída em tempo real sem recarregar a tarefa por trecho e mantém os eventos do lote', () => {
+  const rows: RunEvent[] = [
+    'plan',
+    'message',
+    'delta',
+    'log',
+    'permission',
+    'delta',
+    'decision',
+    'message',
+  ].map((kind, index) => ({ kind, data: { text: 'trecho' }, seq: index + 1, ts: index }))
+  expect(taskContextRevision(rows.slice(1, 4))).toBe(0)
+  expect(taskContextRevision(rows.slice(0, 4))).toBe(1)
+  expect(taskContextRevision(rows.slice(0, 6))).toBe(5)
+  expect(taskContextRevision(rows)).toBe(7)
+  expect(liveOutput(rows).text).toBe('trechotrecho')
 })

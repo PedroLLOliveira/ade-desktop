@@ -31,11 +31,12 @@ import { DraftsButton } from './ui/Drafts'
 import { OrbitaGuide } from './ui/OrbitaGuide'
 import { Button, DraftConfirmDialog, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
 import Runs, { Assistant } from './ui/Runs'
-import Review, { SaveConflict } from './ui/Review'
+import Editor from './ui/Editor'
 import Sidebar from './ui/Sidebar'
 import Bottom from './ui/Bottom'
 import { useRemoteWatch } from './ui/Remote'
-const Editor = lazy(() => import('./ui/Editor'))
+const Review = lazy(() => import('./ui/Review'))
+const SaveConflict = lazy(() => import('./ui/Review').then((module) => ({ default: module.SaveConflict })))
 const Settings = lazy(() => import('./ui/Settings'))
 const Flows = lazy(() => import('./ui/Flows'))
 const Lab = lazy(() => import('./ui/Lab'))
@@ -129,7 +130,8 @@ function useEvents() {
         updateRun(run)
       }),
       on<{ id: string }>('event', (e) => {
-        if (e.id !== get().layout.selection || eventTimer !== undefined) return
+        const { selection, bottom } = get().layout
+        if (bottom !== 'events' || e.id !== selection || eventTimer !== undefined) return
         eventTimer = window.setTimeout(() => {
           eventTimer = undefined
           set((s) => ({ events: s.events + 1 }))
@@ -296,9 +298,16 @@ function Workbench({ width, height }: { width: number; height: number }) {
           >
             <div className="document-region" hidden={maximized === 'bottom'}>
               <Boundary>
-                <Suspense fallback={<Spinner />}>
-                  <Editor review={review} reviewContent={(opts.reviewOpen || review) && <Review />} />
-                </Suspense>
+                <Editor
+                  review={review}
+                  reviewContent={
+                    (opts.reviewOpen || review) && (
+                      <Suspense fallback={<Spinner />}>
+                        <Review />
+                      </Suspense>
+                    )
+                  }
+                />
               </Boundary>
             </div>
             {showBottom && !maximized && (
@@ -371,6 +380,12 @@ export default function App() {
         .then(() => window.dispatchEvent(new Event('resize')))
         .catch(fail)
   }, [zoom])
+  if (loading && !ws)
+    return (
+      <div className="app" data-density={density}>
+        <Spinner />
+      </div>
+    )
   return (
     <div className="app" data-density={density}>
       {!loading && (
@@ -398,7 +413,13 @@ export default function App() {
       {palette && <PaletteView key={palette} kind={palette} />}
       {modal && <InputPrompt />}
       {draftPrompt && <DraftConfirmDialog />}
-      {conflict && <SaveConflict />}
+      {conflict && (
+        <Boundary>
+          <Suspense fallback={<Spinner />}>
+            <SaveConflict />
+          </Suspense>
+        </Boundary>
+      )}
       <Toasts />
     </div>
   )
