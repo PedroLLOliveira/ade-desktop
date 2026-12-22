@@ -1,4 +1,4 @@
-//! Test-only WKWebView driver. This target is never bundled with ADE.
+//! Test-only WebView2 and WKWebView driver. Never bundled with ADE.
 #[path = "../src/application.rs"]
 mod application;
 
@@ -16,10 +16,15 @@ fn main() {
     let started = AtomicBool::new(false);
     application::builder()
         .on_page_load(move |view, load| {
+            let url = load.url();
+            let local = (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+                || (cfg!(windows)
+                    && matches!(url.scheme(), "http" | "https")
+                    && url.host_str() == Some("tauri.localhost")
+                    && url.port().is_none());
             if view.label() != "main"
                 || load.event() != PageLoadEvent::Finished
-                || load.url().scheme() != "tauri"
-                || load.url().host_str() != Some("localhost")
+                || !local
                 || started.swap(true, Ordering::SeqCst)
             {
                 return;
