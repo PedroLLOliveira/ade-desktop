@@ -14,6 +14,8 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+import upgrade
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -112,6 +114,8 @@ def windows_upgrade(previous, installer, data, result):
     try:
         checks["nsis_install"] = "failure"
         nsis_install(previous, install_dir)
+        previous_cli = data / "previous-ade.exe"
+        shutil.copyfile(cli, previous_cli)
         workspace = call_installed(cli, state, "open", roots=[str(project)])["id"]
         assert app.is_file() and uninstaller.is_file()
         call_installed(cli, state, "trust", workspace=workspace, trusted=True)
@@ -125,6 +129,9 @@ def windows_upgrade(previous, installer, data, result):
         # The state directory and the sample project are outside the NSIS installation.
         result["installer"]["files"] = installed_files(install_dir)
         checks["nsis_upgrade"] = "success"
+        checks["legacy_migration"] = "failure"
+        upgrade.exercise(previous_cli, cli, data / "legacy-state")
+        checks["legacy_migration"] = "success"
         yield app, cli
     finally:
         if uninstaller.is_file():
@@ -185,11 +192,19 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
             if installer_pattern:
                 [installer] = ROOT.glob(installer_pattern)
                 result["installer"] = {"name": installer.name, "sha256": sha256(installer)}
-                if previous_installer:
+                if previous_installer and os.name == "nt":
                     app, cli = stack.enter_context(windows_upgrade(previous_installer, installer, data, result))
                 else:
                     app, cli = extract(installer, data)
                     result["installer"]["files"] = installed_files(data)
+                    if previous_installer:
+                        reference = data / "reference"
+                        reference.mkdir()
+                        _, previous_cli = extract(previous_installer, reference)
+                        result["previous_installer"] = {"name": previous_installer.name, "sha256": sha256(previous_installer)}
+                        checks["legacy_migration"] = "failure"
+                        upgrade.exercise(previous_cli, cli, data / "legacy-state")
+                        checks["legacy_migration"] = "success"
                 checks["notices"] = "failure"
                 check_notices(app)
                 checks["notices"] = "success"
@@ -213,6 +228,9 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
             checks["cli"] = "failure"
             subprocess.run([sys.executable, "-u", "tests/portability.py"], cwd=ROOT, env=env, check=True)
             checks["cli"] = "success"
+            checks["backup_restore"] = "failure"
+            upgrade.backup_restore(cli, data / "recovery")
+            checks["backup_restore"] = "success"
             checks["terminal"] = "failure"
             subprocess.run([sys.executable, "-u", "tests/terminal_native.py"], cwd=ROOT, env=env, check=True)
             checks["terminal"] = "success"
@@ -260,9 +278,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installer", help="Glob relativo ao repositório para um único instalador")
     parser.add_argument("--report", required=True, type=Path)
-    parser.add_argument("--previous-installer", type=Path, help="NSIS de referência para um runner Windows descartável")
+    parser.add_argument("--previous-installer", type=Path, help="Instalador de referência da mesma plataforma; use em um runner descartável")
     parser.add_argument("--check-credentials", action="store_true", help="Exercita o cofre nativo da sessão")
     args = parser.parse_args()
-    if args.previous_installer and (os.name != "nt" or not args.installer):
-        parser.error("--previous-installer exige Windows e --installer")
+    if args.previous_installer and not args.installer:
+        parser.error("--previous-installer exige --installer")
     validate(args.installer, args.report, args.previous_installer, args.check_credentials)

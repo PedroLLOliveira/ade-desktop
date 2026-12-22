@@ -162,7 +162,7 @@ fn publish(staging: tempfile::TempDir, target: &Path) -> Result<()> {
         matches!(fs::symlink_metadata(target), Err(error) if error.kind() == io::ErrorKind::NotFound),
         "O destino já existe ou está inacessível"
     );
-    fs::rename(staging.path(), target)?;
+    fs::rename(staging.path(), target).context("Não foi possível publicar a cópia no destino")?;
     sync_directory(target.parent().context("Destino inválido")?)
 }
 
@@ -189,6 +189,8 @@ pub fn create(home: &Path, target: &Path) -> Result<()> {
         },
     )?;
     manifest.sync_all()?;
+    // On Windows an open file can prevent renaming the staging directory.
+    drop(manifest);
     publish(staging, &target)
 }
 

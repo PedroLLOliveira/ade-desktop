@@ -4,6 +4,16 @@ Baixe o DEB x64, o NSIS x64 ou o DMG ARM64 na página da pré-release. Antes da 
 
 Nos PRs, o job Windows instala silenciosamente o NSIS da v0.4.3, atualiza para o pacote candidato, exercita a CLI instalada e inicializa a aplicação. Depois desinstala e confere a preservação do projeto de teste. O job macOS ARM64 monta o DMG, copia o bundle e verifica a inicialização e a CLI incluída. Consulte os relatórios `validation-*` da revisão. Registre os resultados interativos abaixo em uma sessão gráfica.
 
+A validação nativa também executa `tests/upgrade.py` com a CLI candidata: migração de esquema, backup, restauração, rejeição de cópia incompleta ou alterada e preservação de um destino existente. Em sistemas POSIX, simula limite de escrita durante a migração e o backup. Quando há instalador candidato, baixa o pacote da v0.4.3 da mesma plataforma, confere seu hash fixado no workflow e usa a CLI antiga para criar 152 tentativas, layout e uma edição. Confere a migração para o candidato e a abertura de uma cópia do perfil anterior com a CLI antiga. No Linux e macOS, isso testa os dados com binários extraídos; a troca pelo gerenciador de pacotes ou Finder continua exigindo homologação própria. Os campos `backup_restore` e `legacy_migration` do relatório registram os resultados; configurar o job não equivale a ter um resultado aprovado.
+
+Para repetir a prova de dados no Linux, após conferir e extrair o DEB antigo em uma pasta descartável:
+
+```sh
+python3 tests/upgrade.py /caminho/extraido/usr/bin/ade /caminho/candidato/ade
+```
+
+Sem o primeiro argumento, o roteiro verifica apenas migração sintética e recuperação com a CLI candidata. Todos os perfis são temporários; a prova não instala pacotes no sistema nem altera o perfil pessoal.
+
 ## Fluxo comum na janela
 
 O [roteiro de teclado e leitor de tela](acessibilidade.md) detalha os testes de foco, composição e zoom no Linux. Registre a tecnologia assistiva e a escala nas demais plataformas.

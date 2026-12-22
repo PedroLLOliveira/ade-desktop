@@ -56,6 +56,7 @@ def windows_inventory(root):
 
     with (
         patch.object(distribution, "nsis_install"),
+        patch.object(distribution.upgrade, "exercise") as migration,
         patch.object(distribution, "call_installed", side_effect=[
             {"id": "ws"}, {}, {"version": "1.0.0"}, {"workspace": {"id": "ws", "trusted": True}},
         ]),
@@ -63,6 +64,8 @@ def windows_inventory(root):
         distribution.windows_upgrade(installer, installer, root, result),
     ):
         assert result["installer"]["files"] == ["ade-desktop.exe", "bin/ade.exe", "uninstall.exe"]
+        migration.assert_called_once_with(root / "previous-ade.exe", install / "bin/ade.exe", root / "legacy-state")
+        assert result["checks"]["legacy_migration"] == "success"
     assert result["checks"]["nsis_uninstall"] == "success"
 
 
