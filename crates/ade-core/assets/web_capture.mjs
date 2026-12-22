@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process'
 let input = ''
 process.stdin.setEncoding('utf8')
 for await (const part of process.stdin) input += part
-const { url, selector, screenshot, consoleErrors } = JSON.parse(input)
+const { url, selector, screenshot, consoleErrors, steps = [] } = JSON.parse(input)
 const destination = new URL(url)
 const chrome = spawn(
   process.argv[1],
@@ -112,6 +112,40 @@ try {
   const opened = await command('Page.navigate', { url })
   if (opened.errorText) throw Error(opened.errorText)
   await ready
+  let error
+  try {
+    for (const step of steps) {
+      const expression = `(${(step) => {
+        const element = document.querySelector(step.selector)
+        if (!element) throw Error('Nenhum elemento corresponde ao seletor')
+        if (step.action === 'click') element.click()
+        else if (step.action === 'fill') {
+          const prototype =
+            element instanceof HTMLTextAreaElement
+              ? HTMLTextAreaElement.prototype
+              : HTMLInputElement.prototype
+          const setter = Object.getOwnPropertyDescriptor(prototype, 'value').set
+          setter.call(element, step.value)
+          element.dispatchEvent(new Event('input', { bubbles: true }))
+          element.dispatchEvent(new Event('change', { bubbles: true }))
+        } else if (step.action === 'assertText') {
+          if (!element.textContent.includes(step.value)) throw Error('Texto esperado ausente')
+        } else throw Error('Ação de navegador desconhecida')
+      }})(${JSON.stringify(step)})`
+      const deadline = Date.now() + 3000
+      for (;;) {
+        const result = await command('Runtime.evaluate', { expression, returnByValue: true })
+        if (!result.exceptionDetails) break
+        if (Date.now() >= deadline || step.action !== 'assertText')
+          throw Error(
+            `Ação ${steps.indexOf(step) + 1}: ${result.exceptionDetails.exception?.description || result.exceptionDetails.text}`,
+          )
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
+  } catch (failure) {
+    error = failure.message
+  }
   const actual = await command('Page.getFrameTree')
   const page = new URL(actual.frameTree.frame.url)
   if (page.origin !== destination.origin || !status)
@@ -126,7 +160,7 @@ try {
     element = outerHTML.slice(0, 6000)
   }
   const image = screenshot ? (await command('Page.captureScreenshot', { format: 'png' })).data : null
-  console.log(JSON.stringify({ url: page.href, status, browser: product, image, element, logs }))
+  console.log(JSON.stringify({ url: page.href, status, browser: product, image, element, logs, error }))
 } finally {
   chrome.kill()
 }

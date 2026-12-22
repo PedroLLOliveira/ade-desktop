@@ -1352,6 +1352,26 @@ function DeliveryVerification({ status, run }: { status?: DeliveryStatus; run: R
                 Saída {result.code} · {timestamp(result.started)} · Evidência {short(result.operation)}
               </small>
               <pre className="scroll">{result.stdout + result.stderr}</pre>
+              {result.browser && (
+                <div className="stack">
+                  <small>
+                    {result.browser.capture.url} · HTTP {result.browser.capture.status} ·{' '}
+                    {timestamp(result.browser.captured)} · {result.browser.capture.browser}
+                  </small>
+                  <pre className="text-preview">
+                    {result.browser.capture.error || 'Roteiro concluído'}
+                    {'\n'}
+                    {result.browser.capture.logs?.join('\n')}
+                  </pre>
+                  {result.browser.capture.image && (
+                    <img
+                      className="web-evidence-image"
+                      alt="Captura da verificação da entrega"
+                      src={'data:image/png;base64,' + result.browser.capture.image}
+                    />
+                  )}
+                </div>
+              )}
             </>
           )}
         </details>

@@ -16,7 +16,7 @@ import { Button, Empty, Field, IconButton, Select, TrustNotice } from './common'
 
 export default function Debug() {
   const config = useApp((s) => s.config!)
-  const options = config.adapters.filter((a) => a.kind === 'dap')
+  const options = config.adapters.filter((a) => a.kind === 'dap' && !a.disabled)
   const [id, choose] = useState(options[0]?.id || '')
   const [program, setProgram] = useState('')
   const d = useDebug()
@@ -24,7 +24,8 @@ export default function Debug() {
   function go(file: string | undefined, line: number) {
     if (!file) return
     const s = get()
-    const env = config.environments.find((e) => e.id === s.layout.environment)!
+    const env = config.environments.find((e) => e.id === d.environment)
+    if (!env) return
     const root =
       (env.kind === 'docker' ? '/workspace' : env.path || s.workspace!.roots[d.root]).replaceAll(
         '\\',

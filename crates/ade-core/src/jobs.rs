@@ -17,7 +17,7 @@ pub(crate) struct Origin {
     pub inputs: Option<Vec<String>>,
     pub transfer: Option<transfer::Review>,
     pub delivery_managed: bool,
-    pub verification: Option<(String, String)>,
+    pub verification: Option<(String, String, Option<delivery::BrowserPlan>)>,
     pub task_id: Option<String>,
 }
 #[derive(Default)]
@@ -38,7 +38,7 @@ pub(crate) struct Job {
     pub cancel: CancellationToken,
     pub transfer: Option<transfer::Review>,
     pub depth: u8,
-    pub verification: Option<(String, String)>,
+    pub verification: Option<(String, String, Option<delivery::BrowserPlan>)>,
     pub max_delegation_depth: u8,
     pub rate_limit_retries: u32,
 }
@@ -613,8 +613,10 @@ impl Job {
             self.recheck_dispatch().await?;
         }
         let mut reviewed = self.clone();
-        let _delivery = if let Some((source, command)) = &self.verification {
-            let copy = self.verify_delivery(source, command).await?;
+        let _delivery = if let Some((source, command, browser)) = &self.verification {
+            let copy = self
+                .verify_delivery(source, command, browser.as_ref())
+                .await?;
             reviewed.work = copy.path().join("work");
             Some(copy)
         } else {

@@ -22,6 +22,8 @@ pub(super) struct Server {
     core: std::sync::Weak<Inner>,
     workspace: String,
     epoch: u64,
+    index: usize,
+    environment: String,
     dap: bool,
     input: Arc<AsyncMutex<ChildStdin>>,
     next: AtomicU64,
@@ -86,14 +88,20 @@ impl Server {
         c.require_epoch(&ws.id, ws.trust_epoch)?;
         let local = ws.root(idx)?;
         let root = PathBuf::from(env.cwd(&local));
-        let mut p =
-            Process::spawn(env.build(&local, &adapter.command, BTreeMap::new(), false, false)?)?;
+        let spec = env.build(&local, &adapter.command, BTreeMap::new(), false, false)?;
+        let mut p = Process::spawn(spec).with_context(|| format!(
+            "Não foi possível iniciar {}. Confira se {} está instalado no ambiente {} e revise o comando em Configurações → Adaptadores.",
+            adapter.name, adapter.command[0], env.name
+        ))?;
+        let target_key = remote::destination_key(ws, &local, env)?;
         let (ready_tx, ready) = watch::channel(false);
         let server = Arc::new(Self {
             id: uid(),
             core: Arc::downgrade(&c.0),
             workspace: ws.id.clone(),
             epoch: ws.trust_epoch,
+            index: idx,
+            environment: env.id.clone(),
             dap: adapter.kind == "dap",
             input: Arc::new(AsyncMutex::new(p.stdin.take().unwrap())),
             next: AtomicU64::new(1),
@@ -113,6 +121,8 @@ impl Server {
         let emit = c.0.emit.clone();
         let workspace = ws.id.clone();
         let epoch = ws.trust_epoch;
+        let environment = env.id.clone();
+        let remote = !matches!(env.kind.as_str(), "local" | "docker");
         let weak = Arc::downgrade(&c.0);
         tokio::spawn(async move {
             let running = async {
@@ -161,13 +171,21 @@ impl Server {
                     } else if msg["method"] == "textDocument/publishDiagnostics" {
                         let params = &msg["params"];
                         if let Some(path) = from_uri(&root, string(params, "uri")) {
-                            let rows=params["diagnostics"].as_array().into_iter().flatten().take(1000).map(|d|json!({
+                            let mut rows=params["diagnostics"].as_array().into_iter().flatten().take(1000).map(|d|json!({
                                 "root":idx,"path":path,"line":number(&d["range"]["start"],"line")+1,"column":number(&d["range"]["start"],"character")+1,
                                 "severity":d["severity"],"message":d["message"]
                             })).collect::<Vec<_>>();
+                            for row in &mut rows {
+                                row["server"] = json!(id);
+                                row["environment"] = json!(environment);
+                                if remote {
+                                    row["remote"] = json!(environment);
+                                    row["remoteKey"] = json!(target_key);
+                                }
+                            }
                             emit(
                                 "diagnostics",
-                                json!({"workspace":workspace,"root":idx,"path":path,"rows":rows}),
+                                json!({"workspace":workspace,"root":idx,"path":path,"rows":rows,"server":id,"environment":environment}),
                             );
                         }
                     }
@@ -334,6 +352,10 @@ impl Core {
                 .cloned()
                 .context("Depurador encerrado")?;
             ensure!(
+                server.index == index && server.environment == env.id,
+                "A sessão de depuração pertence a outra raiz ou ambiente"
+            );
+            ensure!(
                 matches!(
                     method,
                     "continue"
@@ -360,7 +382,11 @@ impl Core {
             .adapters
             .iter()
             .find(|a| a.id == id && a.kind == if action == "lsp" { "lsp" } else { "dap" })
-            .context("Adaptador indisponível")?;
+            .context("Adaptador indisponível. Confira Configurações → Adaptadores.")?;
+        ensure!(
+            !adapter.disabled,
+            "Ative o adaptador em Configurações → Adaptadores."
+        );
         if action == "debugStart" {
             let server = Server::launch(self, &ws, index, &env, adapter)?;
             let init=server.request("initialize",json!({"clientID":"ade","adapterID":adapter.id,"linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path","supportsRunInTerminalRequest":false})).await?;
@@ -438,6 +464,11 @@ impl Core {
             return Ok(reply);
         }
         let key = format!("{}:{index}:lsp:{}:{}", ws.id, env.id, adapter.id);
+        if string(v, "method") == "restart"
+            && let Some(previous) = lock(&self.0.protocols).remove(&key)
+        {
+            previous.cancel.cancel();
+        }
         let existing = lock(&self.0.protocols)
             .get(&key)
             .filter(|p| p.epoch == ws.trust_epoch && !p.cancel.is_cancelled())
@@ -462,7 +493,7 @@ impl Core {
         let position = json!({"line":number(v,"line").saturating_sub(1),"character":number(v,"column").saturating_sub(1)});
         let method = string(v, "method");
         let (rpc, params) = match method {
-            "sync" => return Ok(json!({"pid":server.pid})),
+            "sync" | "restart" => return Ok(json!({"pid":server.pid,"id":server.id})),
             "symbols" => (
                 "textDocument/documentSymbol",
                 json!({"textDocument":{"uri":url}}),

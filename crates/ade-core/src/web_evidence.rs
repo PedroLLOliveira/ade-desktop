@@ -40,7 +40,7 @@ pub(crate) struct Capture {
     logs: Option<Vec<String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BrowserCapture {
     url: String,
@@ -49,6 +49,8 @@ struct BrowserCapture {
     image: Option<String>,
     element: Option<String>,
     logs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,7 +63,7 @@ struct CaptureOptions {
     console_errors: bool,
 }
 
-fn browser() -> Result<PathBuf> {
+pub(crate) fn browser() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("ADE_PREVIEW_CHROMIUM") {
         let path = PathBuf::from(path);
         ensure!(
@@ -88,7 +90,7 @@ fn browser() -> Result<PathBuf> {
         .context("Instale Chrome/Chromium ou configure ADE_PREVIEW_CHROMIUM para capturar")
 }
 
-fn address(base: &str, path: &str) -> Result<reqwest::Url> {
+pub(crate) fn address(base: &str, path: &str) -> Result<reqwest::Url> {
     let base = reqwest::Url::parse(base)?;
     ensure!(
         path.len() <= 2048 && (path.is_empty() || path.starts_with('/') && !path.starts_with("//")),
@@ -112,16 +114,7 @@ fn image_digest(image: &str) -> Result<String> {
 }
 
 impl Core {
-    pub(super) async fn capture_web_preview(&self, v: &Value) -> Result<Value> {
-        let preview = self.web_preview("webPreviewOpen", v)?;
-        let options: CaptureOptions = parse(&v["options"])?;
-        let selector = options.selector.trim();
-        ensure!(selector.len() <= 256, "Seletor acima de 256 bytes");
-        ensure!(
-            options.screenshot || options.console_errors || !selector.is_empty(),
-            "Selecione pelo menos um dado para capturar"
-        );
-        let target = address(string(&preview, "url"), &options.path)?;
+    pub(crate) async fn run_browser(&self, options: Value) -> Result<Value> {
         let profile = tempfile::tempdir()?;
         let argv = [
             "node".into(),
@@ -140,15 +133,46 @@ impl Core {
         ];
         let spec =
             Environment::local().build(profile.path(), &argv, Default::default(), false, false)?;
-        let (code, stdout, stderr) = process::capture(spec, &serde_json::to_vec(&json!({
-            "url":target.as_str(), "selector":selector, "screenshot":options.screenshot, "consoleErrors":options.console_errors
-        }))?, MAX_CAPTURE, 20).await?;
+        let (code, stdout, stderr) =
+            process::capture(spec, &serde_json::to_vec(&options)?, MAX_CAPTURE, 20).await?;
         ensure!(
             code == 0,
             "Captura do navegador falhou: {}",
             clip(&stderr, 1200)
         );
-        let data: BrowserCapture = serde_json::from_str(&stdout)?;
+        let mut data: BrowserCapture = serde_json::from_str(&stdout)?;
+        ensure!(
+            reqwest::Url::parse(&data.url)?.origin()
+                == reqwest::Url::parse(string(&options, "url"))?.origin(),
+            "A página mudou de origem"
+        );
+        data.logs = data
+            .logs
+            .iter()
+            .take(30)
+            .map(|v| clip(&redact(v), 512))
+            .collect();
+        data.element = data.element.map(|v| clip(&redact(&v), 8192));
+        data.error = data.error.map(|v| clip(&redact(&v), 1200));
+        if let Some(image) = &data.image {
+            image_digest(image)?;
+        }
+        Ok(serde_json::to_value(data)?)
+    }
+
+    pub(super) async fn capture_web_preview(&self, v: &Value) -> Result<Value> {
+        let preview = self.web_preview("webPreviewOpen", v)?;
+        let options: CaptureOptions = parse(&v["options"])?;
+        let selector = options.selector.trim();
+        ensure!(selector.len() <= 256, "Seletor acima de 256 bytes");
+        ensure!(
+            options.screenshot || options.console_errors || !selector.is_empty(),
+            "Selecione pelo menos um dado para capturar"
+        );
+        let target = address(string(&preview, "url"), &options.path)?;
+        let data: BrowserCapture = serde_json::from_value(self.run_browser(json!({
+            "url":target.as_str(), "selector":selector, "screenshot":options.screenshot, "consoleErrors":options.console_errors
+        })).await?)?;
         ensure!(
             reqwest::Url::parse(&data.url)?.origin() == target.origin(),
             "A página mudou de origem"
