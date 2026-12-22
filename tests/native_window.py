@@ -62,8 +62,11 @@ def journey(data):
     (state / ".native-test").touch()
     sample = cli("sample")
     workspace = sample["id"]
-    root = Path(sample["roots"][0])
-    assert root.resolve().is_relative_to(state.resolve()) and not sample["trusted"]
+    # Rust canonicalizes Windows paths with the extended-length prefix. Use
+    # a path native Git recognizes and compare the directory identities.
+    root = state / "exemplo" / "orbita"
+    assert root.samefile(sample["roots"][0]), "Amostra fora do perfil de teste"
+    assert not sample["trusted"], "A amostra começou autorizada"
     git = ["git", "-C", str(root)]
     for command in [
         ["init", "-q"], ["config", "core.autocrlf", "false"], ["add", "."],

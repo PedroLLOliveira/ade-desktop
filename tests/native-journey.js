@@ -111,15 +111,19 @@ async function nativeJourney(reopen, mac) {
     await wait(title, () => has('.orbita-guide [role=status]', title))
   }
   await button('Abrir terminal do Órbita')
-  await wait('prompt', () => $('.xterm-rows')?.innerText.trim())
-  const textarea = $('.xterm-helper-textarea')
-  textarea.focus()
+  // A long prompt can wrap a command onto a second row. xterm also
+  // represents spaces with non-breaking spaces in some renderers.
+  const terminal = () => $('.xterm-rows')?.textContent.replace(/\u00a0/g, ' ') || ''
+  const textarea = await wait('prompt e foco do terminal', () => {
+    const input = $('.xterm-helper-textarea')
+    return input && document.activeElement === input && terminal().trim() && input
+  })
   const data = new DataTransfer()
   data.setData('text/plain', 'node --test')
   textarea.dispatchEvent(
     new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
   )
-  await wait('entrada do terminal', () => has('.xterm-rows', 'node --test'))
+  await wait('entrada do terminal', () => terminal().includes('node --test'))
   textarea.dispatchEvent(
     new KeyboardEvent('keydown', {
       key: 'Enter',
@@ -129,6 +133,6 @@ async function nativeJourney(reopen, mac) {
       cancelable: true,
     }),
   )
-  await wait('testes no projeto', () => /\bpass\s+4\b/.test($('.xterm-rows')?.innerText))
+  await wait('testes no projeto', () => /\bpass\s+4(?!\d)/.test(terminal()))
   return { ...result, save: mac ? 'Cmd+S' : 'Ctrl+S', tests: 4, isolated: true, git: true }
 }
