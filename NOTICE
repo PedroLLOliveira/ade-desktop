@@ -4,3 +4,8 @@ Copyright 2026 ADE Desktop contributors
 O frontend distribui as fontes Inter e JetBrains Mono.
 Os avisos de direitos autorais e os textos da SIL Open Font License 1.1
 acompanham as fontes no diretório licenses.
+
+As dependências Rust, os pacotes de interface e os componentes nativos
+estão relacionados nos arquivos DEPENDENCIAS-RUST.txt,
+DEPENDENCIAS-FRONTEND.txt e COMPONENTES-NATIVOS.txt. Os avisos ficam em
+licenses/ no repositório e em licenses/third-party/ nos instaladores.

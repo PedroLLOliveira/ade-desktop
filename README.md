@@ -120,3 +120,7 @@ Abra este repositório, revise [a configuração do projeto](.ade/config.json) e
 - [Integrações com agentes, modelos, MCP, LSP, DAP e ambientes](docs/adaptadores.md)
 - [Projeto Órbita](examples/orbita/README.md) e [SDK por processo](examples/sdk/README.md)
 - [Cenário executável com dois repositórios e troca do executor do cliente](tests/contract.py)
+
+## Licença
+
+A ADE Desktop e o SDK usam [Apache-2.0](LICENSE). Consulte os [avisos de distribuição](NOTICE) e o [inventário de componentes de terceiros](docs/inventario-de-licencas.md).

@@ -61,6 +61,23 @@ def installed_files(root):
     )
 
 
+def check_notices(app):
+    if app.suffix == ".exe":
+        base = app.parent
+    elif app.parent.name == "MacOS":
+        base = app.parent.parent / "Resources"
+    else:
+        base = app.parent.parent / "lib/ADE"
+    expected = {"LICENSE": ROOT / "LICENSE", "NOTICE": ROOT / "NOTICE"}
+    expected.update({
+        "third-party/" + path.name: path for path in (ROOT / "licenses").iterdir() if path.is_file()
+    })
+    for name, source in expected.items():
+        target = base / "licenses" / name
+        if not target.is_file() or sha256(target) != sha256(source):
+            raise ValueError(f"Aviso de distribuição ausente ou alterado: {name}")
+
+
 def nsis_install(installer, install_dir):
     # NSIS requires /D to be last and unquoted, even when the path contains spaces.
     command = subprocess.list2cmdline([str(installer), "/S"])
@@ -173,6 +190,9 @@ def validate(installer_pattern, report, previous_installer=None, check_credentia
                 else:
                     app, cli = extract(installer, data)
                     result["installer"]["files"] = installed_files(data)
+                checks["notices"] = "failure"
+                check_notices(app)
+                checks["notices"] = "success"
                 files = result["installer"]["files"]
                 assert all(any(Path(item).name == binary.name for item in files) for binary in (app, cli)), files
             else:
