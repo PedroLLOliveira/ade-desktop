@@ -169,7 +169,15 @@ def sums_text(out, sums):
     return "".join(f"{sha}  {name}\n" for name, sha in sorted(checks.items()))
 
 
-def verify(out, tag, commit):
+def verify(out, tag, commit, provenance=False):
+    if provenance:
+        subprocess.run([
+            "gh", "attestation", "verify", str(out / "SHA256SUMS"),
+            "--repo", "PedroLLOliveira/ade-desktop",
+            "--signer-workflow", "PedroLLOliveira/ade-desktop/.github/workflows/release.yml",
+            "--source-ref", "refs/heads/main", "--source-digest", commit,
+            "--deny-self-hosted-runners",
+        ], check=True)
     manifest = json.loads((out / "distribution.json").read_text())
     require(manifest["format"] == 1 and manifest["tag"] == tag and manifest["commit"] == commit, "Manifesto divergente")
     sums = checksums(out, tag)
@@ -235,7 +243,10 @@ if __name__ == "__main__":
     parser.add_argument("--platform", choices=PLATFORMS)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--repeated", type=Path)
+    parser.add_argument("--provenance", action="store_true", help="Exigir a atestação GitHub de SHA256SUMS (verify)")
     args = parser.parse_args()
+    if args.provenance and args.action != "verify":
+        parser.error("--provenance exige a ação verify")
     if args.action == "record":
         require(args.platform and args.report, "Informe a plataforma e o relatório de extração")
         record(args.output, args.platform, args.commit, args.report)
@@ -244,5 +255,7 @@ if __name__ == "__main__":
         if args.action == "assemble":
             require(args.repeated, "Informe os ativos da montagem repetida")
             assemble(args.output, args.tag, args.commit, args.repeated)
+        elif args.action == "verify":
+            verify(args.output, args.tag, args.commit, args.provenance)
         else:
-            {"source": source, "verify": verify}[args.action](args.output, args.tag, args.commit)
+            source(args.output, args.tag, args.commit)

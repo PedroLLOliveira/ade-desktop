@@ -116,6 +116,30 @@ def exercise(root):
     shutil.copytree(out, repeated)
     release.assemble(out, tag, commit, repeated)
     release.verify(out, tag, commit)
+    original_run = subprocess.run
+
+    def attest_or_run(command, **kwargs):
+        if command[0] == "gh":
+            return subprocess.CompletedProcess(command, 0)
+        return original_run(command, **kwargs)
+
+    with patch.object(release.subprocess, "run", side_effect=attest_or_run) as attest:
+        release.verify(out, tag, commit, provenance=True)
+        attest.assert_any_call([
+            "gh", "attestation", "verify", str(out / "SHA256SUMS"),
+            "--repo", "PedroLLOliveira/ade-desktop",
+            "--signer-workflow", "PedroLLOliveira/ade-desktop/.github/workflows/release.yml",
+            "--source-ref", "refs/heads/main", "--source-digest", commit,
+            "--deny-self-hosted-runners",
+        ], check=True)
+    for error in (subprocess.CalledProcessError(1, "gh"), FileNotFoundError("gh")):
+        with patch.object(release.subprocess, "run", side_effect=error):
+            try:
+                release.verify(out, tag, commit, provenance=True)
+            except type(error):
+                pass
+            else:
+                raise AssertionError("A procedência não pode ser ignorada em caso de falha")
     with zipfile.ZipFile(out / f"ADE_{version}_source.zip") as zipped:
         assert not any(name.endswith((".env", "local.json", "scratch.txt")) for name in zipped.namelist())
         assert json.loads(zipped.read("ade-desktop/package.json"))["version"] == version
@@ -139,4 +163,4 @@ if __name__ == "__main__":
         package_notices(Path(temporary))
     with tempfile.TemporaryDirectory() as temporary:
         exercise(Path(temporary))
-    print("OK tag, ZIP, exclusão de dados locais e detecção de ativos alterados")
+    print("OK tag, ZIP, exclusão de dados locais, ativos alterados e política de procedência")

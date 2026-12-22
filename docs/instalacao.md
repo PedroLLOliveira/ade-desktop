@@ -2,6 +2,8 @@
 
 Baixe o instalador da sua plataforma e o arquivo `SHA256SUMS` da mesma versão, na página oficial da ADE. Guarde os nomes e os hashes dos arquivos que efetivamente instalou. A distribuição inicial por download direto usa os artefatos da página de versões. As notas de cada versão informam quais pacotes foram assinados e quais plataformas passaram na homologação. [Versões da ADE Desktop](https://github.com/PedroLLOliveira/ade-desktop/releases)
 
+Para versões publicadas com atestação GitHub, [verifique a procedência assinada de `SHA256SUMS`](assinatura-distribuicao.md) antes de comparar o hash do instalador. Essa prova identifica o workflow e o commit da distribuição. Consulte as notas para saber se há assinatura nativa ou notarização.
+
 | Plataforma | Instalador e CLI |
 | --- | --- |
 | Linux x86-64 | Abra o DEB com o gerenciador de pacotes ou execute `sudo apt install ./<arquivo>.deb` com o nome baixado. Abra **ADE** no menu. A CLI fica em `/usr/bin/ade`. |
