@@ -2,7 +2,7 @@
 
 ## Decisão
 
-Manter React, CodeMirror e xterm.js nesta versão. O protótipo Preact reduziu os bytes enviados ao navegador no Linux, com aumento na latência de digitação. Yew manteve o editor e o terminal em JavaScript e acrescentou a ponte WebAssembly. Os ganhos medidos não justificam trocar a implementação inteira.
+Manter React, CodeMirror e xterm.js nesta versão. O protótipo Preact reduziu os bytes enviados ao navegador no ensaio local em Linux, com aumento na latência de digitação. Yew manteve o editor e o terminal em JavaScript e acrescentou a ponte WebAssembly. Os ganhos medidos não justificam trocar a implementação inteira.
 
 ## Método
 
@@ -15,6 +15,12 @@ O [roteiro reproduzível](https://github.com/PedroLLOliveira/ade-desktop/tree/7c
 | [Linux-local](evidencias/interfaces/Linux-local.json) | react | 1457.61 | 176.15 | 32 | 293339 | 10295981 |
 | [Linux-local](evidencias/interfaces/Linux-local.json) | preact | 1354.36 | 174.37 | 43 | 231503 | 10240459 |
 | [Linux-local](evidencias/interfaces/Linux-local.json) | yew | 1455.86 | 181.31 | 30 | 320500 | 10320726 |
+| [Linux-CI](evidencias/interfaces/Linux-CI.json) | react | 828.05 | 225.7 | 14 | 293339 | 10295696 |
+| [Linux-CI](evidencias/interfaces/Linux-CI.json) | preact | 800.23 | 219.0 | 13 | 231503 | 10240056 |
+| [Linux-CI](evidencias/interfaces/Linux-CI.json) | yew | 822.42 | 224.31 | 14 | 320461 | 10320476 |
+| [Darwin-CI](evidencias/interfaces/Darwin-CI.json) | react | 1995.37 | desconhecida | 34 | 293339 | 9152256 |
+| [Darwin-CI](evidencias/interfaces/Darwin-CI.json) | preact | 1973.73 | desconhecida | 33.0 | 231503 | 9096117 |
+| [Darwin-CI](evidencias/interfaces/Darwin-CI.json) | yew | 1999.00 | desconhecida | 33.0 | 320057 | 9177833 |
 
 ## Custo de manutenção e limites
 
@@ -24,3 +30,5 @@ O [roteiro reproduzível](https://github.com/PedroLLOliveira/ade-desktop/tree/7c
 - **Rust nativo** exigiria substituir ou incorporar os dois controles web e refazer a integração com leitores de tela, IME, atalhos, clipboard e seleção no terminal em cada sistema. Não há dados de uma implementação nativa equivalente que justifiquem esse custo.
 
 O roteiro valida nomes acessíveis, estrutura, foco, composição sintética e Ctrl+S ou ⌘S. Leitor de tela, IME físico e comportamento de uma sessão longa exigem avaliação complementar. Qualquer novo protótipo deve preservar o frontend atual como alternativa até demonstrar paridade de edição, terminal, revisão, acessibilidade e persistência nos três sistemas.
+
+O [ensaio em máquinas do GitHub](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/51329162664) gerou amostras em Linux e macOS ARM64. No Windows a verificação da edição salva falhou antes de produzir medidas válidas. A decisão de manter React é provisória.
