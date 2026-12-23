@@ -1,0 +1,132 @@
+﻿# Exercise the installed copy with the native Windows accessibility tree.
+param([Parameter(Mandatory)][string]$App, [Parameter(Mandatory)][string]$Document)
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or !(Test-Path -LiteralPath "$env:ADE_HOME\.native-test")) {
+    throw 'An isolated CI desktop is required'
+}
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class AdeWindow {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+}
+'@
+$editorName = 'Editor de c' + [char]0xF3 + 'digo ' + [char]0xB7 + ' src/orbita.mjs'
+$change = '/* ' + [char]0xD3 + 'rbita ' + [char]0xE7 + ' */ '
+$condition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::NameProperty, $editorName
+)
+function Find-AdeControl([string]$Name) {
+    $query = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty, $Name
+    )
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 250
+        $targets = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, $query)
+        foreach ($control in $targets) {
+            if ($control.Current.IsEnabled) { return $control }
+        }
+    } until ([DateTime]::UtcNow -gt $deadline)
+    throw "Cannot find enabled control: $Name"
+}
+
+function Invoke-AdeButton([string]$Name) {
+    $control = Find-AdeControl $Name
+    $action = $control.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+    $action.Invoke()
+}
+
+function Send-AdeKeys($Control, [string[]]$Keys) {
+    $Control.SetFocus()
+    foreach ($key in $Keys) {
+        Start-Sleep -Milliseconds 350
+        if ([AdeWindow]::GetForegroundWindow() -ne $hwnd -or !$Control.Current.HasKeyboardFocus) {
+            throw 'Keyboard focus left the ADE control'
+        }
+        [System.Windows.Forms.SendKeys]::SendWait($key)
+    }
+}
+$appProcess = Start-Process -FilePath $App -PassThru
+try {
+    $limit = [DateTime]::UtcNow.AddSeconds(45)
+    do {
+        Start-Sleep -Milliseconds 300
+        $appProcess.Refresh()
+        if ($appProcess.HasExited) { throw 'ADE exited before the editor appeared' }
+        $hwnd = $appProcess.MainWindowHandle
+        if ($hwnd -eq [IntPtr]::Zero) { continue }
+        $window = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+        $input = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    } until ($input -or [DateTime]::UtcNow -gt $limit)
+    if (!$input) {
+        if ($window) {
+            $count = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition).Count
+            Write-Output "Accessible controls: $count"
+        }
+        throw 'No accessible editor in ADE'
+    }
+    $engine = Get-CimInstance -ClassName Win32_Process -Filter "Name='msedgewebview2.exe' AND ParentProcessId=$($appProcess.Id)" |
+        Select-Object -First 1
+    $version = (Get-Item -LiteralPath $engine.ExecutablePath).VersionInfo.FileVersion
+    Write-Output "WebView2 $version"
+    [void][AdeWindow]::SetForegroundWindow($hwnd)
+    [System.Windows.Forms.Clipboard]::SetText($change)
+    Send-AdeKeys $input @('^{HOME}', '^v', '^s')
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 250
+        $saved = [IO.File]::ReadAllText($Document).StartsWith($change)
+    } until ($saved -or [DateTime]::UtcNow -gt $limit)
+    if (!$saved) { throw 'The edit was not saved' }
+    Write-Output 'OK WebView2 Ctrl+S'
+    foreach ($action in @('Preparar tarefa local', 'Ver contexto', 'Revisar confiança do projeto',
+            'Autorizar projeto', 'Executar tarefa', 'Permitir uma vez')) {
+        Invoke-AdeButton $action
+    }
+    1..3 | ForEach-Object { Invoke-AdeButton 'Avançar no roteiro' }
+    Invoke-AdeButton 'Abrir proposta'
+    $file = Join-Path $env:ADE_HOME 'exemplo\orbita\tests\limites.test.mjs'
+    if (Test-Path -LiteralPath $file) { throw 'Patch was applied before approval' }
+    Invoke-AdeButton 'Revisar aplicação (1)'
+    Invoke-AdeButton 'Aprovar e gravar'
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    while (!(Test-Path -LiteralPath $file)) {
+        if ([DateTime]::UtcNow -gt $limit) { throw 'Approved file is missing' }
+        Start-Sleep -Milliseconds 250
+    }
+    1..3 | ForEach-Object { Invoke-AdeButton 'Avançar no roteiro' }
+    Invoke-AdeButton 'Abrir terminal do Órbita'
+    $terminal = Find-AdeControl 'Entrada do terminal'
+    Start-Sleep -Seconds 5
+    [System.Windows.Forms.Clipboard]::SetText('node --test --test-reporter=tap tests/orbita.test.mjs tests/limites.test.mjs | Tee-Object -FilePath ..\..\resultado.txt')
+    Send-AdeKeys $terminal @('^v', '{ENTER}')
+    $limit = [DateTime]::UtcNow.AddSeconds(45)
+    $report = Join-Path $env:ADE_HOME 'resultado.txt'
+    $output = ''
+    do {
+        Start-Sleep -Milliseconds 400
+        if (Test-Path -LiteralPath $report) {
+            # Windows PowerShell keeps this file exclusively open while writing.
+            try { $output = [IO.File]::ReadAllText($report) }
+            catch [IO.IOException] { $output = '' }
+        }
+        if ([DateTime]::UtcNow -gt $limit) {
+            $summary = ($output -split "?
+" | Where-Object {
+                $_ -match '^# (pass|fail|tests) |^not ok |^ +code:|^# (Error|TypeError|SyntaxError)'
+            }) -join ' '
+            throw "TAP: $summary. No TAP summary in terminal. Report exists: $(Test-Path -LiteralPath $report). Length: $($output.Length)"
+        }
+    } until ($output -match '(?m)^# pass 4\s*$' -and $output -match '(?m)^# fail 0\s*$')
+    Write-Output 'OK WebView2 node --test'
+} finally {
+    if (!$appProcess.HasExited) {
+        [void]$appProcess.CloseMainWindow()
+        if (!$appProcess.WaitForExit(10000)) { $appProcess.Kill() }
+    }
+}
