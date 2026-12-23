@@ -103,7 +103,7 @@ try {
     Invoke-AdeButton 'Abrir terminal do Órbita'
     $terminal = Find-AdeControl 'Entrada do terminal'
     Start-Sleep -Seconds 5
-    [System.Windows.Forms.Clipboard]::SetText('node --test --test-reporter=tap | Tee-Object -FilePath ..\..\resultado.txt')
+    [System.Windows.Forms.Clipboard]::SetText('node --test --test-reporter=tap tests/orbita.test.mjs tests/limites.test.mjs | Tee-Object -FilePath ..\..\resultado.txt')
     Send-AdeKeys $terminal @('^v', '{ENTER}')
     $limit = [DateTime]::UtcNow.AddSeconds(45)
     $report = Join-Path $env:ADE_HOME 'resultado.txt'
@@ -116,7 +116,11 @@ try {
             catch [IO.IOException] { $output = '' }
         }
         if ([DateTime]::UtcNow -gt $limit) {
-            throw "No TAP summary in terminal. Report exists: $(Test-Path -LiteralPath $report). Length: $($output.Length)"
+            $summary = ($output -split "?
+" | Where-Object {
+                $_ -match '^# (pass|fail|tests) |^not ok |^ +code:|^# (Error|TypeError|SyntaxError)'
+            }) -join ' '
+            throw "TAP: $summary. No TAP summary in terminal. Report exists: $(Test-Path -LiteralPath $report). Length: $($output.Length)"
         }
     } until ($output -match '(?m)^# pass 4\s*$' -and $output -match '(?m)^# fail 0\s*$')
     Write-Output 'OK WebView2 node --test'

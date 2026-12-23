@@ -15,6 +15,10 @@ on:
         required: true
         default: v1.0.0-rc.1
         type: string
+      windows_only:
+        description: Repetir apenas a instalação Windows
+        type: boolean
+        default: false
       provenance:
         description: Exigir a atestação GitHub de SHA256SUMS nesta conferência
         required: true
@@ -27,6 +31,7 @@ permissions:
 
 jobs:
   published:
+    if: ${{ !inputs.windows_only }}
     name: Windows x64 e WSL 1
     runs-on: windows-2025
     timeout-minutes: 20
@@ -89,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-24.04, macos-15]
+        runner: ${{ fromJSON(inputs.windows_only && '["windows-2025"]' || '["windows-2025","ubuntu-24.04","macos-15"]') }}
     env:
       PYTHONUTF8: '1'
       TAG: ${{ inputs.tag }}
