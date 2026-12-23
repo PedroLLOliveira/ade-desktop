@@ -835,3 +835,12 @@ it('keeps saved panels intact when a compact viewport shows only the selected au
   expect(visibleAuxiliary(options, 1280)).toEqual({ sidebar: true, assistant: true })
   expect(visibleAuxiliary({ ...options, assistant: false }, 1000).sidebar).toBe(true)
 })
+
+it('restaura o vínculo do GitHub junto com o texto editável da tarefa', () => {
+  const layout = makeLayout()
+  const githubUrl = 'https://github.com/owner/repo/issues/49'
+  const task = { ...baselineTask(wsA.id, layout), githubUrl, prompt: 'Revisar o importador' }
+  const saved = serializeWorkspaceDraft({ task, replies: {}, layout, taskOpen: true })
+  const restored = restoreWorkspaceDraft(saved, wsA, makeConfig(), layout)
+  expect(restored.task).toMatchObject({ githubUrl, prompt: task.prompt })
+})

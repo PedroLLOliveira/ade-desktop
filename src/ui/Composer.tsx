@@ -9,6 +9,7 @@ import {
   FileCode2,
   FileSearch,
   FolderTree,
+  Github,
   Info,
   Layers3,
   LockKeyhole,
@@ -56,6 +57,7 @@ import type {
   TaskRequest,
 } from '../lib/types'
 import { FlowLaunch } from './FlowLaunch'
+import { GitHubImport } from './GitHubImport'
 import { ProjectTrust } from './ProjectTrust'
 import { ProposalDecisionDialog } from './ProposalDialog'
 import { Button, CheckList, Chip, Dialog, ErrorRecoveryCard, Field, IconButton, Select } from './common'
@@ -302,8 +304,9 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const flowAction = useRef<HTMLDivElement>(null)
   const [previewOpen, openPreview] = useState(false)
   const [previewError, setPreviewError] = useState('')
+  const [githubOpen, showGitHub] = useState(false)
   const draftIntent = task.intent ?? (task.excerpt || task.mode !== 'read' ? 'implement' : 'ask')
-  const intent = draftIntent === 'flow' && !hasSavedFlows ? 'ask' : draftIntent
+  const intent = draftIntent === 'flow' && (!hasSavedFlows || task.githubUrl) ? 'ask' : draftIntent
   const flow = intent === 'flow'
   const access = intent === 'implement' ? task.mode : 'read'
   const taskRequest = { ...task, intent, mode: access, directApproved: false }
@@ -416,6 +419,22 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   }
   return (
     <div className={'composer ' + (compact ? 'compact' : '')}>
+      {githubOpen && (
+        <GitHubImport
+          key={task.workspace + ':' + task.root}
+          workspace={task.workspace}
+          root={task.root}
+          folder={workspace.roots[task.root]}
+          onClose={() => showGitHub(false)}
+          onImport={(githubUrl, text) => {
+            const prompt = [get().task.prompt.trimEnd(), text].filter(Boolean).join('\n\n')
+            if (new TextEncoder().encode(prompt).length > 256 * 1024)
+              throw Error('O rascunho com a importação excede 256 KiB.')
+            setTask({ githubUrl, prompt })
+            showGitHub(false)
+          }}
+        />
+      )}
       {recoverableDraft && (
         <div className="notice draft-banner" role="status">
           <RotateCcw size={15} />
@@ -575,6 +594,14 @@ export function Composer({ compact = false }: { compact?: boolean }) {
               }
             }}
           />
+          {task.githubUrl && (
+            <Chip
+              removeLabel="Remover vínculo com o GitHub"
+              onRemove={() => setTask({ githubUrl: undefined })}
+            >
+              {task.githubUrl.slice('https://github.com/'.length)}
+            </Chip>
+          )}
           {task.webEvidence && (
             <Chip onRemove={() => setTask({ webEvidence: undefined, webApproval: undefined })}>
               Evidência web · {short(task.webEvidence.run)}
@@ -582,12 +609,24 @@ export function Composer({ compact = false }: { compact?: boolean }) {
           )}
           <div className="row wrap composer-actions">
             <Attachments sources={task.sources} onChange={(sources) => setTask({ sources })} />
+            {!flow && !task.githubUrl && (
+              <Button
+                className="flat small"
+                title="Importar do GitHub"
+                icon={Github}
+                onClick={() => showGitHub(true)}
+              >
+                <span className="sr-only">Importar do GitHub</span>
+              </Button>
+            )}
             <div className="row composer-selectors">
               <Select
                 label="Modo da tarefa"
                 title=""
                 value={intent}
-                options={taskIntents.filter(({ id }) => id !== 'flow' || hasSavedFlows)}
+                options={taskIntents.filter(
+                  ({ id }) => id !== 'flow' || (hasSavedFlows && !task.githubUrl),
+                )}
                 disabled={!!task.excerpt}
                 onChange={changeIntent}
               />

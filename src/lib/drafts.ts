@@ -87,6 +87,7 @@ export function cloneTask(task: TaskRequest): TaskRequest {
 export function hasTaskContent(task: TaskRequest): boolean {
   return Boolean(
     task.prompt.trim() ||
+    task.githubUrl ||
     task.sources.length ||
     task.inputs.length ||
     task.previous ||
@@ -151,6 +152,7 @@ export function toSavedTaskDraft(task: TaskRequest): SavedTaskDraft {
     ...(task.proposalFrom && task.proposalVersion ? { proposalVersion: task.proposalVersion } : {}),
     ...(task.proposalFrom && task.proposalConflict ? { proposalConflict: task.proposalConflict } : {}),
     prompt: task.prompt,
+    ...(task.githubUrl && { githubUrl: task.githubUrl }),
     agent: task.agent,
     profile: task.profile,
     runtime: task.runtime,
@@ -271,6 +273,10 @@ function sanitizeSavedTask(
     ...(proposalVersion ? { proposalVersion } : {}),
     ...(proposalConflict ? { proposalConflict } : {}),
     prompt: typeof saved.prompt === 'string' ? saved.prompt : '',
+    ...(typeof saved.githubUrl === 'string' &&
+      /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(issues|pull)\/[1-9]\d*$/.test(saved.githubUrl) && {
+        githubUrl: saved.githubUrl,
+      }),
     agent,
     profile,
     runtime: typeof saved.runtime === 'string' && saved.runtime ? saved.runtime : base.runtime,

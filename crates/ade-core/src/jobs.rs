@@ -57,6 +57,11 @@ impl Core {
         }
         let _retention = self.retention_lock(&req.workspace)?;
         let root = self.0.db.workspace(&req.workspace)?.root(req.root)?;
+        if input.blocked.is_empty()
+            && let Some(url) = &req.github_url
+        {
+            crate::github::validate_origin(&root, url)?;
+        }
         let prev = if let Some(id) = &origin.replay {
             Some(self.run(id)?)
         } else if !req.previous.is_empty() {
@@ -197,6 +202,7 @@ impl Core {
             workspace: req.workspace.clone(),
             root: req.root,
             prompt: clip(&req.prompt, 4096),
+            github_url: req.github_url.clone(),
             agent: input.agent.name.clone(),
             runtime: input.agent.runtime.clone(),
             model: input.agent.model.clone(),

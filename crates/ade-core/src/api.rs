@@ -92,6 +92,11 @@ impl Core {
                 return Ok(Value::Null);
             }
             "remote" => return self.remote(&v).await,
+            "githubPreview" => return self.github_preview(&v).await,
+            "githubChecks" => return self.github_checks(&v).await,
+            "githubDraftPreview" | "githubDraftCreate" => {
+                return self.github_draft(action, &v).await;
+            }
             "compose" => return Ok(json!(self.compose_async(parse(&v)?).await?)),
             "start" => {
                 let input = self.compose_async(parse(&v)?).await?;
@@ -340,6 +345,7 @@ impl Core {
                 }
                 json!(config)
             }
+            "githubCredential" => self.github_credential(v)?,
             "credential" => {
                 let cfg = db.config(ws)?;
                 let p = cfg
