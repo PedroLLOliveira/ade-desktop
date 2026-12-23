@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONUTF8: '1'
-      TAG: ${{ inputs.tag || 'v0.6.0-rc.1' }}
+      TAG: ${{ inputs.tag || 'v1.0.0-rc.1' }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
