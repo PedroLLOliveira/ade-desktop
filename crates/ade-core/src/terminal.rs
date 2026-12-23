@@ -96,7 +96,13 @@ impl Core {
                 let pair = portable_pty::native_pty_system().openpty(size(v))?;
                 let mut command = CommandBuilder::new(&spec.argv[0]);
                 command.args(&spec.argv[1..]);
-                command.cwd(spec.cwd);
+                // PowerShell passes verbatim drive prefixes to Node, which can
+                // misinterpret the drive as a file when spawning test workers.
+                #[cfg(windows)]
+                let cwd = dunce::simplified(&spec.cwd).to_path_buf();
+                #[cfg(not(windows))]
+                let cwd = spec.cwd;
+                command.cwd(cwd);
                 command.env("TERM", "xterm-256color");
                 command.env("COLORTERM", "truecolor");
                 let mut child = pair.slave.spawn_command(command)?;

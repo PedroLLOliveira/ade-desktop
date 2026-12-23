@@ -68,12 +68,16 @@ def exercise(folder, runtime, tool):
         print(f"OK {runtime} local · cancelamento, eventos, uso desconhecido e encerramento do processo")
 
 
-def check_limit(folder, attempts):
+def check_limit(folder, attempts, cancel=False):
     # A scripted CLI simulates a provider error or two turns, with no account or network.
     fixture = folder / "claude"
     fixture.write_text("""#!/usr/bin/env node
 const fs = require('fs')
 process.stdin.once('data', data => {
+  if (data.toString().includes('500 inteiros')) {
+    setTimeout(() => process.exit(1), 20000)
+    return
+  }
   const reply = row => console.log(JSON.stringify({session_id:'fixture', ...row}))
   if (process.env.DENIED === 'yes') {
     reply({type:'assistant', error:'rate_limit', message:{content:[{type:'text', text:'token=test123'}]}})
@@ -92,12 +96,16 @@ process.stdin.once('data', data => {
         "DENIED": "yes" if attempts == 3 else "no",
     }
     args = SimpleNamespace(runtime="claude", claude_max_cost=0.1, account_state="available",
-                           authorize_attempts=attempts, model=None)
+                           authorize_attempts=attempts, model=None, cancel_after_response=cancel)
     report = {"authorizedAttempts": attempts, "attempts": 0}
     with patch.dict(os.environ, env, clear=True), LimitedClient(folder, report) as client:
         ok = check_authorization(client, args, report)
         assert ok == (attempts != 3), report
-        if attempts == 3:
+        if cancel:
+            assert report["attempts"] == 2 and "continuation" not in report
+            assert report["cancellation"]["status"] == "cancelled"
+            assert report["cancellation"]["requested"]
+        elif attempts == 3:
             assert report["attempts"] == 1 and report["initial"]["status"] == "failed", report
             assert report["initial"]["tokens"] == 0 and report["initial"]["costUsd"] == 0
             assert "message" not in report["initial"]["events"]
@@ -120,3 +128,5 @@ if __name__ == "__main__":
     for count in (1, 2, 3):
         with tempfile.TemporaryDirectory(prefix="ade-cli-limit-") as tmp:
             check_limit(Path(tmp), count)
+    with tempfile.TemporaryDirectory(prefix="ade-cli-cancel-") as tmp:
+        check_limit(Path(tmp), 2, cancel=True)

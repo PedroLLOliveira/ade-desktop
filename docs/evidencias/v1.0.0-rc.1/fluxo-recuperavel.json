@@ -1,0 +1,121 @@
+{
+  "format": "ade.recovery/1",
+  "approval": "human",
+  "mode": "synthetic-authenticated",
+  "reviewer": {
+    "ollama": "0.13.5",
+    "model": "qwen2.5-coder:1.5b",
+    "sha256": "d7372fd828518a4d38b1eb196c673c31a85f2ed302b3d1e406c4c2d1b64a0668",
+    "tokens": 741,
+    "elapsedMs": 40097,
+    "answerSha256": "29aa21adc7317c3047697727e3d5f1b4428038ee29672406bf38330e4c3fbc49",
+    "routeAndExitCode": true
+  },
+  "commit": "e7ed290cfc4413cb302e5b0f049d0693dc6f1ddc",
+  "scenarioSha256": "d2c5743c457894cbd2f0f535090e93f1a6c28b5234ca30c89dabe0a9d5a095d2",
+  "adeVersion": "1.0.0-rc.1",
+  "cliSha256": "6a2fcde02e95fd06923a551b4333cc5a3b1e7a4a8c40d28e6e80d59ad2427f5f",
+  "platform": "Linux",
+  "node": "v22.13.1",
+  "case": "rotas",
+  "authorizedRunsPerCli": 1,
+  "credentialDestinations": 2,
+  "reused": [
+    "planner",
+    "probe"
+  ],
+  "diffVersion": "c85b5362acc19c4ce3128598aa9b5eb1ce0575d7e5ff37e3021905dbb7016a2d",
+  "attempts": [
+    {
+      "step": "planner",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "claude",
+      "provider": null,
+      "items": []
+    },
+    {
+      "step": "probe",
+      "status": "interrupted",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": []
+    },
+    {
+      "step": "probe",
+      "status": "completed",
+      "attempt": 2,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": []
+    },
+    {
+      "step": "writer",
+      "status": "failed",
+      "attempt": 1,
+      "runtime": "fixture-error",
+      "provider": null,
+      "items": [
+        "answer",
+        "acceptance"
+      ]
+    },
+    {
+      "step": "writer",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "codex",
+      "provider": null,
+      "items": [
+        "answer",
+        "acceptance"
+      ]
+    },
+    {
+      "step": "reviewer",
+      "status": "completed",
+      "attempt": 1,
+      "runtime": "builtin",
+      "provider": "local",
+      "items": [
+        "patch",
+        "checks"
+      ]
+    }
+  ],
+  "checks": {
+    "reconcile": "success",
+    "reuse": "success",
+    "switchExecutor": "success",
+    "rejectStaleReview": "success",
+    "selectiveHandoff": "success",
+    "verifyDiff": "success",
+    "reopen": "success",
+    "network": "success",
+    "rateLimit": "success",
+    "uncertain": "success",
+    "cancel": "success",
+    "git": "success",
+    "finalCheck": "success",
+    "rejectStalePatch": "success"
+  },
+  "planner": {
+    "cli": "claude",
+    "version": "2.1.356",
+    "model": "haiku",
+    "provider": "Anthropic",
+    "limitUsd": 0.1,
+    "costUsd": 0.00105315,
+    "tokens": 6969
+  },
+  "writer": {
+    "cli": "codex",
+    "version": "0.179.0",
+    "model": null,
+    "provider": "OpenAI",
+    "costUsd": null,
+    "tokens": 103798
+  },
+  "finalDiffSha256": "96b15d5c897a8dab50efb3f63a3e68439ae0424e1e049858d3c10cd5fbe409eb"
+}

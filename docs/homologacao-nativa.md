@@ -114,6 +114,12 @@ O relatório registra as versões, o estado de autenticação informado pelo ope
 
 Para testar uma conta que já esteja com acesso expirado, use `--account-state expired --authorize-attempts 1`. Confira localmente se a mensagem informa um problema de autenticação, registre essa classificação no handoff e mantenha o diagnóstico bruto no perfil de teste. Se quiser verificar limite ou cota esgotada, use uma conta de teste já nessa condição. Registre se a falha foi reconhecível e se custo e tokens foram informados. Publique somente os resultados sanitizados.
 
+### Resultado do DEB v1.0.0-rc.1 em Linux x64
+
+A [matriz sanitizada](evidencias/v1.0.0-rc.1/clis.json) cobre duas tentativas autenticadas por CLI no DEB publicado. O Codex 0.179.0 respondeu ao marcador e continuou após a revisão da transferência de apenas a resposta. O Claude Code 2.1.356 com Haiku respondeu e a ADE cancelou uma segunda tarefa após receber o evento de processo. Os campos de custo ou tokens ausentes continuam desconhecidos. A tabela da versão anterior registra a retomada nativa do Claude e o cancelamento do Codex.
+
+Para repetir o recorte do Claude com autorização de duas tentativas, use `--runtime claude --model haiku --authorize-attempts 2 --cancel-after-response`. Para o Codex, use `--runtime codex --authorize-attempts 2`. Preserve os argumentos de relatório e o caminho do binário. O teto do Claude foi US$ 0,10 por tentativa. O teste local `tests/cli_cancellation.py` reproduz cancelamento, erros de cota e ausência de custos sem usar contas.
+
 ### Resultado do DEB v0.6.0-rc.1 em Linux x64
 
 O [relatório sanitizado](evidencias/v0.6.0-rc.1/clis.json) identifica o binário de [fd88845](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.6.0-rc.1) pelo SHA-256 do `distribution.json`. As contas de Codex e Claude estavam disponíveis. Cada uma teve autorização para três tentativas com marcadores sintéticos, sem arquivos do projeto ou ferramentas.
