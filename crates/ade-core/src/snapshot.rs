@@ -284,7 +284,7 @@ pub fn restore(root: &Path, dir: &Path, source: &Path, mode: &Mode) -> Result<Sn
                 "add",
                 "--detach",
                 "--no-checkout",
-                worktree_path(work)?,
+                worktree_path(&work)?,
                 head,
             ],
         )?;
