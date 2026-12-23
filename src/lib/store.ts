@@ -404,6 +404,7 @@ useApp.subscribe((s, old) => {
       old.recoverableDraft !== s.recoverableDraft ||
       old.taskOpen !== s.taskOpen ||
       old.task.sources !== s.task.sources ||
+      old.task.githubUrl !== s.task.githubUrl ||
       old.task.inputs !== s.task.inputs ||
       old.task.previous !== s.task.previous ||
       old.task.proposalFrom !== s.task.proposalFrom ||

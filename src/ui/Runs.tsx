@@ -896,6 +896,7 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
       busy(false)
     }
   }
+  const githubUrl = run.githubUrl ?? taskRuns.find((attempt) => attempt.githubUrl)?.githubUrl
   const linkedFlowId = run.flow || taskContext?.latestFlowId || ''
   const linkedReviewId =
     (run.mode === 'isolated' && !live && run.started ? run.id : '') || taskContext?.latestIsolatedRunId
@@ -946,6 +947,11 @@ function Thread({ run, compact }: { run: Run; compact: boolean }) {
           )}
         </div>
         <div className="row wrap">
+          {githubUrl && (
+            <a className="button small" href={githubUrl} target="_blank" rel="noreferrer noopener">
+              GitHub · {githubUrl.slice('https://github.com/'.length)}
+            </a>
+          )}
           <AdjustmentButton target={{ id: run.id, workspace: run.workspace, taskId }} />
           <FlowLaunch
             key={run.id}

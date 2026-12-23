@@ -12,6 +12,7 @@ import {
   FolderPlus,
   GitBranch,
   GitCommitHorizontal,
+  GitPullRequest,
   Minus,
   Plus,
   RefreshCw,
@@ -38,6 +39,7 @@ import {
 import type { Entry, Git, SearchResult } from '../lib/types'
 import { Button, Dialog, Empty, FileIcon, IconButton, PanelMaximize, Select, TrustNotice } from './common'
 import Debug from './Debug'
+import { GitHubDraft } from './GitHubDraft'
 import { RemoteBrowser } from './Remote'
 
 type Row = Entry & { depth: number; root: number; open: boolean }
@@ -370,6 +372,7 @@ function GitFiles() {
   const ws = useApp((s) => s.workspace!)
   const root = useApp((s) => s.layout.root)
   const [msg, changeMsg] = useState('')
+  const [draftOpen, setDraftOpen] = useState(false)
   const [diff, show] = useState<{ title: string; text: string; token?: string }>()
   const [busy, working] = useState(false)
   const git = <T,>(op: string, path = '', token = '') =>
@@ -434,6 +437,14 @@ function GitFiles() {
               >
                 Revisar commit
               </Button>
+              <Button
+                className="block"
+                icon={GitPullRequest}
+                disabled={repo.branch === 'HEAD' || !repo.head}
+                onClick={() => setDraftOpen(true)}
+              >
+                Preparar PR em rascunho
+              </Button>
               {[true, false].map((staged) => (
                 <section key={String(staged)}>
                   <h3>
@@ -476,6 +487,14 @@ function GitFiles() {
             </Empty>
           ))}
       </div>
+      {draftOpen && (
+        <GitHubDraft
+          key={ws.id + ':' + root}
+          workspace={ws.id}
+          root={root}
+          onClose={() => setDraftOpen(false)}
+        />
+      )}
       {diff && (
         <Dialog
           title={diff.title}

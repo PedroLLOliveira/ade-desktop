@@ -188,6 +188,7 @@ export interface ReviewCommentInput {
   replies: ReviewCommentReplyInput[]
 }
 export interface TaskRequest {
+  githubUrl?: string
   webEvidence?: WebSelection
   webApproval?: string
   intent?: TaskIntent
@@ -245,6 +246,7 @@ export type Status =
   | 'interrupted'
   | 'failed'
 export interface Run {
+  githubUrl?: string
   revision: number
   replayedFrom?: string | null
   id: string
@@ -702,6 +704,7 @@ export interface Workflow extends Named {
   maxDelegationDepth?: number
 }
 export interface SavedTaskDraft {
+  githubUrl?: string
   intent?: TaskIntent
   taskId?: string
   proposalFrom?: string

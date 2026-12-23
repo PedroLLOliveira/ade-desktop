@@ -466,6 +466,8 @@ pub struct Request {
     pub workspace: String,
     pub root: usize,
     pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_url: Option<String>,
     pub agent: String,
     pub profile: String,
     pub runtime: String,
@@ -509,6 +511,7 @@ impl Default for Request {
             workspace: String::new(),
             root: 0,
             prompt: String::new(),
+            github_url: None,
             agent: String::new(),
             profile: String::new(),
             runtime: String::new(),
@@ -599,6 +602,8 @@ pub struct Run {
     pub workspace: String,
     pub root: usize,
     pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_url: Option<String>,
     pub agent: String,
     pub runtime: String,
     pub model: String,
