@@ -103,14 +103,32 @@ try {
     Invoke-AdeButton 'Abrir terminal do Órbita'
     $terminal = Find-AdeControl 'Entrada do terminal'
     Start-Sleep -Seconds 2
-    [System.Windows.Forms.Clipboard]::SetText('node --test | Tee-Object -FilePath ..\..\parcial.txt; Move-Item ..\..\parcial.txt ..\..\resultado.txt')
+    # Keep the terminal command short and let Node own the output encoding.
+    $probe = Join-Path $env:ADE_HOME 'verificar.cjs'
+    $source = @'
+const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
+  encoding: 'utf8', timeout: 20000
+})
+process.stdout.write(run.stdout || '')
+const ok = run.status === 0 && /^# pass 4\s*$/m.test(run.stdout)
+const temp = path.join(__dirname, 'parcial.txt')
+fs.writeFileSync(temp, ok ? 'pass 4' : 'Falha no teste do Orbita: ' + run.status)
+fs.renameSync(temp, path.join(__dirname, 'resultado.txt'))
+process.exitCode = ok ? 0 : 1
+'@
+    [IO.File]::WriteAllText($probe, $source)
+    [System.Windows.Forms.Clipboard]::SetText('node ../../verificar.cjs')
     Send-AdeKeys $terminal @('^v', '{ENTER}')
     $limit = [DateTime]::UtcNow.AddSeconds(30)
     $report = Join-Path $env:ADE_HOME 'resultado.txt'
     do {
         Start-Sleep -Milliseconds 300
         if ([DateTime]::UtcNow -gt $limit) { throw 'No result in the terminal' }
-    } until ((Test-Path -LiteralPath $report) -and [IO.File]::ReadAllText($report) -match '\bpass\s+4\b')
+    } until (Test-Path -LiteralPath $report)
+    if ([IO.File]::ReadAllText($report) -ne 'pass 4') { throw 'Node did not pass four tests' }
     Write-Output 'OK WebView2 node --test'
 } finally {
     if (!$appProcess.HasExited) {
