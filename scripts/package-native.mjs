@@ -19,7 +19,7 @@ run(process.execPath, [
   'scripts/tauri.mjs',
   'build',
   '--bundles',
-  platform.bundle,
+  process.argv[2] ?? platform.bundle,
   '--config',
   JSON.stringify(config),
   '--',
