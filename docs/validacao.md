@@ -12,6 +12,19 @@ Se a publicação for interrompida após a criação da tag, a execução pode s
 
 A [matriz de confiança](confianca.md) descreve a revogação na janela e na CLI.
 
+## Matriz de aceitação da v1.0.0-rc.1
+
+A [pré-release](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v1.0.0-rc.1) corresponde ao commit `e7ed290cfc4413cb302e5b0f049d0693dc6f1ddc`. O [workflow de publicação](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/51318391773) gerou os pacotes duas vezes. O [manifesto](https://github.com/PedroLLOliveira/ade-desktop/releases/download/v1.0.0-rc.1/distribution.json) registra diferenças binárias nos três instaladores entre as montagens. As fontes e o SDK coincidiram. Os sete ativos públicos passaram na conferência de tamanho e SHA-256. Os instaladores continuam sem assinatura de distribuição e o DMG sem notarização. A promoção para estável fica pendente.
+
+| [Etapa](plano-tecnico.md) | Evidência e limites |
+| --- | --- |
+| Arquitetura Linux | A [matriz de oito combinações](evidencias/matriz.json) é histórica. A RC1 tem o roteiro do Órbita em perfil limpo, [provas autenticadas](evidencias/v1.0.0-rc.1/clis.json) e [medições](desempenho-linux.md) em projeto pequeno e grande. |
+| Trabalho diário | O piloto descrito abaixo é anterior à RC1. Na RC1, a própria CLI produziu mudanças isoladas nos guias e nos testes. A [prova de recuperação](fluxo-recuperavel.md) registra as etapas com Claude, Codex e Qwen local e o estado da aplicação da proposta. |
+| Engenharia de IA | O CI do pacote executou a comparação de agente e fluxo e a suíte de avaliação no Linux. A inspeção interativa da regressão no laboratório está documentada na matriz histórica. |
+| Expansão | O [ensaio dos pacotes públicos](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/51330297302) passou na instalação e recuperação em Linux e macOS e na integração com WSL 1. A sessão gráfica do Windows não confirmou a saída do terminal. As provas de janela e de permissões por plataforma continuam em [homologação](homologacao-nativa.md). |
+
+A consulta de atualização a partir de um binário de desenvolvimento da série 0.6 com o atualizador encontrou a v0.5.0 no canal estável e a v1.0.0-rc.1 no canal de pré-lançamentos. A recusa preservou o destino vazio, o download autorizado coincidiu com o DEB publicado e uma segunda tentativa preservou o arquivo existente. A prova de integridade não autentica a identidade do publicador.
+
 ## Mudança real no workspace da ADE
 
 O piloto da [#21](https://github.com/PedroLLOliveira/ade-desktop/issues/21) usou uma cópia Git descartável da própria ADE na base `7768949277de8344e0bbd41fdde428465f0ff333`. A mudança cobre um caso da [#19](https://github.com/PedroLLOliveira/ade-desktop/issues/19). Ao abrir **Exportar JSON** em **Fluxos** pelo teclado, o WebKitGTK focava **Fechar**. O campo do caminho pedia foco quando o diálogo ainda estava fechado.
