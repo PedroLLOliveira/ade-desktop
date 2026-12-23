@@ -165,6 +165,9 @@ def exercise(client, args, report):
 
     if args.authorize_attempts == 1:
         return True
+    if getattr(args, "cancel_after_response", False):
+        report["cancellation"] = cancel_run(client, request, marker)
+        return report["cancellation"]["requested"] and report["cancellation"]["status"] == "cancelled"
     linked = continue_run(client, request, first, report, marker)
     continuation = report["continuation"]
     continued = (
@@ -186,7 +189,11 @@ def main():
     parser.add_argument("--account-state", choices=["available", "expired"], default="available")
     parser.add_argument("--authorize-attempts", required=True, type=int, choices=range(1, CASES + 1))
     parser.add_argument("--claude-max-cost", type=float, default=0.10)
+    parser.add_argument("--cancel-after-response", action="store_true",
+                        help="Reserve a segunda e última tentativa para cancelar em vez de retomar.")
     args = parser.parse_args()
+    if args.cancel_after_response and args.authorize_attempts != 2:
+        parser.error("O cancelamento após a resposta requer exatamente duas tentativas.")
     attempts = args.authorize_attempts
     if args.account_state == "expired" and attempts != 1:
         parser.error("Para uma conta expirada autorize só uma tentativa.")
