@@ -859,3 +859,12 @@ it('usa o perfil e runtime do harness na raiz selecionada, preservando agentes e
     model: 'modelo-anterior',
   })
 })
+
+it('restaura o vínculo do GitHub junto com o texto editável da tarefa', () => {
+  const layout = makeLayout()
+  const githubUrl = 'https://github.com/owner/repo/issues/49'
+  const task = { ...baselineTask(wsA.id, layout), githubUrl, prompt: 'Revisar o importador' }
+  const saved = serializeWorkspaceDraft({ task, replies: {}, layout, taskOpen: true })
+  const restored = restoreWorkspaceDraft(saved, wsA, makeConfig(), layout)
+  expect(restored.task).toMatchObject({ githubUrl, prompt: task.prompt })
+})

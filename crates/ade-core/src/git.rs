@@ -49,6 +49,37 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String> {
     );
     Ok(String::from_utf8(out.stdout)?)
 }
+pub(crate) async fn push_commit(dir: &Path, commit: &str, branch: &str) -> Result<()> {
+    let refspec = format!("{commit}:refs/heads/{branch}");
+    let mut command = tokio::process::Command::from(command(dir));
+    command
+        .args([
+            "-c",
+            "remote.origin.mirror=false",
+            "-c",
+            "http.followRedirects=false",
+            "push",
+            "--no-force",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "--",
+            "origin",
+            &refspec,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let result = tokio::time::timeout(std::time::Duration::from_secs(60), command.status())
+        .await
+        .map_err(|_| anyhow::anyhow!("Tempo limite no envio da branch."))??;
+    ensure!(
+        result.success(),
+        "O Git recusou o envio. Confira as credenciais do remoto e se o commit pode avançar a branch sem sobrescrever histórico."
+    );
+    Ok(())
+}
+
 pub fn head(dir: &Path) -> Option<String> {
     run(dir, &["rev-parse", "--verify", "HEAD"])
         .ok()

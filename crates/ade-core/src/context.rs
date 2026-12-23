@@ -157,7 +157,13 @@ impl Core {
         let gate = self.trust_lock(&request.workspace)?;
         gate.lock_shared()?;
         let ws = self.0.db.workspace(&request.workspace)?;
-        ws.root(request.root)?;
+        let root = ws.root(request.root)?;
+        if let Some(url) = &mut request.github_url {
+            *url = crate::github::canonical_url(url)?;
+            if ws.trusted {
+                crate::github::validate_origin(&root, url)?;
+            }
+        }
         ensure!(
             !request.prompt.trim().is_empty() && request.prompt.len() <= 256 * 1024,
             "Informe uma tarefa até 256 KiB"
