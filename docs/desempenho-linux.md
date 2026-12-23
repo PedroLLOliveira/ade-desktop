@@ -1,5 +1,27 @@
 # Referência de desempenho no Linux
 
+## Candidato publicado v1.0.0-rc.1
+
+O [relatório do DEB](evidencias/v1.0.0-rc.1/desempenho.json) identifica o commit publicado, os hashes da CLI e da janela, o hardware e as amostras. A máquina estava em uso durante a coleta. O primeiro ensaio coincidiu com uma inferência local, e a sessão prolongada coincidiu em parte com uma compilação. Os resultados servem de referência para esta máquina. Não atribuímos as diferenças a uma única mudança.
+
+| Projeto | Abertura p95 de 30 | PSS em 60 s | Digitação p95 de 100 com quatro sessões |
+| --- | ---: | ---: | ---: |
+| Meta | ≤ 2.000 ms | ≤ 300 MiB | ≤ 50 ms |
+| Órbita | 1948,21 ms | 166,05 MiB | 56 ms |
+| Órbita + 6.000 arquivos | 2105,53 ms | 166,19 MiB | 67 ms |
+
+A memória atingiu a meta nos dois projetos. A abertura ficou dentro da meta no projeto pequeno. A digitação ficou acima da meta em ambos. O próximo teste de latência deve separar a atualização do editor das renderizações das quatro sessões em execução.
+
+A jornada durou 240,39 s e completou 205 ciclos. O roteiro alternou a edição e as sessões, buscou no histórico e exercitou o terminal e as ferramentas descritas no relatório. A revisão de 12.000 linhas com 1.000 trechos abriu em 738 ms. O histórico tinha 6.000 eventos.
+
+| Fase | ADE e WebView (MiB) | Ferramentas (MiB) |
+| --- | ---: | ---: |
+| Antes | 174,56 | 0,0 |
+| Revisão | 330,59 | 383,5 |
+| Após fechar ferramentas | 329,08 | 0,0 |
+
+Após fechar a janela, nenhum processo observado permaneceu ativo. O terminal no Docker usou 664 KiB durante a revisão. A ADE encerrou o contêiner, o terminal local, o servidor TypeScript e o GDB. A PSS da janela ficou 154,52 MiB acima do valor inicial enquanto a revisão continuou aberta. Valores desconhecidos aparecem como `null`. Windows e macOS ainda não têm série equivalente neste protocolo. Para repetir, extraia o DEB publicado e use os comandos da seção **Reproduzir** com os binários extraídos e `ADE_JOURNEY_SECONDS=240`.
+
 ## Pacotes publicados antes das otimizações de abertura e digitação
 
 Medições dos DEBs extraídos no Ubuntu 24.04.5 x64, Core i5-12450H, 12 CPUs lógicas, 19,24 GiB de RAM, Node 22.13.1 e WebKitGTK 2.52.6 em Xvfb 1600 × 1000 × 24 sem DMABUF. A máquina estava em uso. Os arquivos registram o commit de cada build, o do roteiro e os SHA-256 da janela e da CLI. Os tempos incluem a criação da sessão do WebKitWebDriver e terminam quando o CodeMirror recebe foco. A digitação mede até o segundo quadro após cada tecla, com quatro processos emitindo eventos. Cada ensaio confere o texto digitado e a resposta parcial no painel.
