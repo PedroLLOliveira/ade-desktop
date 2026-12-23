@@ -7,7 +7,7 @@ O [registro sanitizado](evidencias/v1.0.0-rc.1/fluxo-recuperavel.json) identific
 1. Claude Code 2.1.356, autenticado na Anthropic, planejou com Haiku em modo leitura e teto de US$ 0,10. O controlador encerrou com o plano pronto e outro ramo em execução. A nova instância exigiu reconciliação e repetiu somente o ramo interrompido.
 2. Após a falha controlada do executor de implementação, a troca para Codex 0.179.0 invalidou a aprovação anterior. O destino OpenAI recebeu somente a resposta e os critérios do plano. O executor usou o modelo padrão, sem identificador informado pela ADE. O custo não foi informado. A alteração de `routes.json` ficou em uma cópia isolada.
 3. A verificação da proposta passou. O revisor Qwen2.5-Coder 1.5B executado via Ollama 0.13.5 local recebeu apenas o patch e as verificações. Identificou a rota `/healthz`, o serviço `health` e o código de saída zero. A ADE conferiu a origem e a versão dos itens transferidos e reabriu o fluxo concluído.
-4. A aprovação humana da aplicação permanece pendente. O projeto original continua limpo.
+4. Após aprovação humana, a ADE recusou um token obsoleto e aplicou a versão conferida. Apenas `routes.json` mudou. O índice permaneceu intacto e o teste passou também na árvore final.
 
 O [CI do pacote](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/51318391773) testa a variante controlada em loopback. Os testes de orçamento, interrupção, cancelamento, HTTP 429 e falha de rede usam respostas locais para evitar repetir operações cobradas. O registro exclui identificadores das sessões e mensagens dos provedores.
 

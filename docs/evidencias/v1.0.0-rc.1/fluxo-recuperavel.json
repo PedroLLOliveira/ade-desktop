@@ -1,6 +1,6 @@
 {
   "format": "ade.recovery/1",
-  "approval": "pending",
+  "approval": "human",
   "mode": "synthetic-authenticated",
   "reviewer": {
     "ollama": "0.13.5",
@@ -95,7 +95,10 @@
     "network": "success",
     "rateLimit": "success",
     "uncertain": "success",
-    "cancel": "success"
+    "cancel": "success",
+    "git": "success",
+    "finalCheck": "success",
+    "rejectStalePatch": "success"
   },
   "planner": {
     "cli": "claude",
@@ -113,5 +116,6 @@
     "provider": "OpenAI",
     "costUsd": null,
     "tokens": 103798
-  }
+  },
+  "finalDiffSha256": "96b15d5c897a8dab50efb3f63a3e68439ae0424e1e049858d3c10cd5fbe409eb"
 }
