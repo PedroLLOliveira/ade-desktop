@@ -1,0 +1,863 @@
+{
+  "metadata": {
+    "suiteCommit": "7bd6e8924234ff65d7a0c535de346a901a3c987d",
+    "buildCommit": "e7ed290cfc4413cb302e5b0f049d0693dc6f1ddc",
+    "buildProfile": "release",
+    "binaries": {
+      "desktop": {
+        "name": "ade-desktop",
+        "sha256": "95af8bbcb6228ce84f688bcc19da2c6c801bf00db6104d24f75aeb9df85a0128"
+      },
+      "cli": {
+        "name": "ade",
+        "sha256": "6a2fcde02e95fd06923a551b4333cc5a3b1e7a4a8c40d28e6e80d59ad2427f5f"
+      }
+    },
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "x86_64",
+    "kernel": "7.0.0-44-generic",
+    "cpu": "12th Gen Intel(R) Core(TM) i5-12450H",
+    "logicalCpus": 12,
+    "memory": "20172488 kB",
+    "node": "v22.13.1",
+    "display": "Xvfb 1600x1000x24, WebKitGTK 2.52.6, sem DMABUF"
+  },
+  "small": {
+    "startup": {
+      "ms": [
+        1446.08,
+        1825.18,
+        1632.15,
+        1513.98,
+        1533.59,
+        1502.03,
+        1500.03,
+        1508.07,
+        1608.46,
+        1692.46,
+        1889.16,
+        1761.8,
+        1964.27,
+        1618.49,
+        1649.47,
+        1549.82,
+        1724.72,
+        1812.89,
+        1666.36,
+        1555.36,
+        1588.72,
+        1622.55,
+        1536.63,
+        1565.29,
+        1802.84,
+        1704.23,
+        1508.7,
+        1609.18,
+        1922.38,
+        1948.21
+      ],
+      "median": 1620.52,
+      "p95": 1948.21
+    },
+    "fixture": {
+      "extraFiles": 0
+    },
+    "idle": {
+      "seconds": 60,
+      "appPssMiB": 166.05,
+      "toolPssMiB": 0.0,
+      "containers": []
+    },
+    "typing": {
+      "p95": 56,
+      "median": 36.0,
+      "events": [
+        305,
+        304,
+        304,
+        306
+      ],
+      "previewChars": 4096,
+      "ms": [
+        92,
+        42,
+        36,
+        36.999999999992724,
+        37.000000000007276,
+        37,
+        34.999999999992724,
+        35,
+        33.999999999992724,
+        35,
+        34,
+        34.999999999992724,
+        33.000000000007276,
+        35,
+        33.999999999992724,
+        47.000000000007276,
+        37,
+        40,
+        44,
+        43.000000000007276,
+        43,
+        36,
+        54,
+        38,
+        39.000000000007276,
+        76,
+        36.000000000007276,
+        37,
+        36,
+        33.999999999992724,
+        46,
+        31,
+        34,
+        36,
+        35.000000000007276,
+        46,
+        56,
+        33,
+        32,
+        36,
+        60,
+        43,
+        51.000000000007276,
+        39.999999999992724,
+        42,
+        35.999999999992724,
+        38.000000000007276,
+        40,
+        50.000000000007276,
+        39.000000000007276,
+        63.999999999992724,
+        41,
+        37,
+        37.000000000007276,
+        33,
+        32.00000000001455,
+        33.999999999992724,
+        32,
+        34.999999999992724,
+        34.000000000007276,
+        33,
+        33,
+        36,
+        31.000000000007276,
+        36,
+        35,
+        30,
+        34.000000000007276,
+        33,
+        34.999999999992724,
+        64.00000000000728,
+        42,
+        47,
+        37.000000000007276,
+        40.999999999992724,
+        39,
+        36,
+        40,
+        36,
+        41.00000000001455,
+        41.00000000001455,
+        39.99999999998545,
+        39,
+        43,
+        38,
+        39,
+        38,
+        32.00000000001455,
+        31.999999999985448,
+        33,
+        32,
+        34,
+        32,
+        34,
+        33,
+        28,
+        30,
+        31,
+        30,
+        34
+      ]
+    },
+    "underLoad": {
+      "appPssMiB": 219.44,
+      "toolPssMiB": 63.59,
+      "containers": []
+    },
+    "targetsMet": {
+      "startup": true,
+      "idle": true,
+      "typing": false
+    }
+  },
+  "large": {
+    "startup": {
+      "ms": [
+        1669.09,
+        1863.22,
+        1756.47,
+        1890.62,
+        1948.24,
+        1716.23,
+        2169.27,
+        2105.53,
+        1578.81,
+        1476.01,
+        1655.99,
+        1590.99,
+        1601.43,
+        1857.77,
+        1672.44,
+        1672.69,
+        1552.58,
+        1579.36,
+        1663.85,
+        1509.31,
+        1548.0,
+        1464.66,
+        1486.63,
+        1621.31,
+        1517.92,
+        1726.83,
+        1920.61,
+        1568.53,
+        1475.19,
+        1470.44
+      ],
+      "median": 1638.65,
+      "p95": 2105.53
+    },
+    "fixture": {
+      "extraFiles": 6000
+    },
+    "idle": {
+      "seconds": 60,
+      "appPssMiB": 166.19,
+      "toolPssMiB": 0.0,
+      "containers": []
+    },
+    "typing": {
+      "p95": 67,
+      "median": 38.5,
+      "events": [
+        326,
+        327,
+        323,
+        329
+      ],
+      "previewChars": 4096,
+      "ms": [
+        98,
+        43,
+        36,
+        38,
+        37,
+        51.000000000007276,
+        35,
+        36,
+        47,
+        41,
+        44.999999999992724,
+        44,
+        41.999999999992724,
+        45,
+        41,
+        42,
+        35.000000000007276,
+        34.999999999992724,
+        41,
+        40,
+        69,
+        37.000000000007276,
+        34,
+        34,
+        35,
+        37.999999999992724,
+        37.000000000007276,
+        38,
+        36,
+        40.000000000007276,
+        31.999999999992724,
+        35,
+        36,
+        40.999999999992724,
+        35,
+        36,
+        36.000000000007276,
+        34.999999999992724,
+        32.99999999998545,
+        34.000000000007276,
+        58.000000000007276,
+        36,
+        51.999999999992724,
+        46.999999999992724,
+        44.000000000007276,
+        37.000000000007276,
+        36.999999999992724,
+        40.000000000007276,
+        36.999999999992724,
+        37.000000000007276,
+        41,
+        36,
+        36,
+        39.999999999992724,
+        46.000000000007276,
+        33.999999999992724,
+        35,
+        39.000000000007276,
+        33.999999999992724,
+        33,
+        32,
+        34,
+        32,
+        35.999999999992724,
+        37,
+        37,
+        37,
+        36,
+        38,
+        43,
+        61,
+        56,
+        48,
+        67,
+        93,
+        55,
+        40,
+        46.99999999998545,
+        36,
+        76,
+        41.00000000001455,
+        38,
+        42,
+        54,
+        63,
+        38,
+        49.00000000001455,
+        39.99999999998545,
+        40,
+        59,
+        36.00000000001455,
+        43.99999999998545,
+        44,
+        39,
+        66,
+        36,
+        41,
+        42,
+        37.99999999998545,
+        69
+      ]
+    },
+    "underLoad": {
+      "appPssMiB": 224.94,
+      "toolPssMiB": 64.07,
+      "containers": []
+    },
+    "targetsMet": {
+      "startup": false,
+      "idle": true,
+      "typing": false
+    }
+  },
+  "stress": {
+    "journey": {
+      "seconds": 240.39,
+      "laps": 205
+    },
+    "tools": {
+      "lsp": "documentSymbol",
+      "debug": {
+        "threads": 1
+      },
+      "dockerImage": "sha256:7dfa97071740a6730106eca79b14d317ab14856f0f1e0ada9e911f50f1ddfaa9",
+      "dockerTerminal": true,
+      "terminal": true
+    },
+    "resources": {
+      "before": {
+        "appPssMiB": 174.56,
+        "toolPssMiB": 0.0,
+        "containers": []
+      },
+      "during": [
+        {
+          "seconds": 0.95,
+          "appPssMiB": 223.42,
+          "toolPssMiB": 439.59,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.402MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 6.41,
+          "appPssMiB": 276.47,
+          "toolPssMiB": 438.38,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 11.5,
+          "appPssMiB": 308.7,
+          "toolPssMiB": 437.43,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 17.06,
+          "appPssMiB": 334.66,
+          "toolPssMiB": 433.45,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 22.11,
+          "appPssMiB": 363.12,
+          "toolPssMiB": 433.45,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 27.18,
+          "appPssMiB": 305.75,
+          "toolPssMiB": 407.49,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 32.43,
+          "appPssMiB": 305.16,
+          "toolPssMiB": 407.49,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 37.43,
+          "appPssMiB": 306.51,
+          "toolPssMiB": 407.5,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 42.78,
+          "appPssMiB": 342.55,
+          "toolPssMiB": 383.49,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 48.08,
+          "appPssMiB": 309.79,
+          "toolPssMiB": 383.49,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 53.28,
+          "appPssMiB": 307.35,
+          "toolPssMiB": 383.49,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 58.6,
+          "appPssMiB": 293.02,
+          "toolPssMiB": 383.49,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 63.73,
+          "appPssMiB": 291.83,
+          "toolPssMiB": 383.49,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 69.13,
+          "appPssMiB": 302.81,
+          "toolPssMiB": 383.43,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 74.28,
+          "appPssMiB": 302.69,
+          "toolPssMiB": 383.44,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 79.63,
+          "appPssMiB": 293.43,
+          "toolPssMiB": 383.38,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 85.08,
+          "appPssMiB": 293.81,
+          "toolPssMiB": 383.5,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 90.35,
+          "appPssMiB": 294.57,
+          "toolPssMiB": 383.5,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 95.91,
+          "appPssMiB": 296.81,
+          "toolPssMiB": 383.5,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 101.13,
+          "appPssMiB": 299.24,
+          "toolPssMiB": 383.5,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 106.72,
+          "appPssMiB": 296.35,
+          "toolPssMiB": 383.5,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 112.21,
+          "appPssMiB": 295.94,
+          "toolPssMiB": 383.51,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 117.76,
+          "appPssMiB": 300.44,
+          "toolPssMiB": 383.51,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 123.05,
+          "appPssMiB": 301.33,
+          "toolPssMiB": 383.51,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 129.1,
+          "appPssMiB": 297.76,
+          "toolPssMiB": 383.4,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 134.57,
+          "appPssMiB": 298.1,
+          "toolPssMiB": 383.4,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 139.8,
+          "appPssMiB": 300.38,
+          "toolPssMiB": 383.45,
+          "containers": [
+            {
+              "cpu": "0.02%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 145.52,
+          "appPssMiB": 299.91,
+          "toolPssMiB": 383.51,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 151.79,
+          "appPssMiB": 298.97,
+          "toolPssMiB": 383.66,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 159.93,
+          "appPssMiB": 299.94,
+          "toolPssMiB": 383.4,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 167.8,
+          "appPssMiB": 298.57,
+          "toolPssMiB": 383.67,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 175.29,
+          "appPssMiB": 295.49,
+          "toolPssMiB": 383.67,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 182.49,
+          "appPssMiB": 298.66,
+          "toolPssMiB": 383.67,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 188.65,
+          "appPssMiB": 299.76,
+          "toolPssMiB": 383.68,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.398MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 194.7,
+          "appPssMiB": 296.74,
+          "toolPssMiB": 383.64,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.363MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 200.86,
+          "appPssMiB": 299.66,
+          "toolPssMiB": 383.68,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 207.19,
+          "appPssMiB": 298.81,
+          "toolPssMiB": 383.68,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 213.04,
+          "appPssMiB": 299.26,
+          "toolPssMiB": 383.58,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 220.02,
+          "appPssMiB": 301.41,
+          "toolPssMiB": 383.36,
+          "containers": [
+            {
+              "cpu": "0.01%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 226.59,
+          "appPssMiB": 303.94,
+          "toolPssMiB": 383.59,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        },
+        {
+          "seconds": 234.0,
+          "appPssMiB": 303.37,
+          "toolPssMiB": 383.45,
+          "containers": [
+            {
+              "cpu": "0.00%",
+              "memory": "2.395MiB / 19.24GiB"
+            }
+          ]
+        }
+      ],
+      "review": {
+        "appPssMiB": 330.59,
+        "toolPssMiB": 383.5,
+        "containers": [
+          {
+            "cpu": "0.00%",
+            "memory": "664KiB / 19.24GiB"
+          }
+        ]
+      },
+      "afterToolClose": {
+        "appPssMiB": 329.08,
+        "toolPssMiB": 0.0,
+        "containers": []
+      },
+      "afterWindowCloseLivePids": [],
+      "containersStillPresentAfterClose": []
+    },
+    "lines": 12000,
+    "hunks": 1000,
+    "events": 6000,
+    "executionSeconds": 0.461,
+    "reviewSeconds": 0.738,
+    "visibleRows": 32
+  }
+}
