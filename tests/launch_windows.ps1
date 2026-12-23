@@ -103,31 +103,22 @@ try {
     Invoke-AdeButton 'Abrir terminal do Órbita'
     $terminal = Find-AdeControl 'Entrada do terminal'
     Start-Sleep -Seconds 5
-    # Keep the terminal command short and let Node own the output encoding.
-    $probe = Join-Path $env:ADE_HOME 'verificar.cjs'
-    $source = @'
-const fs = require('node:fs')
-const path = require('node:path')
-const { spawnSync } = require('node:child_process')
-const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], {
-  encoding: 'utf8', timeout: 20000
-})
-process.stdout.write(run.stdout || '')
-const ok = run.status === 0 && /^# pass 4\s*$/m.test(run.stdout)
-const temp = path.join(__dirname, 'parcial.txt')
-fs.writeFileSync(temp, ok ? 'pass 4' : 'Falha no teste do Orbita: ' + run.status)
-fs.renameSync(temp, path.join(__dirname, 'resultado.txt'))
-process.exitCode = ok ? 0 : 1
-'@
-    [IO.File]::WriteAllText($probe, $source)
-    Send-AdeKeys $terminal @('node ../../verificar.cjs', '{ENTER}')
-    $limit = [DateTime]::UtcNow.AddSeconds(30)
+    [System.Windows.Forms.Clipboard]::SetText('node --test --test-reporter=tap | Tee-Object -FilePath ..\..\resultado.txt')
+    Send-AdeKeys $terminal @('^v', '{ENTER}')
+    $limit = [DateTime]::UtcNow.AddSeconds(45)
     $report = Join-Path $env:ADE_HOME 'resultado.txt'
+    $output = ''
     do {
-        Start-Sleep -Milliseconds 300
-        if ([DateTime]::UtcNow -gt $limit) { throw 'No result in the terminal' }
-    } until (Test-Path -LiteralPath $report)
-    if ([IO.File]::ReadAllText($report) -ne 'pass 4') { throw 'Node did not pass four tests' }
+        Start-Sleep -Milliseconds 400
+        if (Test-Path -LiteralPath $report) {
+            # Windows PowerShell keeps this file exclusively open while writing.
+            try { $output = [IO.File]::ReadAllText($report) }
+            catch [IO.IOException] { $output = '' }
+        }
+        if ([DateTime]::UtcNow -gt $limit) {
+            throw "No TAP summary in terminal. Report exists: $(Test-Path -LiteralPath $report). Length: $($output.Length)"
+        }
+    } until ($output -match '(?m)^# pass 4\s*$' -and $output -match '(?m)^# fail 0\s*$')
     Write-Output 'OK WebView2 node --test'
 } finally {
     if (!$appProcess.HasExited) {
