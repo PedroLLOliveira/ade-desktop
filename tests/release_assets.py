@@ -51,11 +51,13 @@ def windows_inventory(root):
     for name in ("ade-desktop.exe", "bin/ade.exe", "uninstall.exe"):
         (install / name).write_text("fixture")
 
-    def uninstall(*args, **kwargs):
+    def uninstall(command, **kwargs):
+        assert "uninstall.exe" in command and "_?=" in command
         shutil.rmtree(install)
 
     with (
         patch.object(distribution, "nsis_install"),
+        patch.object(distribution, "windows_shortcut") as shortcut,
         patch.object(distribution.upgrade, "exercise") as migration,
         patch.object(distribution, "call_installed", side_effect=[
             {"id": "ws"}, {}, {"version": "1.0.0"}, {"workspace": {"id": "ws", "trusted": True}},
@@ -66,6 +68,8 @@ def windows_inventory(root):
         assert result["installer"]["files"] == ["ade-desktop.exe", "bin/ade.exe", "uninstall.exe"]
         migration.assert_called_once_with(root / "previous-ade.exe", install / "bin/ade.exe", root / "legacy-state")
         assert result["checks"]["legacy_migration"] == "success"
+    shortcut.assert_called_once_with(install / "ade-desktop.exe")
+    assert result["checks"]["start_menu"] == "success"
     assert result["checks"]["nsis_uninstall"] == "success"
 
 

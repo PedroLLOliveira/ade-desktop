@@ -43,4 +43,5 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 keyring = { version = "3", features = ["apple-native"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+dunce = "1.0.5"
 keyring = { version = "3", features = ["windows-native"] }

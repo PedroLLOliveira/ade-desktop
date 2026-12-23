@@ -20,6 +20,7 @@ dependencies = [
  "base64 0.22.1",
  "diffy",
  "directories",
+ "dunce",
  "futures-util",
  "http-body-util",
  "hyper",

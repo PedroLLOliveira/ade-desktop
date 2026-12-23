@@ -14,6 +14,16 @@ python3 tests/upgrade.py /caminho/extraido/usr/bin/ade /caminho/candidato/ade
 
 Sem o primeiro argumento, o roteiro verifica apenas migração sintética e recuperação com a CLI candidata. Todos os perfis são temporários; a prova não instala pacotes no sistema nem altera o perfil pessoal.
 
+## Prova automática da janela
+
+O relatório de cada plataforma registra `checks.window_journey`, motor, versões e dimensões em `window`. O [roteiro comum](../tests/native-journey.js) usa um repositório Git temporário com espaços e acentos. Ele salva uma edição, revisa a confiança e o contexto, autoriza uma tarefa local do Órbita e confere a separação dos arquivos até aprovar o diff. Executa os quatro testes no terminal, reinicia a janela e confere a conversa e o resultado salvo. A CLI verifica que há uma única tentativa e que somente os dois arquivos esperados mudaram. Os eventos de composição e os atalhos são sintéticos.
+
+- **Windows x64** instala a janela, confere o destino do atalho, o binário e a inicialização. O executável separado `native_window` testa o WebView2 com o mesmo código de inicialização e frontend da distribuição, sem habilitar a depuração no produto. O roteiro confere o zoom da interface a 100% e 120% e a versão exposta pelo navegador. O DPI de um monitor real e a interação com o menu ainda precisam de conferência manual.
+- **macOS ARM64** abre a cópia do DMG por Launch Services. A CLI confere permissão em pasta somente leitura. Para a automação, o exemplo `native_window` compartilha a inicialização, os comandos e a interface com a aplicação e executa o roteiro em WKWebView com ⌘S. Ele fica fora do DMG. A interação no Finder, o aviso de privacidade e um teclado físico com IME exigem uma sessão interativa. Mac Intel segue sem validação.
+- **Linux x64** usa o WebKitWebDriver sobre a janela empacotada. Outra prova usa teclas mortas reais no Xvfb.
+
+Para repetir, defina `ADE_APP` e `ADE_BIN` com os caminhos completos dos executáveis, tenha Git e Node.js 24 no PATH e use `python tests/native_window.py` em um perfil de teste. No Linux, execute sob `xvfb-run -a -s "-screen 0 1600x1000x24"`. No Mac e no Windows, após a construção do instalador, compile também com `cargo build --release --locked -p ade-desktop --features custom-protocol --example native_window`. O workflow executa as mesmas provas com `ADE_TEST_NATIVE_TOOLS=1`.
+
 ## Fluxo comum na janela
 
 O [roteiro de teclado e leitor de tela](acessibilidade.md) detalha os testes de foco, composição e zoom no Linux. Registre a tecnologia assistiva e a escala nas demais plataformas.
