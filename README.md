@@ -19,13 +19,15 @@ sudo apt install ./ADE_0.5.0_amd64.deb
 
 Abra **ADE** no menu de aplicativos ou execute `ade-desktop`. A instalação via `.deb` fornece `/usr/bin/ade-desktop`, `/usr/bin/ade` e um atalho no menu de aplicativos.
 
-### Testar a pré-release v0.6.0-rc.1
+### Usar a v1.0.0-rc.1
 
-A [pré-release](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v0.6.0-rc.1) traz o guia interativo do Órbita, tarefas com várias tentativas, comentários na revisão e retomada de fluxos. Os pacotes de teste para Linux x64, Windows x64 e macOS ARM64 usam download direto e SHA-256. Antes de abrir o candidato, feche a ADE e [preserve seus dados](docs/backup.md). A versão atualiza o formato do histórico. Veja o [guia de instalação](docs/instalacao.md) e o [roteiro de teste](docs/homologacao-nativa.md).
+Baixe a [pré-release da v1](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v1.0.0-rc.1) para Linux x64, Windows x64 ou macOS ARM64. Confira o SHA-256 e siga o [guia de instalação](docs/instalacao.md). Os pacotes estão sem assinatura de distribuição e o DMG está sem notarização. Se já usa a ADE, feche o aplicativo e [preserve o histórico](docs/backup.md) antes de atualizar.
+
+Para começar sem chave de API, escolha **Experimentar o ADE sem chave**. O guia do Órbita mostra como editar um arquivo, executar uma tarefa numa cópia isolada, revisar a proposta e rodar os testes no terminal. A janela e a CLI compartilham o histórico. Confira a versão com `ade --version` ou na barra inferior da janela.
 
 ### Código local deste repositório
 
-Os cinco manifestos deste repositório apontam para a versão local `0.6.0-rc.1` (confira com `npm run check:version`). Em um clone local, siga as instruções de compilação abaixo ou use a pasta `artifacts/` se já tiver gerado os pacotes. Para iniciar na raiz do projeto, execute:
+Os cinco manifestos deste repositório apontam para a versão local `1.0.0-rc.1` (confira com `npm run check:version`). Em um clone local, siga as instruções de compilação abaixo ou use a pasta `artifacts/` se já tiver gerado os pacotes. Para iniciar na raiz do projeto, execute:
 
 ```sh
 ./scripts/start-linux.sh
