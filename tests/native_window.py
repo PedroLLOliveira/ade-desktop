@@ -135,7 +135,7 @@ if __name__ == "__main__":
             try:
                 tmp.cleanup()
                 break
-            except PermissionError as error:
-                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+            except OSError as error:
+                if getattr(error, "winerror", None) not in (32, 145) or time.monotonic() >= deadline:
                     raise
                 time.sleep(0.25)

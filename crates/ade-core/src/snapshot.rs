@@ -167,6 +167,14 @@ pub(crate) fn compatible_delivery_checkout(root: &Path, dir: &Path, work: &Path)
     Ok(())
 }
 
+// Rust canonicalizes Windows paths with a verbatim prefix. Pass ordinary
+// drive paths to Git where possible, retaining paths that require that prefix.
+fn worktree_path(path: &Path) -> Result<&str> {
+    #[cfg(windows)]
+    let path = dunce::simplified(path);
+    path.to_str().context("Caminho UTF-8 necessário")
+}
+
 pub fn prepare(root: &Path, dir: &Path, mode: &Mode) -> Result<Snapshot> {
     prepare_at(root, dir, &dir.join("work"), mode)
 }
@@ -195,7 +203,7 @@ pub fn prepare_at(root: &Path, dir: &Path, work: &Path, mode: &Mode) -> Result<S
                 "add",
                 "--detach",
                 "--no-checkout",
-                work.to_str().context("Caminho UTF-8 necessário")?,
+                worktree_path(work)?,
                 head.as_ref().unwrap(),
             ],
         )?;
@@ -276,7 +284,7 @@ pub fn restore(root: &Path, dir: &Path, source: &Path, mode: &Mode) -> Result<Sn
                 "add",
                 "--detach",
                 "--no-checkout",
-                work.to_str().context("Caminho UTF-8 necessário")?,
+                worktree_path(work)?,
                 head,
             ],
         )?;
@@ -949,11 +957,12 @@ pub fn remove_work(root: &Path, dir: &Path, work: &Path) -> Result<()> {
     );
     ensure!(!root.starts_with(work), "A cópia contém uma raiz ativa");
     if work.join(".git").is_file() && git::is_root(root) {
-        let path = work.to_str().context("Caminho inválido")?;
+        let path = worktree_path(work)?;
         let list = git::run(root, &["worktree", "list", "--porcelain", "-z"])?;
         if list
             .split('\0')
-            .any(|line| line.strip_prefix("worktree ") == Some(path))
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .any(|listed| Path::new(listed) == Path::new(path))
         {
             git::run(root, &["worktree", "remove", "--force", path])?;
         }
