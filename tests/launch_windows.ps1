@@ -102,7 +102,7 @@ try {
     1..3 | ForEach-Object { Invoke-AdeButton 'Avançar no roteiro' }
     Invoke-AdeButton 'Abrir terminal do Órbita'
     $terminal = Find-AdeControl 'Entrada do terminal'
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 5
     # Keep the terminal command short and let Node own the output encoding.
     $probe = Join-Path $env:ADE_HOME 'verificar.cjs'
     $source = @'
@@ -120,8 +120,7 @@ fs.renameSync(temp, path.join(__dirname, 'resultado.txt'))
 process.exitCode = ok ? 0 : 1
 '@
     [IO.File]::WriteAllText($probe, $source)
-    [System.Windows.Forms.Clipboard]::SetText('node ../../verificar.cjs')
-    Send-AdeKeys $terminal @('^v', '{ENTER}')
+    Send-AdeKeys $terminal @('node ../../verificar.cjs', '{ENTER}')
     $limit = [DateTime]::UtcNow.AddSeconds(30)
     $report = Join-Path $env:ADE_HOME 'resultado.txt'
     do {
