@@ -1,0 +1,88 @@
+{
+  "commit": "e7ed290cfc4413cb302e5b0f049d0693dc6f1ddc",
+  "tests": [
+    {
+      "runtime": "codex",
+      "platform": "Linux",
+      "environment": "local",
+      "declaredAccountState": "available",
+      "authorizedAttempts": 2,
+      "result": "passed",
+      "attempts": 2,
+      "cliSha256": "6a2fcde02e95fd06923a551b4333cc5a3b1e7a4a8c40d28e6e80d59ad2427f5f",
+      "cliVersion": "0.179.0",
+      "adeVersion": "1.0.0-rc.1",
+      "initial": {
+        "status": "completed",
+        "expectedResponse": true,
+        "events": {
+          "queued": 1,
+          "context": 1,
+          "process": 1,
+          "message": 1,
+          "usage": 1,
+          "completed": 1
+        },
+        "tokens": 16048,
+        "costUsd": null
+      },
+      "resumeAdvertised": false,
+      "continuation": {
+        "status": "completed",
+        "expectedResponse": true,
+        "events": {
+          "queued": 1,
+          "context": 1,
+          "process": 1,
+          "message": 1,
+          "usage": 1,
+          "completed": 1
+        },
+        "tokens": 16006,
+        "costUsd": null,
+        "kind": "transfer",
+        "reviewedAnswerOnly": true
+      }
+    },
+    {
+      "runtime": "claude",
+      "platform": "Linux",
+      "environment": "local",
+      "declaredAccountState": "available",
+      "authorizedAttempts": 2,
+      "result": "passed",
+      "attempts": 2,
+      "cliSha256": "6a2fcde02e95fd06923a551b4333cc5a3b1e7a4a8c40d28e6e80d59ad2427f5f",
+      "cliVersion": "2.1.356",
+      "adeVersion": "1.0.0-rc.1",
+      "initial": {
+        "status": "completed",
+        "expectedResponse": true,
+        "events": {
+          "queued": 1,
+          "context": 1,
+          "process": 1,
+          "message": 1,
+          "usage": 1,
+          "completed": 1
+        },
+        "tokens": 6438,
+        "costUsd": 0.0012973
+      },
+      "cancellation": {
+        "status": "cancelled",
+        "expectedResponse": null,
+        "events": {
+          "queued": 1,
+          "context": 1,
+          "process": 1,
+          "cancelRequested": 1,
+          "cancelled": 1
+        },
+        "tokens": null,
+        "costUsd": null,
+        "requested": true
+      }
+    }
+  ]
+}
