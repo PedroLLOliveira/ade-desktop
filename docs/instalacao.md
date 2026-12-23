@@ -16,9 +16,18 @@ O SHA-256 confere a integridade do download. A v1.0.0-rc.1 tem instaladores sem 
 
 Para usar o Órbita, tenha Git e Node disponíveis no ambiente local. Uma pessoa que só vai instalar e usar a ADE pode começar pelo instalador. Quem for compilar a ADE deve conferir as dependências de desenvolvimento em [Compilar a partir do código-fonte](../README.md#compilar-a-partir-do-código-fonte). Nos projetos reais, instale também as ferramentas exigidas pelos perfis e adaptadores que você selecionar.
 
+## Conferir a origem do instalador
+
+Na [pré-release v1.0.0-rc.1](https://github.com/PedroLLOliveira/ade-desktop/releases/tag/v1.0.0-rc.1), a verificação disponível é o SHA-256. O projeto não publicou atestação de origem, assinatura de distribuição ou notarização para esse candidato. Se a sua organização exige assinatura, aguarde um pacote assinado.
+
+- **Linux** · Confira o DEB com `sha256sum -c SHA256SUMS --ignore-missing` no diretório do download. Verifique se a linha do DEB aparece com sucesso. O download direto não usa o índice assinado de um repositório APT.
+- **Windows** · No PowerShell, execute `Get-AuthenticodeSignature .\ADE_1.0.0-rc.1_x64-setup.exe`. Para uma versão assinada, confira o estado `Valid` e a identidade do publicador antes de executar.
+- **macOS** · Para conferir a política de abertura, use `spctl --assess --type execute --verbose /Applications/ADE.app`. Confira o responsável pela assinatura com `codesign -dv --verbose=4 /Applications/ADE.app`. Em caso de recusa, mantenha a proteção do sistema.
+
 ## Primeiro uso
 
 1. Na tela inicial, escolha **Experimentar o ADE sem chave**. Numa primeira abertura, a ADE registra os agentes, os perfis e o fluxo local. Prossiga pelo [roteiro do Órbita](../examples/orbita/README.md).
+   Autorize apenas projetos conhecidos. A confiança permite executar processos locais. A cópia isolada mantém a proposta separada dos arquivos originais até a aprovação do diff. Antes de transferir uma tarefa, confira o destino e os itens selecionados na prévia. Retire dados privados da seleção.
 2. Abra **Fluxos → Fluxos salvos → Canteiro de Obras · Órbita** e confira as etapas em **Ver plano**. Ao iniciar, a ADE pede confiança para executar processos. O Pedreiro trabalha numa cópia isolada.
 3. Revise as transferências e autorize `node --test` a cada solicitação do roteiro. Em **Revisar entrega**, confira o diff e a verificação antes de aplicar.
 4. Feche e reabra a ADE para conferir o histórico. Projetos Órbita abertos em versões anteriores conservam suas configurações. O roteiro mostra como importar o exemplo se for preciso.
@@ -80,4 +89,4 @@ Para relatar um problema, use o modelo **Relatar um problema** e informe versão
 
 ## Evidência disponível
 
-O DEB x86-64 publicado da v0.5.0 teve o SHA-256 conferido e foi extraído em uma pasta descartável. A CLI e a janela extraídas passaram no roteiro do Órbita em Linux com um perfil descartável e Xvfb. A evidência cobre o pacote publicado da v0.5.0. A matriz de instalação, atualização e remoção do candidato à v1 será registrada na #29. [Roteiro do Órbita](../tests/tutorial_window.py) · [Aceitação da v1](https://github.com/PedroLLOliveira/ade-desktop/issues/29)
+A [publicação da v1.0.0-rc.1](https://github.com/PedroLLOliveira/ade-desktop/actions/runs/51318391773) validou os pacotes Linux x64, Windows x64 e macOS ARM64 no commit `e7ed290cfc4413cb302e5b0f049d0693dc6f1ddc`. No Linux, extraímos o DEB com SHA-256 `ca1d5a7251c41101c3e6655485ccec7d9140c7158ffe96e9536238b784d78e6a` e executamos o [roteiro do Órbita](../tests/tutorial_window.py) em perfil temporário com WebKitGTK, Xvfb e Node 18.19.1. As oito etapas passaram, inclusive retomada, revisão e recuperação sem Node. As verificações interativas de Windows e macOS seguem no [roteiro nativo](homologacao-nativa.md).
