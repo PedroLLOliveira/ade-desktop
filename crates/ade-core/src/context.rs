@@ -206,6 +206,12 @@ impl Core {
                     .clone(),
             )
         };
+        if let Some(root) = profile.as_ref().and_then(|profile| profile.harness_root) {
+            ensure!(
+                root == request.root,
+                "O perfil do harness pertence a outra raiz."
+            );
+        }
         let environment = config.env(&request.environment)?;
         let policy = config.policy.clone();
         let runtime = agent.runtime.as_str();

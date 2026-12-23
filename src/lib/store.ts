@@ -10,6 +10,7 @@ import {
   cloneTask,
   describeDraft,
   hasTaskDraft,
+  harnessProfile,
   isComposerVisible,
   visibleAuxiliary,
   restoreWorkspaceDraft,
@@ -343,8 +344,9 @@ export async function persistLayout() {
   const { workspace, layout, editorPositions, tabs, page, navBack, navForward, focused, settingsTab } =
     get()
   if (!workspace) return
+  const { harnessBindings: _harnessBindings, ...savedLayout } = layout
   const data = {
-    ...layout,
+    ...savedLayout,
     editorPositions,
     page,
     navBack,
@@ -507,9 +509,21 @@ export async function refreshGit() {
   if (get().workspace?.id === workspace.id && get().layout.root === root) set({ git })
 }
 export function setRoot(root: number) {
-  if (!get().workspace?.roots[root]) return
-  layout({ root })
-  setTask({ root })
+  const state = get()
+  if (!state.workspace?.roots[root]) return
+  const binding = state.layout.harnessBindings?.[root]
+  const previous = state.layout.harnessBindings?.[state.task.root]
+  const environment =
+    state.task.environment === (previous?.environment || 'local')
+      ? binding?.environment || 'local'
+      : state.task.environment
+  const profile = harnessProfile(state.layout, root, state.task.profile || undefined)
+  const runtime =
+    !state.task.agent && state.task.runtime === (previous?.runtime || baseEmptyTask.runtime)
+      ? binding?.runtime || state.layout.defaults.runtime || baseEmptyTask.runtime
+      : state.task.runtime
+  layout({ root, environment })
+  setTask({ root, profile, runtime, environment })
   void refreshGit().catch(fail)
 }
 export function setEnvironment(environment: string) {
@@ -587,7 +601,14 @@ export async function activate(id: string, sample = false) {
   set({ loading: true, palette: undefined })
   try {
     const data = await call<Restored>('workspace', { workspace: id })
-    const options = { ...defaultLayout, ...data.layout }
+    const options = { ...defaultLayout, ...data.layout, harnessBindings: data.harnessBindings }
+    if (
+      options.defaults.profile &&
+      !data.config.profiles.some((profile) => profile.id === options.defaults.profile)
+    )
+      options.defaults = { ...options.defaults, profile: '' }
+    const harnessEnvironment = data.harnessBindings?.[options.root]?.environment
+    if (!data.layout?.environment && harnessEnvironment) options.environment = harnessEnvironment
     if (data.layout?.activeFlow === undefined && data.layout?.flowSelection?.batch) {
       options.activeFlow = data.layout.flowSelection.batch
     }

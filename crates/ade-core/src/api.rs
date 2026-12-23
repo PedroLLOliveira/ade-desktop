@@ -268,7 +268,7 @@ impl Core {
                 db.put("", "active", &w.id)?;
                 json!({"workspace":w,"layout":db.get::<Value>(ws,"layout")?,"config":db.config(ws)?,
                     "lab":db.get::<Value>(ws,"lab")?,"flows":db.get::<Value>(ws,"flows")?,
-                    "draft":db.get::<Value>(ws,"draft")?})
+                    "draft":db.get::<Value>(ws,"draft")?,"harnessBindings":crate::harness::bindings(&db.get(ws, "harness")?)})
             }
             "trustStatus" => json!(db.workspace(ws)?),
             "trust" => {
@@ -330,6 +330,7 @@ impl Core {
                 db.put(ws, key, &v["data"])?;
                 Value::Null
             }
+            "harnessPreview" | "harnessApply" | "harnessRemove" => self.harness(a, v)?,
             "saveConfig" | "validateConfig" => {
                 db.workspace(ws)?;
                 let config: Config = parse(&v["config"])?;

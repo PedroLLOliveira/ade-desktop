@@ -48,6 +48,7 @@ export interface Named {
   name: string
 }
 export interface Profile extends Named {
+  harnessRoot?: number
   instructions: string
   sources: Source[]
   checks: string[]
@@ -585,8 +586,15 @@ export interface EditorPosition {
   top: number
   left: number
 }
+export interface HarnessBinding {
+  profile: string
+  runtime: string
+  environment: string
+}
+
 export interface Layout {
   side: Side
+  harnessBindings?: Record<number, HarnessBinding>
   showSide: boolean
   sideWidth: number
   assistant: boolean
@@ -738,6 +746,7 @@ export interface Restored {
   lab: Lab | null
   flows: Workflow[] | null
   draft?: WorkspaceDraft | null
+  harnessBindings?: Record<number, HarnessBinding>
 }
 export interface Diagnostic extends Source {
   server: string

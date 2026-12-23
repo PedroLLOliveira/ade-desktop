@@ -29,6 +29,7 @@ import { Header, PaletteView, Rail, shortcuts, StatusBar } from './ui/Navigation
 import { Welcome } from './ui/Welcome'
 import { DraftsButton } from './ui/Drafts'
 import { OrbitaGuide } from './ui/OrbitaGuide'
+import { HarnessNotice } from './ui/Harness'
 import { Button, DraftConfirmDialog, InputPrompt, Resizer, Spinner, Toasts } from './ui/common'
 import Runs, { Assistant } from './ui/Runs'
 import Editor from './ui/Editor'
@@ -402,6 +403,7 @@ export default function App() {
           <Spinner />
         ) : ws ? (
           <>
+            <HarnessNotice key={ws.id} />
             <OrbitaGuide key={ws.id} />
             <Workbench key={ws.id} {...viewport} />
           </>

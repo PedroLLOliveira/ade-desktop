@@ -35,6 +35,7 @@ similar = "2"
 tokio-util = { version = "0.7", features = ["rt"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 which = "8"
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }

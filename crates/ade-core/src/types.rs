@@ -55,6 +55,8 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub instructions: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harness_root: Option<usize>,
     pub sources: Vec<Source>,
     pub checks: Vec<String>,
     pub required: Vec<String>,

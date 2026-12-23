@@ -702,7 +702,9 @@ export function Composer({ compact = false }: { compact?: boolean }) {
                   <span>Perfil</span>
                   <Select
                     value={task.profile}
-                    options={config.profiles}
+                    options={config.profiles.filter(
+                      (profile) => profile.harnessRoot === undefined || profile.harnessRoot === task.root,
+                    )}
                     onChange={(profile) => setTask({ ...protectedAccess, profile })}
                     empty="Sem perfil"
                     label="Perfil de engenharia"
