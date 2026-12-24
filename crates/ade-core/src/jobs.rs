@@ -560,7 +560,11 @@ impl Job {
                     let r = lock(&job.run);
                     (r.replayed_from.clone(), r.proposal_from.clone())
                 };
-                if let Some(id) = replayed_from {
+                if job.input.routing_only {
+                    let empty = job.dir.join("routing-base");
+                    fs::create_dir(&empty)?;
+                    Ok((snapshot::prepare(&empty, &job.dir, &Mode::Read)?, None))
+                } else if let Some(id) = replayed_from {
                     let base = snapshot::restore(
                         &job.root,
                         &job.dir,

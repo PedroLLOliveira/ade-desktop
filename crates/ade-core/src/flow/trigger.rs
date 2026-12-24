@@ -157,6 +157,6 @@ impl Core {
             commits,
             executors: current,
         };
-        self.start_flow(ws, &json!({"spec": spec}), Some((batch_id, origin)))
+        self.start_flow(ws, &json!({"spec": spec}), Some((batch_id, origin)), None)
     }
 }

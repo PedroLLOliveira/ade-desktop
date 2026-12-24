@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ade-cli"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 dependencies = [
  "ade-core",
  "anyhow",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "ade-core"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -51,7 +51,7 @@ dependencies = [
 
 [[package]]
 name = "ade-desktop"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 dependencies = [
  "ade-core",
  "serde_json",

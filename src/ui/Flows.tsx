@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Save,
   ShieldCheck,
+  Sparkles,
   Square,
   Trash2,
   Workflow as Graph,
@@ -70,6 +71,7 @@ import { Button, CheckList, Dialog, Field, IconButton, PageTitle, Select, Status
 import { TransferItems, transferLabels } from './Transfer'
 import { Combine } from './Review'
 import { FlowTriggers } from './FlowTriggers'
+import { FlowOrchestration } from './FlowOrchestration'
 import canteiro from '../../examples/orbita/.ade/flows/canteiro.json'
 
 function BrowserEditor({ plan, onChange }: { plan: BrowserPlan; onChange: (plan: BrowserPlan) => void }) {
@@ -1139,6 +1141,7 @@ export default function Flows() {
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<'new' | 'add' | 'run' | 'leave'>()
   const [working, setWorking] = useState(false)
+  const [orchestrating, setOrchestrating] = useState(false)
   const leaveAction = useRef<() => void>(undefined)
   const [index, pick] = useState(0)
   const [json, show] = useState<string>()
@@ -1336,10 +1339,13 @@ export default function Flows() {
       ...(step && batch?.taskId ? { taskId: batch.taskId } : {}),
       ...(step ? { id: batch?.id, step } : {}),
     })
-    choose(b.id)
+    monitor(b)
+  }
+  function monitor(batch: FlowBatch) {
+    choose(batch.id)
     edit(false)
-    layout({ activeFlow: b.id, flowSelection: { spec: b.spec.id, batch: b.id } })
-    store((rows) => (rows.some((a) => a.id === b.id) ? rows : [b, ...rows]))
+    layout({ activeFlow: batch.id, flowSelection: { spec: batch.spec.id, batch: batch.id } })
+    store((rows) => (rows.some((row) => row.id === batch.id) ? rows : [batch, ...rows]))
   }
   async function perform(action: () => Promise<void>) {
     if (working) return
@@ -1460,6 +1466,21 @@ export default function Flows() {
   const monitoring = !library && !!batch && !editing
   return (
     <section className="page">
+      {orchestrating && (
+        <FlowOrchestration
+          key={ws.id}
+          workspace={ws.id}
+          close={() => setOrchestrating(false)}
+          onStart={(batch) => {
+            setOrchestrating(false)
+            change(batch.spec)
+            setBaseline(batch.spec)
+            pick(0)
+            showLibrary(false)
+            monitor(batch)
+          }}
+        />
+      )}
       <input
         ref={fileInput}
         type="file"
@@ -1495,6 +1516,9 @@ export default function Flows() {
             )}
             {library ? (
               <>
+                <Button icon={Sparkles} onClick={() => setOrchestrating(true)}>
+                  Orquestrar tarefa
+                </Button>
                 <Button icon={Graph} onClick={cloneCanteiro}>
                   Clonar Canteiro de Obras
                 </Button>
