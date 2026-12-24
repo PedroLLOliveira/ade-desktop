@@ -36,18 +36,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: Linux x64
-            runner: ubuntu-24.04
-            artifact: linux-x64
-            command: package:linux
-            installer: target/release/bundle/deb/*.deb
-          - platform: Windows x64
-            runner: windows-2025
-            artifact: windows-x64
-            command: package:native
-            installer: target/release/bundle/nsis/*-setup.exe
           - platform: macOS ARM64
-            runner: macos-15
+            runner: macos-26
             artifact: macos-arm64
             command: package:native
             installer: target/release/bundle/dmg/*.dmg
