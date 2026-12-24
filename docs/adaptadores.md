@@ -56,7 +56,9 @@ Ao abrir uma raiz com um harness reconhecido, a ADE oferece **Revisar configura�
 
 O importador reconhece o contrato Stack Docs v1 em `.agents/project.yaml`, com a biblioteca em `.agents/shared` ou em um diretório de submódulo declarado em `stack_docs.path`. Ele resolve a herança dos perfis, carrega os recursos obrigatórios de cada rota e mantém a precedência das instruções locais. No formato genérico, reconhece `AGENTS.md` e instruções de Claude, Gemini e Copilot, instruções locais declaradas em `opencode.json`, regras Cursor declaradas como globais e arquivos `SKILL.md` nas pastas de skills locais. A importação usa instruções em texto e segue a confiança e as permissões já configuradas na ADE.
 
-Reabra a revisão quando a origem mudar. A atualização exige confirmação e conserva os itens modificados manualmente. Use **Remover importação** para retirar os perfis e fluxos ainda gerenciados pelo harness.
+Reabra a revisão quando a origem mudar. A ADE mostra a origem, a impressão digital do conteúdo importado e os documentos adicionados, alterados ou removidos. Em um workspace confiável, a prévia também registra o commit Git da origem, quando disponível. Arquivos com mudanças locais são identificados pela impressão do conteúdo lido.
+
+A atualização guarda a configuração anterior da raiz, incluindo perfis, fluxos, ambiente e runtime. Use **Restaurar revisão anterior** para alternar entre as duas configurações aplicadas. A ADE conserva edições manuais e avisa se algum ID estiver em conflito ou se o ambiente ou o runtime original estiver indisponível. A restauração atua sobre a configuração da ADE e pode ser usada mesmo com a origem indisponível. **Remover importação** retira os perfis e fluxos ainda gerenciados pelo harness e limpa seu histórico nessa raiz.
 
 ## Runtimes e provedores
 

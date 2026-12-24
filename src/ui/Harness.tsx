@@ -12,9 +12,21 @@ interface Preset {
   files: string[]
   mode: 'read' | 'isolated'
 }
-interface Review {
+interface Version {
+  fingerprint: string
+  commit?: string | null
+  source?: string | null
+}
+interface Versions {
+  activeVersion?: Version | null
+  rollback?: { version: Version; token: string } | null
+}
+interface Review extends Versions {
   status: 'new' | 'changed' | 'active'
   fingerprint: string
+  reviewToken: string
+  detectedVersion: Version
+  documentChanges?: Record<'added' | 'modified' | 'removed', string[]> | null
   binding?: HarnessBinding | null
   discovery: {
     name: string
@@ -26,7 +38,7 @@ interface Review {
     presets: Preset[]
   }
 }
-type Detection = Review | { status: 'missing' } | null
+type Detection = Review | (Versions & { status: 'missing'; problem?: string }) | null
 
 interface Applied {
   config: Config
@@ -80,26 +92,30 @@ export function HarnessNotice() {
     setOpened(true)
   }
 
-  async function save(remove: boolean) {
+  async function save(action: 'harnessApply' | 'harnessRemove' | 'harnessRestore') {
     setBusy(true)
     setAlert('')
     try {
-      const data = await call<Applied>(remove ? 'harnessRemove' : 'harnessApply', {
+      const data = await call<Applied>(action, {
         workspace,
         root,
-        ...(remove ? {} : { fingerprint: review?.fingerprint, environment, runtime }),
+        ...(action === 'harnessApply'
+          ? { fingerprint: review?.fingerprint, reviewToken: review?.reviewToken, environment, runtime }
+          : action === 'harnessRestore'
+            ? { restoreToken: detection?.rollback?.token }
+            : {}),
       })
       const state = get()
       if (state.workspace?.id !== workspace || state.layout.root !== root) return
       const previous = state.layout.harnessBindings?.[root]
       const binding = data.harnessBindings[root]
+      const removedProfile = (id?: string) =>
+        id?.startsWith(`harness-${root}-`) && !data.config.profiles.some((profile) => profile.id === id)
       set({ config: data.config, flows: data.flows })
       layout({
         harnessBindings: data.harnessBindings,
         ...(binding ? { environment: binding.environment } : {}),
-        ...(remove &&
-        state.layout.defaults.profile?.startsWith(`harness-${root}-`) &&
-        !data.config.profiles.some((p) => p.id === state.layout.defaults.profile)
+        ...(removedProfile(state.layout.defaults.profile)
           ? { defaults: { ...state.layout.defaults, profile: '' } }
           : {}),
       })
@@ -107,13 +123,13 @@ export function HarnessNotice() {
         setTask({
           ...(!state.task.profile ||
           state.task.profile === previous?.profile ||
-          (remove && !data.config.profiles.some((p) => p.id === state.task.profile))
+          removedProfile(state.task.profile)
             ? { profile: binding?.profile || '' }
             : {}),
           ...(binding
             ? {
                 environment: binding.environment,
-                ...(binding.runtime && !state.task.agent
+                ...(!state.task.agent && (binding.runtime || state.task.runtime === previous?.runtime)
                   ? { runtime: binding.runtime, model: '', provider: '' }
                   : {}),
               }
@@ -163,12 +179,17 @@ export function HarnessNotice() {
                 Verificar arquivos novamente
               </Button>
               {installed && (
-                <Button disabled={busy} onClick={() => void save(true)}>
+                <Button disabled={busy} onClick={() => void save('harnessRemove')}>
                   Remover importação
                 </Button>
               )}
+              {detection?.rollback && (
+                <Button disabled={busy} onClick={() => void save('harnessRestore')}>
+                  Restaurar revisão anterior
+                </Button>
+              )}
               {review && (
-                <Button className="primary" busy={busy} onClick={() => void save(false)}>
+                <Button className="primary" busy={busy} onClick={() => void save('harnessApply')}>
                   {status === 'new' ? 'Aplicar ao workspace' : 'Atualizar configuração'}
                 </Button>
               )}
@@ -176,7 +197,16 @@ export function HarnessNotice() {
           }
         >
           {error && <p role="alert">{error}</p>}
-          {status === 'missing' && <p>Os perfis importados continuam disponíveis até a remoção.</p>}
+          {detection?.status === 'missing' && (
+            <p>{detection.problem || 'Os perfis importados continuam disponíveis até a remoção.'}</p>
+          )}
+          {detection && (
+            <div className="stack">
+              <Revision label="Revisão aplicada" version={detection.activeVersion} />
+              <Revision label="Revisão anterior" version={detection.rollback?.version} />
+              <Revision label="Revisão detectada" version={review?.detectedVersion} />
+            </div>
+          )}
           {alert && <p role="alert">{alert}</p>}
           {review && (
             <div className="stack">
@@ -206,6 +236,41 @@ export function HarnessNotice() {
                   label="Runtime do harness"
                 />
               </Field>
+              {status === 'changed' && (
+                <section aria-label="Alterações do harness">
+                  <h3>Alterações desde a revisão aplicada</h3>
+                  {review.documentChanges ? (
+                    (['added', 'modified', 'removed'] as const).map((kind) => {
+                      const files = review.documentChanges?.[kind] || []
+                      if (!files.length) return null
+                      return (
+                        <div key={kind}>
+                          <b>
+                            {{ added: 'Adicionados', modified: 'Alterados', removed: 'Removidos' }[kind]}
+                          </b>
+                          <ul>
+                            {files.map((file) => (
+                              <li key={file}>{file}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    })
+                  ) : (
+                    <p>
+                      A revisão aplicada foi importada antes do inventário por arquivo. Confira os perfis e
+                      as instruções atuais.
+                    </p>
+                  )}
+                  {review.documentChanges &&
+                    !Object.values(review.documentChanges).some((files) => files.length) && (
+                      <p>
+                        O conteúdo dos arquivos listados é igual. Confira a revisão do catálogo e os perfis
+                        detectados.
+                      </p>
+                    )}
+                </section>
+              )}
               <h3>Perfis e modelos de fluxo</h3>
               <ul>
                 {review.discovery.presets.map((preset) => (
@@ -231,5 +296,21 @@ export function HarnessNotice() {
         </Dialog>
       )}
     </>
+  )
+}
+
+function Revision({ label, version }: { label: string; version?: Version | null }) {
+  if (!version) return null
+  return (
+    <div>
+      <b>{label}</b> · <code title={version.fingerprint}>{version.fingerprint.slice(0, 12)}</code>
+      {version.commit && (
+        <>
+          {' '}
+          · Git <code title={version.commit}>{version.commit.slice(0, 12)}</code>
+        </>
+      )}
+      {version.source && <div className="muted">{version.source}</div>}
+    </div>
   )
 }

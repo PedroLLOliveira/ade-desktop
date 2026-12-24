@@ -169,3 +169,93 @@ routes:
     assert_eq!(plan.presets[1].mode, "isolated");
     Ok(())
 }
+
+#[tokio::test]
+async fn reviews_and_restores_harness_revisions_without_the_source() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let root = tempfile::tempdir()?;
+    let dir = root.path();
+    let commit = |message| -> Result<String> {
+        git::run(dir, &["add", "-A"])?;
+        git::run(
+            dir,
+            &[
+                "-c",
+                "user.name=ADE",
+                "-c",
+                "user.email=ade@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                message,
+            ],
+        )?;
+        git::head(dir).context("Commit ausente")
+    };
+    git::run(dir, &["init", "-q"])?;
+    put(dir, "AGENTS.md", "Primeira revisão")?;
+    put(dir, ".claude/skills/release/SKILL.md", "Preparar release")?;
+    let first_commit = commit("Primeira revisão")?;
+
+    let core = Core::silent(home.path())?;
+    let workspace = core.dispatch("open", json!({"roots":[dir]})).await?["id"].clone();
+    core.dispatch("trust", json!({"workspace": workspace, "trusted": true}))
+        .await?;
+    let preview = || core.dispatch("harnessPreview", json!({"workspace": workspace}));
+    let apply = |review: &Value, runtime: &str| {
+        core.dispatch(
+            "harnessApply",
+            json!({
+                "workspace": workspace, "environment": "local", "runtime": runtime,
+                "fingerprint": review["fingerprint"], "reviewToken": review["reviewToken"],
+            }),
+        )
+    };
+    let first_review = preview().await?;
+    assert_eq!(first_review["detectedVersion"]["commit"], first_commit);
+    let first = apply(&first_review, "codex").await?;
+    assert_eq!(preview().await?["status"], "active");
+
+    put(dir, "AGENTS.md", "Segunda revisão")?;
+    put(dir, ".claude/skills/verify/SKILL.md", "Verificar entrega")?;
+    fs::remove_file(dir.join(".claude/skills/release/SKILL.md"))?;
+    let second_commit = commit("Segunda revisão")?;
+    let stale = preview().await?;
+    assert_eq!(stale["status"], "changed");
+    assert_eq!(stale["activeVersion"]["commit"], first_commit);
+    assert_eq!(stale["detectedVersion"]["commit"], second_commit);
+    assert_eq!(
+        stale["documentChanges"],
+        json!({"added":[".claude/skills/verify/SKILL.md"],"modified":["AGENTS.md"],
+               "removed":[".claude/skills/release/SKILL.md"]}),
+    );
+    put(dir, "README.md", "Documentação")?;
+    let third_commit = commit("Documentação")?;
+    let second_review = preview().await?;
+    assert_eq!(second_review["fingerprint"], stale["fingerprint"]);
+    assert_eq!(second_review["detectedVersion"]["commit"], third_commit);
+    assert!(apply(&stale, "claude").await.is_err());
+    let second = apply(&second_review, "claude").await?;
+    apply(&second_review, "claude").await?;
+
+    fs::remove_file(dir.join("AGENTS.md"))?;
+    fs::remove_dir_all(dir.join(".claude"))?;
+    let archived = preview().await?;
+    assert_eq!(archived["status"], "missing");
+    assert_eq!(archived["rollback"]["version"]["commit"], first_commit);
+    let restore = |review: &Value| {
+        core.dispatch(
+            "harnessRestore",
+            json!({
+                "workspace": workspace, "restoreToken": review["rollback"]["token"],
+            }),
+        )
+    };
+    let restored = restore(&archived).await?;
+    assert_eq!(restored, first);
+    assert!(restore(&archived).await.is_err());
+    assert_eq!(restore(&preview().await?).await?, second);
+    assert!(!dir.join("AGENTS.md").exists());
+    Ok(())
+}
