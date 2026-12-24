@@ -1403,7 +1403,8 @@ async fn purge_preview_preserves_pins_checkpoints_and_other_workspaces() -> Resu
     let pinned = core.start(s.request("a"))?;
     let archived = core.start(s.request("b"))?;
     for run in [&pinned, &archived] {
-        assert_eq!(s.wait(&run.id).await?.status, "completed");
+        let result = s.wait(&run.id).await?;
+        assert_eq!(result.status, "completed", "{:?}", result.error);
     }
     let transferred = core.start(Request {
         previous: pinned.id.clone(),
