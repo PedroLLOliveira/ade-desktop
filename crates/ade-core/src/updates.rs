@@ -93,8 +93,12 @@ async fn read(client: &Client, url: String, cap: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn latest(releases: &Value, preview: bool) -> Result<(Version, &Value)> {
-    releases
+fn latest<'a>(
+    releases: &'a Value,
+    preview: bool,
+    recovery: Option<(&Version, &str)>,
+) -> Result<Option<(Version, &'a Value)>> {
+    Ok(releases
         .as_array()
         .context("Catálogo do GitHub inválido.")?
         .iter()
@@ -114,10 +118,26 @@ fn latest(releases: &Value, preview: bool) -> Result<(Version, &Value)> {
                     return None;
                 }
             }
+            if let Some((installed, suffix)) = recovery {
+                if &v >= installed {
+                    return None;
+                }
+                let assets = release["assets"].as_array()?;
+                let contains = |name: &str| assets.iter().any(|item| item["name"] == name);
+                if !contains("distribution.json")
+                    || !contains("SHA256SUMS")
+                    || !assets.iter().any(|item| {
+                        item["name"]
+                            .as_str()
+                            .is_some_and(|name| name.ends_with(suffix))
+                    })
+                {
+                    return None;
+                }
+            }
             Some((v, release))
         })
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .context("Nenhuma versão publicada para o canal escolhido.")
+        .max_by(|a, b| a.0.cmp(&b.0)))
 }
 
 fn asset<'a>(release: &'a Value, name: &str, limit: u64) -> Result<(&'a str, u64)> {
@@ -217,9 +237,9 @@ fn validate(
     }))
 }
 
-async fn check(client: &Client, preview: bool, current: &Version) -> Result<Value> {
-    let (platform, _) = destination()?;
-    let releases: Value = if preview {
+async fn check(client: &Client, preview: bool, recovery: bool, current: &Version) -> Result<Value> {
+    let (platform, suffix) = destination()?;
+    let releases: Value = if preview || recovery {
         serde_json::from_slice(
             &read(client, format!("{API}/releases?per_page=30"), 4 * MIB).await?,
         )?
@@ -229,9 +249,14 @@ async fn check(client: &Client, preview: bool, current: &Version) -> Result<Valu
         )?;
         json!([stable])
     };
-    let (version, release) = latest(&releases, preview)?;
-    let mut result = json!({"current": current.to_string(), "latest": version.to_string(), "platform": platform});
-    if &version <= current {
+    let selected = latest(&releases, preview, recovery.then_some((current, suffix)))?;
+    let mut result = json!({"current": current.to_string(), "platform": platform});
+    let Some((version, release)) = selected else {
+        ensure!(recovery, "Nenhuma versão publicada para o canal escolhido.");
+        return Ok(result);
+    };
+    result["latest"] = json!(version.to_string());
+    if !recovery && &version <= current {
         return Ok(result);
     }
     let tag = format!("v{version}");
@@ -242,7 +267,12 @@ async fn check(client: &Client, preview: bool, current: &Version) -> Result<Valu
     )?;
     let reference = serde_json::from_slice(&tag_info).context("Tag inválida.")?;
     let update = validate(release, &version, &reference, &manifest, &sums)?;
-    result["review"] = json!(sha(&serde_json::to_vec(&(preview, &update))?));
+    result["review"] = json!(sha(&serde_json::to_vec(&(
+        preview,
+        recovery,
+        current.to_string(),
+        &update
+    ))?));
     result["update"] = update;
     Ok(result)
 }
@@ -332,11 +362,15 @@ pub(super) async fn handle(action: &str, params: &Value) -> Result<Value> {
     }
     let client = client()?;
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
-    let result = check(&client, preview, &current).await?;
+    let result = check(&client, preview, params["recovery"] == true, &current).await?;
     if action == "updateCheck" {
         return Ok(result);
     }
-    let update = approved(params, &result)?;
+    download(&client, params, &result).await
+}
+
+async fn download(client: &Client, params: &Value, result: &Value) -> Result<Value> {
+    let update = approved(params, result)?;
     let dir = Path::new(
         params["directory"]
             .as_str()
@@ -350,7 +384,7 @@ pub(super) async fn handle(action: &str, params: &Value) -> Result<Value> {
     let name = update["name"].as_str().context(CHANGED)?;
     let size = update["size"].as_u64().context(CHANGED)?;
     let version = update["version"].as_str().context(CHANGED)?;
-    let response = request(&client, format!("{DOWNLOAD}/v{version}/{name}"), size).await?;
+    let response = request(client, format!("{DOWNLOAD}/v{version}/{name}"), size).await?;
     save(response, &dir, update).await
 }
 
@@ -376,8 +410,18 @@ mod tests {
                 .unwrap()
                 .push(json!({"tag_name":tag, "draft":draft,"prerelease":pre}));
         }
-        assert_eq!(latest(&catalog, true).unwrap().0.to_string(), "1.1.0-rc.10");
-        assert_eq!(latest(&catalog, false).unwrap().0.to_string(), "1.0.11");
+        assert_eq!(
+            latest(&catalog, true, None).unwrap().unwrap().0.to_string(),
+            "1.1.0-rc.10"
+        );
+        assert_eq!(
+            latest(&catalog, false, None)
+                .unwrap()
+                .unwrap()
+                .0
+                .to_string(),
+            "1.0.11"
+        );
         let result = json!({"review": "v2", "update": {"name":"ADE"}});
         let mut approval = json!({"review":"v1", "confirm":true});
         assert!(approved(&approval, &result).is_err());
@@ -399,6 +443,33 @@ mod tests {
                 .parse()
                 .unwrap()
         ));
+    }
+
+    #[test]
+    fn recovery_requires_an_older_release_in_the_channel_with_the_platform_assets() -> Result<()> {
+        let assets =
+            json!([{"name":"distribution.json"},{"name":"SHA256SUMS"},{"name":"ADE_amd64.deb"}]);
+        let release = |tag: &str, pre: bool, draft: bool, assets: &Value| json!({"tag_name":tag,"prerelease":pre,"draft":draft,"assets":assets});
+        let releases = json!([
+            release("v1.5.0", false, false, &assets),
+            release("v1.4.0", false, false, &assets),
+            release("v1.3.0", false, true, &assets),
+            release("v1.2.5", false, false, &json!([{"name":"ADE_amd64.deb"}])),
+            release("v1.2.0-rc.3", true, false, &assets),
+            release("v1.1.0", false, false, &assets),
+        ]);
+        let current = Version::new(1, 4, 0);
+        let earlier = Some((&current, "amd64.deb"));
+        assert_eq!(
+            latest(&releases, true, earlier)?.unwrap().0.to_string(),
+            "1.2.0-rc.3"
+        );
+        assert_eq!(
+            latest(&releases, false, earlier)?.unwrap().0.to_string(),
+            "1.1.0"
+        );
+        assert!(latest(&releases, true, Some((&current, "arm64.dmg")))?.is_none());
+        Ok(())
     }
 
     #[test]
@@ -486,7 +557,7 @@ mod tests {
     #[ignore = "uses the official public GitHub release, without credentials"]
     async fn published_installer() -> Result<()> {
         let http = client()?;
-        let release = check(&http, true, &Version::new(0, 5, 0)).await?;
+        let release = check(&http, true, false, &Version::new(0, 5, 0)).await?;
         let update = &release["update"];
         let dir = tempfile::tempdir()?;
         let version = update["version"].as_str().context("Versão ausente")?;
@@ -499,6 +570,28 @@ mod tests {
             update["sha256"]
         );
         println!("OK {name} {}", update["commit"]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads an earlier installer from the official public GitHub release"]
+    async fn published_recovery_installer() -> Result<()> {
+        let http = client()?;
+        let current = Version::parse("1.0.0-rc.2")?;
+        let release = check(&http, true, true, &current).await?;
+        let dir = tempfile::tempdir()?;
+        let downloaded = download(
+            &http,
+            &json!({
+                "confirm": true,
+                "review": release["review"], "directory": dir.path(),
+            }),
+            &release,
+        )
+        .await?;
+        assert_eq!(release["update"]["version"], "1.0.0-rc.1");
+        assert_eq!(downloaded["sha256"], release["update"]["sha256"]);
+        println!("OK recuperação {}", release["update"]["name"]);
         Ok(())
     }
 }

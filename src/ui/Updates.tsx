@@ -4,7 +4,7 @@ import { call, describe, pickFolders } from '../lib/bridge'
 import { Button, Dialog, Field, Select } from './common'
 
 interface Release {
-  latest: string
+  latest?: string
   platform: string
   review?: string
   update?: {
@@ -30,6 +30,7 @@ export default function Updates({ version, close }: { version: string; close: ()
     return channels.some((c) => c.id === saved) ? saved! : version.includes('-') ? 'preview' : 'stable'
   })
   const [release, show] = useState<Release>()
+  const [recovery, setRecovery] = useState(false)
   const [busy, working] = useState<'check' | 'download'>()
   const [error, fail] = useState('')
   const [file, saved] = useState('')
@@ -45,7 +46,7 @@ export default function Updates({ version, close }: { version: string; close: ()
     working('check')
     reset()
     try {
-      show(await call<Release>('updateCheck', { channel }))
+      show(await call<Release>('updateCheck', { channel, recovery }))
     } catch (error) {
       fail(describe(error))
     } finally {
@@ -62,6 +63,7 @@ export default function Updates({ version, close }: { version: string; close: ()
       if (!directory) return
       const result = await call<{ file: string }>('updateDownload', {
         channel,
+        recovery,
         review: release.review,
         directory,
         confirm: true,
@@ -104,7 +106,7 @@ export default function Updates({ version, close }: { version: string; close: ()
                 icon={RefreshCw}
                 onClick={() => void check()}
               >
-                Consultar versões
+                {recovery ? 'Consultar versão anterior' : 'Consultar versões'}
               </Button>
             ))}
         </>
@@ -133,6 +135,24 @@ export default function Updates({ version, close }: { version: string; close: ()
         </p>
       ) : (
         <>
+          <label>
+            <input
+              type="checkbox"
+              checked={recovery}
+              disabled={!!busy}
+              onChange={(event) => {
+                setRecovery(event.currentTarget.checked)
+                reset()
+              }}
+            />{' '}
+            Buscar instalador de uma versão anterior
+          </label>
+          {recovery && (
+            <p>
+              Para recuperar a instalação, prepare uma cópia do perfil de antes da atualização. Guarde o
+              perfil atual em outra pasta.
+            </p>
+          )}
           {!update && (
             <p>
               Ao consultar, a ADE acessa as versões públicas de PedroLLOliveira/ade-desktop no GitHub. A
@@ -142,8 +162,14 @@ export default function Updates({ version, close }: { version: string; close: ()
           {busy === 'check' && <p role="status">Consultando versões…</p>}
           {release && !update && (
             <p role="status">
-              Nenhuma versão mais recente neste canal. Última publicação disponível{' '}
-              <strong>{release.latest}</strong>.
+              {recovery ? (
+                'Nenhum instalador anterior com manifesto para esta plataforma nas últimas 30 publicações do canal.'
+              ) : (
+                <>
+                  Nenhuma versão mais recente neste canal. Última publicação disponível{' '}
+                  <strong>{release.latest}</strong>.
+                </>
+              )}
             </p>
           )}
           {update && (
