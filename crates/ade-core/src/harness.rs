@@ -699,14 +699,10 @@ impl Core {
         let review_token = sha(&serde_json::to_vec(&(&fingerprint, &revision))?);
         if preview {
             let current_revision = active.and_then(|entry| entry.revision.as_ref());
-            let revision_changed = current_revision
-                .and_then(|old| old.commit.as_ref().zip(revision.commit.as_ref()))
-                .is_some_and(|(old, new)| old != new);
             let status = match active {
                 None => "new",
                 Some(entry)
                     if entry.fingerprint == fingerprint
-                        && !revision_changed
                         && self
                             .0
                             .db

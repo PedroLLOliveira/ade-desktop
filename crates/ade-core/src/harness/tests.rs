@@ -238,6 +238,15 @@ async fn reviews_and_restores_harness_revisions_without_the_source() -> Result<(
     assert!(apply(&stale, "claude").await.is_err());
     let second = apply(&second_review, "claude").await?;
     apply(&second_review, "claude").await?;
+    put(
+        dir,
+        "README.md",
+        "Documento fora do harness com outra revisão",
+    )?;
+    commit("Outra mudança fora do harness")?;
+    let current = preview().await?;
+    assert_eq!(current["status"], "active");
+    assert_eq!(current["activeVersion"]["commit"], third_commit);
 
     fs::remove_file(dir.join("AGENTS.md"))?;
     fs::remove_dir_all(dir.join(".claude"))?;
