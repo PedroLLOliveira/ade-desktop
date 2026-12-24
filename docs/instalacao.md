@@ -43,6 +43,8 @@ Na v1.0.0-rc.1, abra **Versão e atualizações** na barra inferior. Na tela ini
 
 Em uma instalação gerenciada, escolha **Gerenciado pela organização**. Essa opção mantém a consulta e a instalação a cargo do gerenciador de pacotes ou da equipe responsável.
 
+Para recuperar uma instalação, marque **Buscar instalador de uma versão anterior** e clique em **Consultar versão anterior**. A ADE procura nas últimas 30 publicações pelo instalador anterior mais recente do canal escolhido para a plataforma atual, com manifesto e lista de hashes. Revise as notas e baixe o pacote. Depois, siga o procedimento de recuperação abaixo com uma cópia do perfil anterior à atualização. Para pacotes antigos sem os manifestos, use a publicação oficial correspondente e confira os hashes publicados.
+
 ## Atualizar e remover
 
 Feche a ADE antes de instalar outra versão. Guarde uma cópia dos seus projetos e siga o procedimento de backup descrito nas notas da versão instalada antes de trocar de versão. Use o novo DEB ou NSIS para atualizar pelo respectivo instalador. No macOS, copie o novo bundle de acordo com a instrução da versão. Reabra o mesmo workspace e confira o histórico e os arquivos antes de remover qualquer backup.
