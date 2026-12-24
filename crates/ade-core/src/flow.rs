@@ -74,6 +74,11 @@ struct Spec {
     steps: Vec<Step>,
 }
 
+pub(crate) fn validate_harness_flow(value: &Value) -> Result<()> {
+    order(&parse_spec(value)?)?;
+    Ok(())
+}
+
 fn parse_spec(value: &Value) -> Result<Spec> {
     parse(value).context("Especificação inválida. Confira os campos e a versão do fluxo")
 }

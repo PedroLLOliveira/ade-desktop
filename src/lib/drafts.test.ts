@@ -836,6 +836,30 @@ it('keeps saved panels intact when a compact viewport shows only the selected au
   expect(visibleAuxiliary({ ...options, assistant: false }, 1000).sidebar).toBe(true)
 })
 
+it('usa o perfil e runtime do harness na raiz selecionada, preservando agentes explícitos', () => {
+  const layout = makeLayout({
+    root: 1,
+    defaults: { profile: 'harness-0-project', runtime: 'claude', model: 'modelo-anterior' },
+    harnessBindings: {
+      0: { profile: 'harness-0-project', runtime: 'claude', environment: 'local' },
+      1: { profile: 'harness-1-project', runtime: 'codex', environment: 'local' },
+    },
+  })
+  expect(baselineTask(wsA.id, layout)).toMatchObject({
+    root: 1,
+    profile: 'harness-1-project',
+    runtime: 'codex',
+    model: '',
+  })
+  expect(
+    baselineTask(wsA.id, { ...layout, defaults: { ...layout.defaults, agent: 'manual' } }),
+  ).toMatchObject({
+    agent: 'manual',
+    runtime: 'claude',
+    model: 'modelo-anterior',
+  })
+})
+
 it('restaura o vínculo do GitHub junto com o texto editável da tarefa', () => {
   const layout = makeLayout()
   const githubUrl = 'https://github.com/owner/repo/issues/49'

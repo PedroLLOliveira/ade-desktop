@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -603,6 +603,89 @@ impl Store {
         )?;
         Ok(())
     }
+    pub(crate) fn install_harness(
+        &self,
+        ws: &str,
+        root: usize,
+        install: Option<crate::harness::Installed>,
+    ) -> Result<Value> {
+        let mut db = self.db();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        fn read<T: DeserializeOwned + Default>(
+            tx: &rusqlite::Transaction<'_>,
+            workspace: &str,
+            key: &str,
+        ) -> Result<T> {
+            let raw: Option<String> = tx
+                .query_row(
+                    "SELECT data FROM state WHERE workspace=?1 AND key=?2",
+                    [workspace, key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(match raw {
+                Some(raw) => serde_json::from_str(&raw)?,
+                None => T::default(),
+            })
+        }
+        fn replace(current: &mut Vec<Value>, previous: &[Value], incoming: &[Value]) -> Result<()> {
+            current.retain(|item| !previous.contains(item));
+            for item in incoming {
+                ensure!(
+                    !current.iter().any(|saved| saved["id"] == item["id"]),
+                    "O item {} foi editado localmente ou já existe. Preserve-o com outro ID antes de atualizar o harness.",
+                    item["id"].as_str().unwrap_or_default()
+                );
+                current.push(item.clone());
+            }
+            Ok(())
+        }
+        let mut installed: BTreeMap<usize, crate::harness::Installed> = read(&tx, ws, "harness")?;
+        let mut config: Config = read(&tx, ws, "config")?;
+        let mut profiles: Vec<Value> = serde_json::from_value(json!(config.profiles))?;
+        let mut flows: Vec<Value> =
+            read::<Option<Vec<Value>>>(&tx, ws, "flows")?.unwrap_or_default();
+        let previous = installed.remove(&root);
+        if let Some(next) = &install {
+            config.env(&next.binding.environment)?;
+        }
+        replace(
+            &mut profiles,
+            previous
+                .as_ref()
+                .map_or(&[], |item| item.profiles.as_slice()),
+            install
+                .as_ref()
+                .map_or(&[], |item| item.profiles.as_slice()),
+        )?;
+        replace(
+            &mut flows,
+            previous.as_ref().map_or(&[], |item| item.flows.as_slice()),
+            install.as_ref().map_or(&[], |item| item.flows.as_slice()),
+        )?;
+        if let Some(install) = install {
+            installed.insert(root, install);
+        }
+        config.profiles = serde_json::from_value(json!(profiles))?;
+        config.validate()?;
+        for (key, data) in [
+            ("config", json!(config)),
+            ("flows", json!(flows)),
+            ("harness", json!(installed)),
+        ] {
+            let raw = serde_json::to_string(&data)?;
+            ensure!(raw.len() < 16 * 1024 * 1024, "Estado muito grande");
+            tx.execute(
+                "INSERT OR REPLACE INTO state VALUES(?1,?2,?3)",
+                params![ws, key, raw],
+            )?;
+        }
+        tx.commit()?;
+        Ok(
+            json!({"config": config, "flows": flows, "harnessBindings": crate::harness::bindings(&installed)}),
+        )
+    }
+
     pub fn config(&self, id: &str) -> Result<Config> {
         self.get(id, "config")
     }

@@ -48,7 +48,15 @@ Com o perfil **Contrato da equipe**, o arquivo `docs/contrato.md` deve existir n
 
 ### Documentos e skills
 
-O seletor **Localizar skills** procura arquivos `SKILL.md` nas raízes. Selecione fontes pontuais para anexar. A prévia mostra o texto e sua versão. Um repositório de regras pode ser uma raiz adicional e servir vários perfis. Escolha o índice correto em `root`. Um diretório como `stack-docs` pode fornecer documentos selecionados. Não há conversão automática de sua estrutura interna ou execução dos scripts ali contidos.
+O seletor **Localizar skills** procura arquivos `SKILL.md` nas raízes. Selecione fontes pontuais para anexar. A prévia mostra o texto e sua versão. Um repositório de regras pode ser uma raiz adicional e servir vários perfis. Escolha o índice correto em `root`. Um diretório de regras também pode fornecer documentos selecionados.
+
+### Harness do projeto
+
+Ao abrir uma raiz com um harness reconhecido, a ADE oferece **Revisar configuração**. A prévia mostra a origem, as instruções usadas, os perfis e as rotas. Escolha um ambiente e um runtime já configurados e aplique. O perfil da raiz fica disponível na nova tarefa. Cada rota ou skill importada ganha um modelo de fluxo com uma etapa editável e o contexto selecionado.
+
+O importador reconhece o contrato Stack Docs v1 em `.agents/project.yaml`, com a biblioteca em `.agents/shared` ou em um diretório de submódulo declarado em `stack_docs.path`. Ele resolve a herança dos perfis, carrega os recursos obrigatórios de cada rota e mantém a precedência das instruções locais. No formato genérico, reconhece `AGENTS.md` e instruções de Claude, Gemini e Copilot, instruções locais declaradas em `opencode.json`, regras Cursor declaradas como globais e arquivos `SKILL.md` nas pastas de skills locais. A importação usa instruções em texto e segue a confiança e as permissões já configuradas na ADE.
+
+Reabra a revisão quando a origem mudar. A atualização exige confirmação e conserva os itens modificados manualmente. Use **Remover importação** para retirar os perfis e fluxos ainda gerenciados pelo harness.
 
 ## Runtimes e provedores
 

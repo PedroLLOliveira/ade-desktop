@@ -51,10 +51,21 @@ function normalizeSource(source: Source): Source {
   }
 }
 
+export function harnessProfile(layout: Layout, root = layout.root, profile = layout.defaults.profile) {
+  if (profile && (!/^harness-\d+-/.test(profile) || profile.startsWith(`harness-${root}-`))) return profile
+  return layout.harnessBindings?.[root]?.profile || ''
+}
+
 export function baselineTask(workspace: string, layout: Layout): TaskRequest {
+  const binding = layout.harnessBindings?.[layout.root]
+  const configuredRuntime = layout.defaults.runtime || baseEmptyTask.runtime
+  const runtime = (!layout.defaults.agent && binding?.runtime) || configuredRuntime
   return {
     ...baseEmptyTask,
     ...layout.defaults,
+    profile: harnessProfile(layout),
+    runtime,
+    ...(runtime !== configuredRuntime ? { model: '', provider: '' } : {}),
     workspace,
     root: layout.root,
     environment: layout.environment,

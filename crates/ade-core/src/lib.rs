@@ -10,6 +10,7 @@ mod files;
 mod flow;
 mod git;
 mod github;
+mod harness;
 mod history;
 mod index;
 mod integrate;
