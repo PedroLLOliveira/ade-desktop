@@ -76,7 +76,11 @@ impl Core {
         timeout: Option<u64>,
         cost: Option<f64>,
     ) -> Result<Input> {
-        self.compose_options(request, &[], tools, timeout, cost)
+        self.compose_options(request, &[], tools, timeout, cost, false)
+    }
+
+    pub(crate) fn compose_routing(&self, request: Request) -> Result<Input> {
+        self.compose_options(request, &[], Some(&[]), Some(120), None, true)
     }
 
     pub(crate) async fn compose_async(&self, request: Request) -> Result<Input> {
@@ -142,7 +146,7 @@ impl Core {
         request: Request,
         attachments: &[Document],
     ) -> Result<Input> {
-        self.compose_options(request, attachments, None, None, None)
+        self.compose_options(request, attachments, None, None, None, false)
     }
 
     fn compose_options(
@@ -152,6 +156,7 @@ impl Core {
         requested_tools: Option<&[String]>,
         timeout: Option<u64>,
         cost: Option<f64>,
+        routing_only: bool,
     ) -> Result<Input> {
         validate_intent(&request)?;
         let gate = self.trust_lock(&request.workspace)?;
@@ -199,6 +204,11 @@ impl Core {
         }
         if let Some(cost) = cost {
             agent.max_cost = Some(agent.max_cost.map_or(cost, |max| max.min(cost)));
+        }
+        if routing_only {
+            agent.sources.clear();
+            agent.delegates.clear();
+            agent.turns = 1;
         }
         let profile = if request.profile.is_empty() {
             None
@@ -830,6 +840,7 @@ impl Core {
         ensure!(composed.len() <= 2 * 1024 * 1024, "Contexto acima de 2 MiB");
         let mut input = Input {
             trust_epoch: ws.trust_epoch,
+            routing_only,
             request,
             agent,
             environment,

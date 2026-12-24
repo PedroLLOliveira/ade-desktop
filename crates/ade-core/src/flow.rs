@@ -1,3 +1,4 @@
+mod orchestration;
 mod trigger;
 
 use crate::{
@@ -277,6 +278,7 @@ impl Launch {
     fn preview(&self, core: &Core, ws: &str) -> Result<(Value, BTreeMap<String, String>)> {
         let mut steps = Vec::new();
         let mut hashes = BTreeMap::new();
+        let workspace = core.0.db.workspace(ws)?;
         for step in &self.spec.steps {
             let input = core.flow_input(
                 step,
@@ -288,10 +290,14 @@ impl Launch {
                 "id": step.id,
                 "agent": input.agent.name,
                 "runtime": input.agent.runtime,
+                "model": input.agent.model,
+                "provider": input.provider.as_ref().map(|provider| &provider.name),
                 "environment": input.environment.name,
+                "rootPath": workspace.roots.get(input.request.root),
                 "mode": input.request.mode,
                 "handoff": input.request.handoff,
                 "tools": input.tools,
+                "checks": input.profile.as_ref().map(|profile| &profile.checks),
                 "capabilities": input.capabilities,
                 "policy": input.policy,
                 "blocked": input.blocked,
@@ -1329,7 +1335,7 @@ impl Core {
             "flowTriggerSave" | "flowTriggerList" | "flowTriggerRevoke" | "flowTrigger" => {
                 self.flow_trigger(action, v)
             }
-            "flowStart" => self.start_flow(ws, v, None),
+            "flowStart" => self.start_flow(ws, v, None, None),
             _ => bail!("Comando de fluxo inválido"),
         }
     }
@@ -1338,19 +1344,26 @@ impl Core {
         ws: &str,
         v: &Value,
         origin: Option<(String, trigger::Event)>,
+        orchestration: Option<(&str, &str)>,
     ) -> Result<Value> {
         let _guard = lock(&self.0.flow_guard);
         let gate = self.trust_lock(ws)?;
         gate.lock_shared()?;
         let _retention = self.retention_lock(ws)?;
         self.0.db.workspace(ws)?.require_trust()?;
+        if let Some((id, _)) = orchestration
+            && let Some(batch) = self.0.db.get::<Option<Batch>>(ws, &format!("flow:{id}"))?
+        {
+            return Ok(json!(batch));
+        }
         let launch = self.flow_launch(ws, v)?;
-        let confirmed_inputs = if string(v, "specId").is_empty() {
-            BTreeMap::new()
-        } else {
+        let token = orchestration
+            .map(|(_, token)| token)
+            .or_else(|| (!string(v, "specId").is_empty()).then(|| string(v, "token")));
+        let confirmed_inputs = if let Some(token) = token {
             let (preview, hashes) = launch.preview(self, ws)?;
             ensure!(
-                preview["token"].as_str() == Some(string(v, "token")),
+                preview["token"].as_str() == Some(token),
                 "O fluxo ou o contexto mudou. Confira uma nova prévia."
             );
             ensure!(
@@ -1362,6 +1375,8 @@ impl Core {
                 "Resolva os bloqueios da prévia antes de executar o fluxo"
             );
             hashes
+        } else {
+            BTreeMap::new()
         };
         let Launch {
             spec,
@@ -1378,9 +1393,9 @@ impl Core {
         if let Some(event) = &trigger {
             self.check_trigger_available(ws, &event.id, previous.as_ref().map(|b| b.id.as_str()))?;
         }
-        let batch_id = origin
-            .as_ref()
-            .map(|(id, _)| id.clone())
+        let batch_id = orchestration
+            .map(|(id, _)| id.to_owned())
+            .or_else(|| origin.as_ref().map(|(id, _)| id.clone()))
             .unwrap_or_else(uid);
         let task_id = task_id.or_else(|| Some(batch_id.clone()));
         let mut executors = if spec.version >= 2 || spec.max_cost.is_some() {

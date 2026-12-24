@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   TriangleAlert,
   X,
 } from 'lucide-react'
@@ -57,6 +58,7 @@ import type {
   TaskRequest,
 } from '../lib/types'
 import { FlowLaunch } from './FlowLaunch'
+import { FlowOrchestration } from './FlowOrchestration'
 import { GitHubImport } from './GitHubImport'
 import { ProjectTrust } from './ProjectTrust'
 import { ProposalDecisionDialog } from './ProposalDialog'
@@ -305,6 +307,7 @@ export function Composer({ compact = false }: { compact?: boolean }) {
   const [previewOpen, openPreview] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const [githubOpen, showGitHub] = useState(false)
+  const [orchestrating, setOrchestrating] = useState(false)
   const draftIntent = task.intent ?? (task.excerpt || task.mode !== 'read' ? 'implement' : 'ask')
   const intent = draftIntent === 'flow' && (!hasSavedFlows || task.githubUrl) ? 'ask' : draftIntent
   const flow = intent === 'flow'
@@ -654,6 +657,24 @@ export function Composer({ compact = false }: { compact?: boolean }) {
               </div>
             ) : (
               <div className="row wrap composer-submit">
+                {hasSavedFlows &&
+                  !task.excerpt &&
+                  !task.previous &&
+                  !task.githubUrl &&
+                  !task.sources.length &&
+                  !task.inputs.length &&
+                  !task.proposalFrom &&
+                  !!task.prompt.trim() && (
+                    <Button
+                      className="flat small"
+                      icon={Sparkles}
+                      title="Orquestrar tarefa"
+                      disabled={busy}
+                      onClick={() => setOrchestrating(true)}
+                    >
+                      <span className="sr-only">Orquestrar tarefa</span>
+                    </Button>
+                  )}
                 {!!task.prompt.trim() && (
                   <Button
                     className="flat small"
@@ -918,6 +939,20 @@ export function Composer({ compact = false }: { compact?: boolean }) {
             Os documentos são relidos ao iniciar. O snapshot da execução registra o conteúdo usado.
           </small>
         </Dialog>
+      )}
+      {orchestrating && (
+        <FlowOrchestration
+          key={workspace.id}
+          workspace={workspace.id}
+          initialObjective={task.prompt}
+          root={task.root}
+          close={() => setOrchestrating(false)}
+          onStart={(batch) => {
+            setOrchestrating(false)
+            layout({ activeFlow: batch.id, flowSelection: { spec: batch.spec.id, batch: batch.id } })
+            navigate('flows')
+          }}
+        />
       )}
       {proposalPrompt && (
         <ProposalDecisionDialog

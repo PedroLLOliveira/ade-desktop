@@ -202,6 +202,12 @@ impl Core {
         };
         let size = v["limit"].as_u64().unwrap_or(100) as usize;
         Ok(match a {
+            "orchestrationGet"
+            | "orchestrationSave"
+            | "orchestrationPlan"
+            | "orchestrationPreview"
+            | "orchestrationStart"
+            | "orchestrationCancel" => self.orchestration(a, v)?,
             "validateFlow"
             | "flowPreview"
             | "flowTransferPreview"

@@ -556,6 +556,8 @@ pub struct Document {
 pub struct Input {
     #[serde(default)]
     pub trust_epoch: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) routing_only: bool,
     pub request: Request,
     pub agent: Agent,
     pub environment: Environment,

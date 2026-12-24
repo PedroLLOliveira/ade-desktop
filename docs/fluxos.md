@@ -66,6 +66,16 @@ Abra o exemplo **Órbita** e importe `.ade/config.json` em **Configurações →
 
 A especificação distribuída está em `.ade/flows/canteiro.json` no Órbita. Na CLI, use o JSON no campo `spec` de `flowStart` em `ade serve`, com o ID do workspace que recebeu a configuração do exemplo. Use `flowTransferPreview` e `flowApprove` nas transferências, e `approve` para a verificação solicitada pelo Pedreiro. O teste reproduzível em Linux roda com `python3 tests/canteiro_window.py --cli-only` após compilar a CLI.
 
+## Orquestração automática
+
+Em **Fluxos → Orquestrar tarefa**, configure o agente coordenador, as rotas e os agentes executores que o projeto permite. Configure o modelo e, quando necessário, o provedor do coordenador em **Agentes e perfis**. A coordenação aceita Runtime ADE, adaptadores de provedor ou Claude Code com `ANTHROPIC_API_KEY`. Os executores podem usar runtimes diferentes na mesma rota. As rotas vêm dos fluxos salvos, incluindo modelos importados do harness. Use fluxos v3 e cópias isoladas para etapas de edição.
+
+1. Informe o objetivo e clique em **Propor plano**. O coordenador recebe o objetivo, as orientações e o catálogo de rotas e agentes. Ele roda sem ferramentas da ADE e em uma pasta de trabalho vazia. Pode pedir esclarecimento quando faltar informação.
+2. Confira a rota, o agente e o modelo por etapa. Em **Contexto e ferramentas**, revise a pasta do projeto, os dados que cada agente receberá e as permissões efetivas. A seleção usa a configuração do agente escolhido. A pasta, o ambiente, as verificações e as dependências vêm da rota.
+3. **Aprovar e executar** abre o acompanhamento do fluxo. Alterações na configuração ou no contexto invalidam a prévia. As transferências e a revisão do diff seguem as aprovações da ADE. O último planejamento fica disponível ao fechar e reabrir o painel.
+
+Na CLI, use `orchestrationGet` para consultar o catálogo e `orchestrationSave` com `settings` contendo `coordinator`, `routes`, `workers` e, opcionalmente, `guidance`. Envie o `objective` em `orchestrationPlan`. Consulte o `id` retornado com `orchestrationPreview` e envie o `token` revisado junto do mesmo `id` para `orchestrationStart`. Todos os comandos recebem `workspace`.
+
 ## Transferências revisáveis na v3
 
 Fluxos novos na janela usam a v3. O campo `after` mantém as dependências e, por padrão, nenhuma saída passa de uma etapa para outra. Para compartilhar, configure `transfer` na etapa **de destino**, usando os IDs em `after` como chaves. Em uma etapa que depende de `plano` e `investigacao`, por exemplo:

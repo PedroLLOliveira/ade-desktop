@@ -140,7 +140,9 @@ impl Job {
                 }
                 let allowed = tools.join(",");
                 // A pergunta ao usuário não é um risco de política: é a própria conversa.
-                tools.push("AskUserQuestion");
+                if !input.routing_only {
+                    tools.push("AskUserQuestion");
+                }
                 let tools = tools.join(",");
                 command.extend(
                     [
@@ -168,6 +170,18 @@ impl Job {
                     command.extend(["--allowedTools".into(), allowed]);
                 }
                 command.extend(["--max-turns".into(), agent.turns.to_string()]);
+                if input.routing_only {
+                    command.extend(
+                        [
+                            "--bare",
+                            "--disallowedTools",
+                            "*",
+                            "--mcp-config",
+                            r#"{"mcpServers":{}}"#,
+                        ]
+                        .map(String::from),
+                    );
+                }
                 if !agent.model.is_empty() {
                     command.extend(["--model".into(), agent.model.clone()]);
                 }
@@ -230,11 +244,13 @@ impl Job {
                         if string(request,"subtype")=="can_use_tool" {
                             let tool=string(request,"tool_name");
                             let ask=tool=="AskUserQuestion";
-                            let reply=self.interact(if ask {
+                            let reply=if input.routing_only {
+                                Reply::Deny
+                            } else { self.interact(if ask {
                                 Interaction::new(Kind::Question,"O agente fez uma pergunta",json!({"questions":claude_questions(&request["input"])}))
                             } else {
                                 Interaction::new(Kind::Approval,&format!("Usar ferramenta {tool}"),json!({"tool":tool,"input":request["input"],"reason":request["description"]})).session(claude_session_rule(request).is_some())
-                            }).await?;
+                            }).await? };
                             let body=claude_reply(request,ask,&reply);
                             p.json(json!({"type":"control_response","response":{"subtype":"success","request_id":row["request_id"],"response":body}})).await?;
                         } else {
