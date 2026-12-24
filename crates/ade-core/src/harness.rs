@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{Core, Profile, api, files, sha, valid_id};
+use crate::{Config, Core, Profile, api, files, git, sha, valid_id};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -116,19 +116,87 @@ struct Preset {
     files: Vec<String>,
     mode: &'static str,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Binding {
     pub profile: String,
     pub environment: String,
     pub runtime: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+impl Binding {
+    pub(crate) fn validate(&self, config: &Config) -> Result<()> {
+        config.env(&self.environment)?;
+        let runtime = self.runtime.as_str();
+        ensure!(
+            runtime.is_empty()
+                || matches!(runtime, "claude" | "codex" | "opencode" | "builtin")
+                || config.adapters.iter().any(|a| a.id == runtime
+                    && !a.disabled
+                    && matches!(a.kind.as_str(), "acp" | "cli" | "provider")),
+            "Escolha um runtime disponível na ADE."
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Revision {
+    source: PathBuf,
+    commit: Option<String>,
+    documents: BTreeMap<String, String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Installed {
     pub fingerprint: String,
     pub binding: Binding,
     pub profiles: Vec<Value>,
     pub flows: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revision: Option<Revision>,
+}
+
+pub(crate) enum Change {
+    Apply(Box<Installed>),
+    Remove,
+    Restore(String),
+}
+
+pub(crate) fn previous_key(root: usize) -> String {
+    format!("harness-previous:{root}")
+}
+
+pub(crate) fn restore_token(active: &Installed, previous: &Installed) -> Result<String> {
+    Ok(sha(&serde_json::to_vec(&(active, previous))?))
+}
+
+fn version_view(item: &Installed) -> Value {
+    json!({
+        "fingerprint": item.fingerprint,
+        "source": item.revision.as_ref().map(|r| &r.source),
+        "commit": item.revision.as_ref().and_then(|r| r.commit.as_ref()),
+    })
+}
+
+fn document_changes(before: &Revision, after: &Revision) -> Value {
+    let added: Vec<_> = after
+        .documents
+        .keys()
+        .filter(|path| !before.documents.contains_key(*path))
+        .collect();
+    let removed: Vec<_> = before
+        .documents
+        .keys()
+        .filter(|path| !after.documents.contains_key(*path))
+        .collect();
+    let modified: Vec<_> = after
+        .documents
+        .iter()
+        .filter(|(path, hash)| before.documents.get(*path).is_some_and(|old| old != *hash))
+        .map(|(path, _)| path)
+        .collect();
+    json!({"added": added, "modified": modified, "removed": removed})
 }
 
 pub(crate) fn bindings(state: &BTreeMap<usize, Installed>) -> BTreeMap<usize, Binding> {
@@ -544,6 +612,7 @@ fn generated(
         binding: binding.clone(),
         profiles,
         flows,
+        revision: None,
     })
 }
 
@@ -558,21 +627,78 @@ impl Core {
             .get::<BTreeMap<usize, Installed>>(&workspace.id, "harness")?;
         let active = state.get(&index);
 
-        if action == "harnessRemove" {
-            return self.0.db.install_harness(&workspace.id, index, None);
+        match action {
+            "harnessRemove" => {
+                return self
+                    .0
+                    .db
+                    .install_harness(&workspace.id, index, Change::Remove);
+            }
+            "harnessRestore" => {
+                return self.0.db.install_harness(
+                    &workspace.id,
+                    index,
+                    Change::Restore(api::string(payload, "restoreToken").to_owned()),
+                );
+            }
+            _ => {}
         }
-        let Some(discovery) = discover(&root)? else {
-            ensure!(
-                action == "harnessPreview",
-                "O harness não está mais disponível."
-            );
-            return Ok(active.map_or(Value::Null, |_| json!({"status": "missing"})));
+        let preview = action == "harnessPreview";
+        let previous = if preview && active.is_some() {
+            self.0
+                .db
+                .get::<Option<Installed>>(&workspace.id, &previous_key(index))?
+        } else {
+            None
+        };
+        let rollback = match (active, previous.as_ref()) {
+            (Some(current), Some(previous)) => {
+                json!({"version": version_view(previous), "token": restore_token(current, previous)?})
+            }
+            _ => Value::Null,
+        };
+        let detected = discover(&root).and_then(|detected| {
+            if preview && let Some(discovery) = &detected {
+                for preset in &discovery.presets {
+                    discovery.instructions(&preset.files)?;
+                }
+            }
+            Ok(detected)
+        });
+        let discovery = match detected {
+            Ok(Some(discovery)) => discovery,
+            Ok(None) if preview => {
+                return Ok(active.map_or(Value::Null, |current| {
+                    json!({"status": "missing", "activeVersion": version_view(current), "rollback": rollback})
+                }));
+            }
+            Err(error) if preview && active.is_some() => {
+                return Ok(json!({
+                    "status": "missing", "problem": error.to_string(), "rollback": rollback,
+                    "activeVersion": active.map(version_view),
+                }));
+            }
+            Ok(None) => anyhow::bail!("O harness não está mais disponível."),
+            Err(error) => return Err(error),
         };
         let fingerprint = sha(&serde_json::to_vec(&discovery)?);
-        if action == "harnessPreview" {
-            for preset in &discovery.presets {
-                discovery.instructions(&preset.files)?;
-            }
+        let source = discovery.source.as_deref().unwrap_or(&root);
+        let revision = Revision {
+            source: source.into(),
+            commit: if workspace.trusted {
+                git::head(source)
+            } else {
+                None
+            },
+            documents: discovery
+                .documents
+                .iter()
+                .map(|(path, text)| (path.clone(), sha(text.as_bytes())))
+                .collect(),
+        };
+        let review_token = sha(&serde_json::to_vec(&(&fingerprint, &revision))?);
+        if preview {
+            let current_revision = active.and_then(|entry| entry.revision.as_ref());
             let status = match active {
                 None => "new",
                 Some(entry)
@@ -590,35 +716,28 @@ impl Core {
                 _ => "changed",
             };
             return Ok(json!({
-                "status": status, "fingerprint": fingerprint, "discovery": discovery,
-                "binding": active.map(|i| &i.binding),
+                "status": status, "fingerprint": fingerprint, "reviewToken": review_token, "discovery": discovery,
+                "binding": active.map(|i| &i.binding), "activeVersion": active.map(version_view),
+                "detectedVersion": {"source": revision.source, "commit": revision.commit, "fingerprint": fingerprint},
+                "documentChanges": current_revision.map(|old| document_changes(old, &revision)),
+                "rollback": rollback,
             }));
         }
 
         ensure!(
-            fingerprint == api::string(payload, "fingerprint"),
+            fingerprint == api::string(payload, "fingerprint")
+                && api::opt_str(payload, "reviewToken")?.is_none_or(|token| token == review_token),
             "O harness mudou. Abra a prévia novamente."
-        );
-        let config = self.0.db.config(&workspace.id)?;
-        let environment = api::string(payload, "environment");
-        config.env(environment)?;
-        let runtime = api::string(payload, "runtime");
-        ensure!(
-            runtime.is_empty()
-                || matches!(runtime, "claude" | "codex" | "opencode" | "builtin")
-                || config.adapters.iter().any(|a| a.id == runtime
-                    && !a.disabled
-                    && matches!(a.kind.as_str(), "acp" | "cli" | "provider")),
-            "Escolha um runtime disponível na ADE."
         );
         let binding = Binding {
             profile: format!("harness-{index}-project"),
-            runtime: runtime.to_owned(),
-            environment: environment.to_owned(),
+            runtime: api::string(payload, "runtime").to_owned(),
+            environment: api::string(payload, "environment").to_owned(),
         };
-        let install = generated(&discovery, index, &binding, fingerprint)?;
+        let mut install = generated(&discovery, index, &binding, fingerprint)?;
+        install.revision = Some(revision);
         self.0
             .db
-            .install_harness(&workspace.id, index, Some(install))
+            .install_harness(&workspace.id, index, Change::Apply(Box::new(install)))
     }
 }

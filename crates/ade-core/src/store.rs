@@ -607,7 +607,7 @@ impl Store {
         &self,
         ws: &str,
         root: usize,
-        install: Option<crate::harness::Installed>,
+        change: crate::harness::Change,
     ) -> Result<Value> {
         let mut db = self.db();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -645,13 +645,29 @@ impl Store {
         let mut profiles: Vec<Value> = serde_json::from_value(json!(config.profiles))?;
         let mut flows: Vec<Value> =
             read::<Option<Vec<Value>>>(&tx, ws, "flows")?.unwrap_or_default();
-        let previous = installed.remove(&root);
+        use crate::harness::{Change, Installed, previous_key, restore_token};
+        let current = installed.remove(&root);
+        let key = previous_key(root);
+        let install = match change {
+            Change::Apply(next) => Some(*next),
+            Change::Remove => None,
+            Change::Restore(token) => {
+                let active = current.as_ref().context("Harness ativo não encontrado.")?;
+                let saved: Installed = read::<Option<Installed>>(&tx, ws, &key)?
+                    .context("A revisão anterior do harness não está disponível.")?;
+                ensure!(
+                    restore_token(active, &saved)? == token,
+                    "O histórico do harness mudou. Abra a prévia novamente."
+                );
+                Some(saved)
+            }
+        };
         if let Some(next) = &install {
-            config.env(&next.binding.environment)?;
+            next.binding.validate(&config)?;
         }
         replace(
             &mut profiles,
-            previous
+            current
                 .as_ref()
                 .map_or(&[], |item| item.profiles.as_slice()),
             install
@@ -660,11 +676,27 @@ impl Store {
         )?;
         replace(
             &mut flows,
-            previous.as_ref().map_or(&[], |item| item.flows.as_slice()),
+            current.as_ref().map_or(&[], |item| item.flows.as_slice()),
             install.as_ref().map_or(&[], |item| item.flows.as_slice()),
         )?;
-        if let Some(install) = install {
-            installed.insert(root, install);
+        if let Some(next) = install {
+            if let Some(old) = current.filter(|old| old != &next) {
+                let raw = serde_json::to_string(&old)?;
+                ensure!(
+                    raw.len() < 16 * 1024 * 1024,
+                    "Revisão do harness muito grande"
+                );
+                tx.execute(
+                    "INSERT OR REPLACE INTO state VALUES(?1,?2,?3)",
+                    params![ws, key, raw],
+                )?;
+            }
+            installed.insert(root, next);
+        } else {
+            tx.execute(
+                "DELETE FROM state WHERE workspace=?1 AND key=?2",
+                [ws, &key],
+            )?;
         }
         config.profiles = serde_json::from_value(json!(profiles))?;
         config.validate()?;

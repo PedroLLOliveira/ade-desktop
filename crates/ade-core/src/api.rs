@@ -335,7 +335,9 @@ impl Core {
                 db.put(ws, key, &v["data"])?;
                 Value::Null
             }
-            "harnessPreview" | "harnessApply" | "harnessRemove" => self.harness(a, v)?,
+            "harnessPreview" | "harnessApply" | "harnessRemove" | "harnessRestore" => {
+                self.harness(a, v)?
+            }
             "saveConfig" | "validateConfig" => {
                 db.workspace(ws)?;
                 let config: Config = parse(&v["config"])?;
