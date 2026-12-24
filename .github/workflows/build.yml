@@ -47,7 +47,7 @@ jobs:
             command: package:native
             installer: target/release/bundle/nsis/*-setup.exe
           - platform: macOS ARM64
-            runner: macos-15
+            runner: macos-26
             artifact: macos-arm64
             command: package:native
             installer: target/release/bundle/dmg/*.dmg
