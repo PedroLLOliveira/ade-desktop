@@ -9,6 +9,13 @@ on:
         description: Validar os instaladores e guardar os artefatos
         default: true
         type: boolean
+      macos_runner:
+        description: Imagem ARM64 para validar e empacotar no macOS
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-26
   workflow_call:
     inputs:
       release_tag:
@@ -23,6 +30,10 @@ on:
         description: Guardar os instaladores para publicação
         default: false
         type: boolean
+      macos_runner:
+        description: Imagem ARM64 para validar e empacotar no macOS
+        default: macos-15
+        type: string
 
 permissions:
   contents: read
@@ -47,7 +58,7 @@ jobs:
             command: package:native
             installer: target/release/bundle/nsis/*-setup.exe
           - platform: macOS ARM64
-            runner: macos-26
+            runner: ${{ inputs.macos_runner == 'macos-26' && 'macos-26' || 'macos-15' }}
             artifact: macos-arm64
             command: package:native
             installer: target/release/bundle/dmg/*.dmg
