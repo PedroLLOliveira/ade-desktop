@@ -17,6 +17,10 @@ spec = importlib.util.spec_from_file_location("assemble_release", ROOT / "script
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
+promotion_spec = importlib.util.spec_from_file_location("promote_prerelease", ROOT / "scripts/promote-prerelease.py")
+promotion = importlib.util.module_from_spec(promotion_spec)
+promotion_spec.loader.exec_module(promotion)
+
 
 def fixture(root):
     release.ROOT = root
@@ -87,6 +91,34 @@ def package_notices(root):
         distribution.check_notices(app)
         (base / "third-party/DEPENDENCIAS-RUST.txt").write_text("altered")
         reject(lambda: distribution.check_notices(app), "DEPENDENCIAS-RUST.txt")
+
+
+def promoted_inventory(root):
+    tag = "v1.0.0-rc.1"
+    target, source = "a" * 40, "b" * 40
+    installer = root / "ADE_1.0.0-rc.1_aarch64.dmg"
+    installer.write_bytes(b"installer fixture")
+    digest = release.sha256(installer)
+    report = {
+        "commit": source, "version": tag[1:], "platform": "Darwin", "architecture": "arm64",
+        "platform_version": "fixture", "source": "installer", "run_attempt": "2",
+        "installer": {"name": installer.name, "files": ["ade", "ade-desktop"], "sha256": digest},
+        "binaries": {"desktop": {"sha256": digest}, "cli": {"sha256": digest}},
+        "checks": {name: "success" for name in ("binaries", "cli", "desktop", "notices", "credentials")},
+    }
+
+    def record():
+        return promotion.native_record(report, installer, "macos-arm64", tag, target, source, 2)
+
+    assert (record()["commit"], record()["sourceCommit"]) == (target, source)
+    report["architecture"] = "x86_64"
+    reject(record, "Relatório nativo ou hash divergente")
+    report["architecture"] = "arm64"
+    report["checks"]["desktop"] = "failure"
+    reject(record, "Validação incompleta")
+    report["checks"]["desktop"] = "success"
+    installer.write_bytes(b"installer altered")
+    reject(record, "Relatório nativo ou hash divergente")
 
 
 def exercise(root):
@@ -165,6 +197,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temporary:
         windows_inventory(Path(temporary))
         package_notices(Path(temporary))
+        promoted_inventory(Path(temporary))
     with tempfile.TemporaryDirectory() as temporary:
         exercise(Path(temporary))
     print("OK tag, ZIP, exclusão de dados locais, ativos alterados e política de procedência")

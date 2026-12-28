@@ -10,6 +10,21 @@ Os PRs para a `main` compilam e executam os checks de Linux, Windows e macOS. Se
 
 Se a publicação for interrompida após a criação da tag, a execução pode ser repetida a partir do mesmo commit, desde que a tag ainda aponte para ele e não exista release ou rascunho com esse nome. Se já houver rascunho, confira o commit e os arquivos no GitHub antes de concluir a publicação.
 
+### Preparar uma pré-release com os instaladores do PR
+
+Quando faltarem runners na publicação, aproveite os instaladores já validados pela CI do PR mesclado. Com a tag existente no clone e o `gh` autenticado, informe o número do PR e o ID do workflow **Build ADE Desktop** que passou.
+
+```sh
+git fetch origin --tags
+python3 scripts/promote-prerelease.py --tag "$TAG" --pull-request "$PR" --build-run "$RUN" --output ./release
+```
+
+O comando exige a mesma árvore de arquivos no checkout da CI e no commit da tag. Ele confere os três relatórios nativos, os hashes dos artefatos do Actions e dos instaladores e gera o SDK e o ZIP de fontes a partir da tag. O manifesto registra a execução e o commit da CI em `promoted` e identifica que houve uma montagem por plataforma. Envie os arquivos como rascunho de pré-release, baixe-os em uma pasta vazia e execute a conferência abaixo antes de publicar. Para uma release estável, use o workflow com duas montagens.
+
+```sh
+python3 scripts/assemble-release.py verify --tag "$TAG" --commit "$(git rev-parse "$TAG")" --output ./downloaded
+```
+
 A [matriz de confiança](confianca.md) descreve a revogação na janela e na CLI.
 
 ## Matriz de aceitação da v1.0.0-rc.1
