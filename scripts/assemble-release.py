@@ -190,6 +190,18 @@ def verify(out, tag, commit, provenance=False):
     verify_sdk(sdk, commit)
 
 
+def write_distribution(out, tag, commit, sums, records, **evidence):
+    manifest = {
+        "format": 1, "tag": tag, "commit": commit, "builds": records, "sha256": sums,
+        **evidence,
+        "dependencies": {name: hashlib.sha256(git("show", f"{commit}:{name}")).hexdigest()
+                         for name in ("Cargo.lock", "package-lock.json")},
+    }
+    (out / "distribution.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out / "SHA256SUMS").write_text(sums_text(out, sums))
+    verify(out, tag, commit)
+
+
 def assemble(out, tag, commit, repeated):
     source(out, tag, commit)
     source(repeated, tag, commit)
@@ -221,17 +233,10 @@ def assemble(out, tag, commit, repeated):
             }
     for name in sums.keys() - differences.keys():
         require(sums[name] == repeated_sums[name], f"O ativo diverge na segunda montagem: {name}")
-    manifest = {
-        "format": 1, "tag": tag, "commit": commit, "builds": records, "sha256": sums,
-        "repeated": {"sha256": repeated_sums, "differences": differences},
-        "dependencies": {name: hashlib.sha256(git("show", f"{commit}:{name}")).hexdigest()
-                         for name in ("Cargo.lock", "package-lock.json")},
-    }
     for name in PLATFORMS:
         (out / f"build-{name}.json").unlink()
-    (out / "distribution.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    (out / "SHA256SUMS").write_text(sums_text(out, sums))
-    verify(out, tag, commit)
+    write_distribution(out, tag, commit, sums, records,
+                       repeated={"sha256": repeated_sums, "differences": differences})
 
 
 if __name__ == "__main__":
