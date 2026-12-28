@@ -15,6 +15,14 @@ on:
         options:
           - prerelease
           - release
+      macos_runner:
+        description: Imagem ARM64 usada nas duas montagens
+        required: true
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-26
       provenance:
         description: Emitir e exigir atestação GitHub de SHA256SUMS
         type: boolean
@@ -105,15 +113,17 @@ jobs:
     with:
       upload_installers: true
       release_tag: v${{ needs.prepare.outputs.version }}
+      macos_runner: ${{ inputs.macos_runner }}
 
   rebuild:
     name: Repetir montagem em runners limpos
-    needs: prepare
+    needs: [prepare, build]
     uses: ./.github/workflows/build.yml
     with:
       upload_installers: true
       release_tag: v${{ needs.prepare.outputs.version }}
       repeat_release: true
+      macos_runner: ${{ inputs.macos_runner }}
 
   stage:
     name: Montar e enviar a distribuição em rascunho
